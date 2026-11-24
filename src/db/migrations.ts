@@ -1,0 +1,197 @@
+import type { DB } from '@op-engineering/op-sqlite';
+
+/**
+ * v1 full DDL (TECH §5.1). The statements are ordered so foreign keys always
+ * reference an already-created table. `db.execute` runs multiple statements.
+ */
+const INITIAL_SCHEMA = `
+CREATE TABLE books (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'writing',
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE chapters (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft',
+  word_count INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  summary_at INTEGER,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_chapters_book ON chapters(book_id, sort);
+
+CREATE TABLE chapter_snapshots (
+  id TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  word_count INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  note TEXT,
+  locked INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_snap_chapter ON chapter_snapshots(chapter_id, created_at DESC);
+CREATE INDEX idx_snap_hash ON chapter_snapshots(chapter_id, content_hash);
+
+CREATE TABLE md_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'skeleton',
+  content TEXT NOT NULL DEFAULT '',
+  is_preset INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE ai_configs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  api_key TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL,
+  temperature REAL NOT NULL DEFAULT 0.8,
+  max_tokens INTEGER NOT NULL DEFAULT 2048,
+  extra_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE scenes (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'chat',
+  output_kind TEXT NOT NULL DEFAULT 'text',
+  system_prompt TEXT NOT NULL DEFAULT '',
+  switches TEXT NOT NULL DEFAULT '{}',
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
+  is_builtin INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE lore_categories (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  placement TEXT NOT NULL DEFAULT 'lore',
+  view TEXT NOT NULL DEFAULT 'card',
+  enable_relation INTEGER NOT NULL DEFAULT 0,
+  rel_forward INTEGER NOT NULL DEFAULT 0,
+  rel_both INTEGER NOT NULL DEFAULT 0,
+  rel_desc INTEGER NOT NULL DEFAULT 0,
+  relations_text TEXT NOT NULL DEFAULT '',
+  graph_layout_json TEXT NOT NULL DEFAULT '{}',
+  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL,
+  is_preset INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_categories_book ON lore_categories(book_id, placement, sort);
+
+CREATE TABLE lore_items (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  category_id TEXT NOT NULL REFERENCES lore_categories(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content_md TEXT NOT NULL DEFAULT '',
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_items_book_cat ON lore_items(book_id, category_id, sort);
+CREATE INDEX idx_items_title ON lore_items(book_id, title);
+
+CREATE TABLE scene_templates (
+  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  template_id TEXT NOT NULL REFERENCES md_templates(id) ON DELETE CASCADE,
+  sort REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (scene_id, template_id)
+);
+
+CREATE TABLE scene_cards (
+  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+  sort REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (scene_id, item_id)
+);
+
+CREATE TABLE ai_sessions (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL,
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
+  anchor_type TEXT NOT NULL DEFAULT 'book',
+  anchor_id TEXT,
+  title TEXT NOT NULL,
+  system_snapshot TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  unread INTEGER NOT NULL DEFAULT 0,
+  draft TEXT NOT NULL DEFAULT '',
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  last_message_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_sessions_book ON ai_sessions(book_id, pinned DESC, last_message_at DESC);
+CREATE INDEX idx_sessions_empty ON ai_sessions(book_id, turn_count);
+
+CREATE TABLE ai_messages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'done',
+  context_json TEXT,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_messages_session ON ai_messages(session_id, sort);
+
+CREATE TABLE app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+/**
+ * Index i corresponds to DB version i + 1 (`user_version`).
+ */
+export const migrations: ((db: DB) => Promise<void>)[] = [
+  async (db: DB) => {
+    await db.execute(INITIAL_SCHEMA);
+  },
+];
+
+export async function migrate(db: DB): Promise<void> {
+  const result = await db.execute('PRAGMA user_version');
+  const current = Number(result.rows[0]?.user_version ?? 0);
+
+  for (let version = current; version < migrations.length; version++) {
+    await migrations[version](db);
+    await db.execute(`PRAGMA user_version = ${version + 1}`);
+  }
+}
+
+export const SCHEMA_VERSION = 1;

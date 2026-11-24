@@ -1,0 +1,1275 @@
+# 墨匣 Moxia · 技术方案
+
+配套文档：`docs/PRODUCT.md`（需求与交互）、`docs/WIREFRAMES.md`（页面草图）
+
+---
+
+## 1. 环境与现状
+
+| 项 | 值 |
+|---|---|
+| 工程 | `E:\react-native-app`（RN 0.88.1 / React 19.3 / 新架构 Fabric，已能真机运行） |
+| JDK | 17（`E:\Java\jdk-17.0.21+9`） |
+| Android SDK | `D:\Android\Sdk`，compileSdk 37 / minSdk 24 / targetSdk 36 |
+| Gradle | 9.4.1（腾讯镜像）；Maven 走阿里云 `D:\gradle-home\init.gradle` |
+| 现有依赖 | 仅 `react-native-safe-area-context`（模板自带） |
+| 现有代码 | 单文件 `App.tsx` 示例页，需整体替换 |
+
+构建与调试命令见 `DEVELOPMENT.md`。每次改原生依赖后必须重新 `npx react-native run-android`。
+
+---
+
+## 2. 依赖选型
+
+### 2.1 新增（已核对 npm 版本）
+
+| 包 | 版本 | 用途 | 风险 |
+|---|---|---|---|
+| `@op-engineering/op-sqlite` | 15.1.6 | 本地数据库（新架构支持） | 低；M0 首先验证 |
+| `@react-navigation/native` | 7.5.2 | 导航容器 | 低 |
+| `@react-navigation/native-stack` | 7.21.1 | 栈导航 | 低 |
+| `@react-navigation/bottom-tabs` | 7.22.0 | 5 Tab | 低 |
+| `react-native-screens` | 4.30.1 | 原生屏幕管理 | 中；与保活配置相关 |
+| `react-native-gesture-handler` | 3.5.0 | 手势/GH 根容器/关系图拖动缩放 | 中；**v3 大版本**，需真机验证 |
+| `react-native-reanimated` | 4.8.0 | 拖拽动画 | 中；**必须配 worklets** |
+| `react-native-worklets` | 0.14.0 | reanimated 4 的必需对等依赖 | 中；babel 插件入口 |
+| `react-native-reorderable-list` | 0.18.3 | 章节/卡片拖拽排序 | 中；peer 要求 reanimated ≥3.12 / GH ≥2.12 |
+| `react-native-svg` | 15.16.1 | 关系图自绘（节点/边/箭头） | 中；also `react-native-marked` 的对等依赖 |
+| `react-native-marked` | 8.3.4 | Markdown 渲染（预览态） | 中；纯 JS，但需确认 `##`/列表的样式可定制 |
+| `react-native-sse` | 1.2.1 | OpenAI 兼容流式请求 | 低；纯 JS + XHR |
+| `diff` | 5.2.0 | 字符级 diff（避开 v9 的 ESM 陷阱） | 低；锁定 CJS 主入口 |
+| `react-native-share` | 12.3.1 | 导出走系统分享 | 低 |
+| `@react-native-documents/picker` | 12.1.0 | 导入 JSON 选文件 | 低 |
+| `react-native-file-access` | 4.0.4 | 读取导入文件 / 大文件导出 | 中；M0 验证新架构 |
+| `react-native-safe-area-context` | 5.11.1 | 升级现有版本，避免与 screens 冲突 | 低 |
+
+### 2.2 明确不引入
+
+| 不装 | 原因 |
+|---|---|
+| `react-native-draggable-flatlist` | 2025-05 后停更，与 GH v3 组合未验证 |
+| `@gorhom/bottom-sheet` | AI 已改为 Tab，切换会话弹层用 RN Modal 自绘即可 |
+| `react-native-mmkv` / `AsyncStorage` | 单存储源（SQLite），避免双写不一致 |
+| `@shopify/flash-list` | 首版用 `FlatList`，数据量触发瓶颈时再换 |
+| `zustand` / Redux | 用 Context + repository + 模块级会话 store，够用 |
+| `@10play/tentap-editor` / `react-native-webview` | 不做富文本所见即所得，用源码 + 预览切换 |
+| `d3-force` / `d3-hierarchy` | 布局算法自己写 60 行即可，避免 ESM 与体积问题 |
+| `react-native-fs` | 由 `react-native-file-access` 代替 |
+
+### 2.3 安装命令（M0 执行）
+
+```powershell
+npm i @op-engineering/op-sqlite@15.1.6 `
+  @react-navigation/native@7.5.2 @react-navigation/native-stack@7.21.1 @react-navigation/bottom-tabs@7.22.0 `
+  react-native-screens@4.30.1 react-native-gesture-handler@3.5.0 `
+  react-native-reanimated@4.8.0 react-native-worklets@0.14.0 `
+  react-native-reorderable-list@0.18.3 react-native-svg@15.16.1 react-native-marked@8.3.4 `
+  react-native-sse@1.2.1 diff@5.2.0 `
+  react-native-share@12.3.1 @react-native-documents/picker@12.1.0 react-native-file-access@4.0.4 `
+  react-native-safe-area-context@5.11.1
+```
+
+分批装：① 导航四件套 + screens + GH；② reanimated/worklets + reorderable-list + svg；③ 存储与其余（op-sqlite、marked、sse、diff、share、picker、file-access）。每批后跑一次 `run-android` 定位问题。
+
+> `react-native-svg` 必须早于 `react-native-marked` 安装并构建，否则 marked 的图标/线条渲染会缺原生模块。
+
+---
+
+## 3. 工程改造（M0）
+
+### 3.1 改名与包名
+
+| 文件 | 改动 |
+|---|---|
+| `app.json` | `{"name":"Moxia","displayName":"墨匣"}`（`name` 必须 ASCII，AppRegistry 用） |
+| `android/app/build.gradle` | `namespace "com.moxia.app"`、`applicationId "com.moxia.app"` |
+| `android/app/src/main/java/com/testapp/` | 目录移到 `.../com/moxia/app/`，两个 Kotlin 文件改 `package com.moxia.app` |
+| `MainActivity.kt` | `getMainComponentName() = "Moxia"` |
+| `android/app/src/main/res/values/strings.xml` | `app_name` → `墨匣` |
+| `package.json` | `name` 改 `moxia`（不影响打包） |
+
+### 3.2 Babel
+
+```js
+// babel.config.js
+module.exports = {
+  presets: ['module:@react-native/babel-preset'],
+  plugins: ['react-native-worklets/plugin'], // 必须是 plugins 最后一项
+};
+```
+
+> reanimated 4 不再使用 `react-native-reanimated/plugin`。写错会导致启动即报 "Reanimated 4 requires worklets plugin"。
+
+### 3.3 入口
+
+```tsx
+// index.js 不变，仍 import App from './App'
+// App.tsx
+GestureHandlerRootView > SafeAreaProvider > BootGate(初始化 DB) > NavigationContainer > RootNavigator
+```
+
+- `BootGate` 负责：打开数据库 → 执行迁移 → 写入种子数据（8 个预设分类、9 份骨架模板 + 4 份提示词片段、全局场景）→ 决定进书架还是工作台。
+- 初始化失败要渲染错误页而不是白屏（含「重试」「清空数据」）。
+
+### 3.4 Android 清单
+
+- `MainActivity` 加 `android:windowSoftInputMode="adjustResize"`（键盘与编辑器布局）。
+- 深色固定：`styles.xml` 用 `android:forceDarkAllowed=false`，避免系统反色干扰自绘深色。
+
+---
+
+## 4. 目录结构
+
+```
+App.tsx
+src/
+  nav/
+    RootNavigator.tsx        书架 / 工作台 / 新建作品
+    MainTabs.tsx             5 Tab（lazy:false, freezeOnBlur:false）
+    types.ts                 RootStackParamList / TabParamList
+  db/
+    db.ts                    open() 单例、PRAGMA、迁移
+    migrations.ts            user_version 版本化迁移
+    seed.ts                  预设分类 / 9 骨架 + 4 提示词片段 / 内置场景
+    repos/
+      books.ts chapters.ts snapshots.ts
+      categories.ts items.ts templates.ts relations.ts
+      scenes.ts aiConfigs.ts aiSessions.ts settings.ts
+    types.ts
+  lib/
+    id.ts                    12 位随机 id
+    hash.ts                  FNV-1a 32 位
+    wordcount.ts             去空白字符计数
+    diff.ts                  段落切块 + 行内配对 + 勾选重建（diffLines + diffChars）
+    markdown.ts              md 子集校验（提示不支持语法）
+    mdInsert.ts              Markdown 工具栏插入逻辑（标题/列表智能切换、插入关联）
+    refs.ts                  关联语法解析/序列化/重写（[[c:id|名]]）
+    relations.ts             关系文本解析/序列化（A -> B | 描述）
+    graphLayout.ts           环形布局 / BFS 分层 / 边路径计算
+    prompt.ts                场景提示词拼接（system 构建）与设定卡片/关系收集
+    sse.ts                   OpenAI 兼容 SSE 客户端
+    blueprint.ts             卡片集（含灵感起书）解析与建书事务
+    share.ts                 导出文本 → 分享
+    backup.ts                JSON 导出结构、导入校验与 id 重映射
+  theme/tokens.ts
+  components/
+    Screen.tsx Button.tsx TextField.tsx Card.tsx EmptyState.tsx
+    ConfirmDialog.tsx Toast.tsx Tag.tsx SectionHeader.tsx
+    DiffView.tsx             单栏内联差异：红删旧段 + 绿增新段 + 折叠未变段
+    DiffBlock.tsx            单个变更块：勾选框 + 逐块「应用」+ 已应用置灰
+    MessageBubble.tsx PillTabs.tsx DraggableList.tsx
+    MarkdownView.tsx         react-native-marked 封装 + 关联 chip 渲染
+    RefChip.tsx              预览态 chip（点开 popover，✕ 删除）
+    RefPicker.tsx            插入关联的卡片选择器（分类分页 + 搜索）
+    RefPopover.tsx           chip / 关系图节点共用的 md 预览浮层
+    RelationRow.tsx          关系行编辑器
+    RelationGraph.tsx        SVG 关系图（拖动/缩放/边/箭头）
+    IconGrid.tsx             设定首页宫格
+    MarkdownToolbar.tsx      Markdown 工具栏（## ### - 1. @；场景/模板无 @）
+    PolishPopover.tsx        章节内润色浮层（上原文 / 下结果 / 输入框）
+  features/
+    shelf/       ShelfScreen.tsx BookFormScreen.tsx
+    chapters/    ChapterListScreen.tsx ChapterEditorScreen.tsx
+                 SnapshotListScreen.tsx SnapshotDiffScreen.tsx（只读差异视图）
+    lore/        LoreHomeScreen.tsx CategoryListScreen.tsx
+                 ItemEditScreen.tsx CategoryEditScreen.tsx
+    relations/   RelationViewScreen.tsx（或作为 CategoryListScreen 的视图）
+    templates/   TemplateListScreen.tsx TemplateEditScreen.tsx
+    ai/          AiTabScreen.tsx SessionSwitcherSheet.tsx NewSessionMenu.tsx
+                 AiConfigListScreen.tsx AiConfigEditScreen.tsx
+                 SceneListScreen.tsx SceneEditScreen.tsx
+                 BlueprintPreviewScreen.tsx（分类分组卡片勾选）
+                 DiffScreen.tsx（快照对比；无勾选应用）
+    settings/    SettingsScreen.tsx（宫格）
+  ai/
+    conversationStore.ts     模块级会话运行时（流式跨 Tab 存活）
+    contextBuilder.ts        场景 → 请求体（提示词拼接）
+    polishRuntime.ts         润色一次性流式（不落 ai_sessions）
+  native/
+    selectionMenu.ts         原生选中菜单桥接（含降级）
+```
+
+---
+
+## 5. 数据模型
+
+### 5.1 完整 DDL（v1）
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+-- 作品：书架只需要书名与状态；其余信息在「作品」分类的正文里
+CREATE TABLE books (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'writing',      -- writing|done|archived
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE chapters (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',            -- 纯文本，不解析 md/关联
+  status TEXT NOT NULL DEFAULT 'draft',        -- draft|done|revise
+  word_count INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  summary_at INTEGER,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_chapters_book ON chapters(book_id, sort);
+
+CREATE TABLE chapter_snapshots (
+  id TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  word_count INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  trigger TEXT NOT NULL,                       -- ai_adopt|rollback|import|session|manual
+  note TEXT,
+  locked INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_snap_chapter ON chapter_snapshots(chapter_id, created_at DESC);
+CREATE INDEX idx_snap_hash ON chapter_snapshots(chapter_id, content_hash);
+
+-- Markdown 模板：两类
+-- kind='skeleton' 正文骨架（被场景绑定，App 追加到 system 的「## 模板」段）
+-- kind='prompt'   提示词片段（在系统提示词编辑器里选择插入，纯文本）
+CREATE TABLE md_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'skeleton',       -- skeleton|prompt
+  content TEXT NOT NULL DEFAULT '',
+  is_preset INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,                            -- character|place|org|item|world|work|outline|event|generic|(prompt 片段)
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE ai_configs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  api_key TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL,
+  temperature REAL NOT NULL DEFAULT 0.8,
+  max_tokens INTEGER NOT NULL DEFAULT 2048,
+  extra_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE scenes (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 全局场景
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'chat',           -- menu|card_gen|book_idea|chat
+  output_kind TEXT NOT NULL DEFAULT 'text',    -- text|cards（App 按此注入固定格式约束）
+  system_prompt TEXT NOT NULL DEFAULT '',      -- Markdown：指令，含「如何使用模板」
+  switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留：关联本章/前N章摘要/大纲，v1 不实现
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
+  is_builtin INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,                            -- polish|char_gen|place_gen|org_gen|item_gen|book_idea
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- 分类：book_id IS NULL 的行是全局预设模板，建书时复制
+-- 必须在 scenes / md_templates 之后创建（引用两者）
+CREATE TABLE lore_categories (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  placement TEXT NOT NULL DEFAULT 'lore',      -- lore（设定宫格）|outline（大纲）|event（事件）
+  view TEXT NOT NULL DEFAULT 'card',           -- card|document
+  enable_relation INTEGER NOT NULL DEFAULT 0,
+  rel_forward INTEGER NOT NULL DEFAULT 0,      -- 允许 A -> B
+  rel_both INTEGER NOT NULL DEFAULT 0,         -- 允许 A - B
+  rel_desc INTEGER NOT NULL DEFAULT 0,         -- 允许 | 描述
+  relations_text TEXT NOT NULL DEFAULT '',     -- 一行一条
+  graph_layout_json TEXT NOT NULL DEFAULT '{}',-- { itemId: {x,y} }
+  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL,  -- 该分类的生成场景（document/大纲/事件为 NULL）
+  is_preset INTEGER NOT NULL DEFAULT 0,
+  builtin_key TEXT,                            -- work|character|place|org|item|world|outline|event|(null)
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_categories_book ON lore_categories(book_id, placement, sort);
+
+-- 卡片：所有分类共用（含人物、作品、大纲、事件），统一「标题 + 正文」两字段
+CREATE TABLE lore_items (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  category_id TEXT NOT NULL REFERENCES lore_categories(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content_md TEXT NOT NULL DEFAULT '',
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_items_book_cat ON lore_items(book_id, category_id, sort);
+CREATE INDEX idx_items_title ON lore_items(book_id, title);
+
+-- 场景绑定的骨架模板（仅 kind='skeleton'）
+CREATE TABLE scene_templates (
+  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  template_id TEXT NOT NULL REFERENCES md_templates(id) ON DELETE CASCADE,
+  sort REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (scene_id, template_id)
+);
+
+-- 场景绑定的上下文素材卡片
+CREATE TABLE scene_cards (
+  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+  sort REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (scene_id, item_id)
+);
+
+CREATE TABLE ai_sessions (
+  id TEXT PRIMARY KEY,
+  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 书架全局会话
+  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL, -- NULL = 默认对话（不配置）
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 会话级覆盖，可中途切换
+  anchor_type TEXT NOT NULL DEFAULT 'book',    -- chapter|category|item|book|global
+  anchor_id TEXT,
+  title TEXT NOT NULL,                          -- 未命名会话 → 首条消息后自动定名
+  system_snapshot TEXT,                         -- 首条消息时冻结拼好的 system；NULL = 默认对话或未发送
+  pinned INTEGER NOT NULL DEFAULT 0,
+  unread INTEGER NOT NULL DEFAULT 0,
+  draft TEXT NOT NULL DEFAULT '',
+  turn_count INTEGER NOT NULL DEFAULT 0,        -- >0 即已锁定场景
+  last_message_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_sessions_book ON ai_sessions(book_id, pinned DESC, last_message_at DESC);
+CREATE INDEX idx_sessions_empty ON ai_sessions(book_id, turn_count);  -- 复用空会话查询
+
+CREATE TABLE ai_messages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,                          -- system|user|assistant
+  content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'done',         -- streaming|done|aborted|error
+  context_json TEXT,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  sort REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_messages_session ON ai_messages(session_id, sort);
+
+CREATE TABLE app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+```
+
+> 建表顺序（受 FK 约束）：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。上方 DDL 已按此顺序排列。
+
+### 5.2 预设数据（`seed.ts`）
+
+**骨架模板（`kind='skeleton'`，9 份）**
+
+| 名称 | 内容要点 |
+|---|---|
+| 人物 | `## 基础`（身份 / 年龄 / 别名）、`## 外貌`、`## 性格`、`## 背景`、`## 目标`、`## 故事` |
+| 地点 | `## 概览`、`## 风物`、`## 势力` |
+| 组织 | `## 概览`、`## 结构`、`## 成员`、`## 目标` |
+| 物品 | `## 概览`、`## 来历`、`## 作用` |
+| 世界观 | `## 规则`、`## 历史`、`## 地理` |
+| 作品 | `## 一句话`、`## 简介`、`## 主题`、`## 基调`、`## 参考` |
+| 大纲 | `## 所属`、`## 梗概`、`## 关键节点` |
+| 事件 | `## 时间`、`## 发生`、`## 影响` |
+| 通用 | `## 概述`、`- 要点` |
+
+> 人物故事并入人物正文的 `## 故事` 小节，不再单独存储。
+
+**提示词片段（`kind='prompt'`，4 份，纯文本，可在系统提示词编辑器里插入）**
+
+| 名称 | 内容示例 |
+|---|---|
+| 按模板生成卡片 | `请严格按照下方「## 模板」的结构生成卡片正文，不增删小节。` |
+| 只输出正文 | `只输出最终结果，不要任何解释、前言或后记。` |
+| 与既有设定一致 | `保持与下方已提供设定卡片的名称、关系、口吻一致，不得自相矛盾。` |
+| 一次多张 | `根据用户方向判断需要生成几张卡片，可以一次返回多张。` |
+
+**8 个预设分类**（`lore_categories`，`book_id IS NULL`）
+
+| builtin_key | name | placement | view | 单向 | 双向 | 描述 | scene_id |
+|---|---|---|---|---|---|---|---|
+| `work` | 作品 | lore | document | 0 | 0 | 0 | NULL |
+| `character` | 人物 | lore | card | 1 | 1 | 1 | 人物生成 |
+| `place` | 地点 | lore | card | 0 | 1 | 0 | 地点生成 |
+| `org` | 组织 | lore | card | 1 | 0 | 1 | 组织生成 |
+| `item` | 物品 | lore | card | 0 | 0 | 0 | 物品生成 |
+| `world` | 世界观 | lore | document | 0 | 0 | 0 | NULL |
+| `outline` | 大纲 | outline | card | 0 | 0 | 0 | NULL |
+| `event` | 事件 | event | card | 0 | 0 | 0 | NULL |
+
+**6 个内置场景**见 §11.5。
+
+### 5.3 JSON 字段结构
+
+```ts
+// lore_categories.graph_layout_json
+type GraphLayout = { [itemId: string]: { x: number; y: number } };
+
+// lore_categories.relations_text 的解析结果
+type Relation = {
+  fromName: string;
+  toName: string;
+  dir: 'forward' | 'both';   // -> 或 -
+  desc: string;              // 可能为空
+  line: number;              // 原始行号，便于回写
+  raw: string;
+};
+
+// scenes.switches —— 预留（v1 不实现、不显示）
+type SceneSwitches = {
+  includeChapter: boolean;     // 关联本章
+  includeChapterSummary: boolean; // 关联前 N 章摘要
+  prevSummaryCount: number;
+  includeOutline: boolean;     // 关联大纲
+};
+
+// scenes.output_kind
+// 'text'   普通文本（润色）；App 不注入结构化格式约束
+// 'cards'  卡片（卡片生成 / 灵感起书）；App 注入固定 JSON 格式约束
+
+// AI 返回的卡片载荷
+type CardItem = { categoryId: string; title: string; contentMd: string };
+type CardsPayload = { items: CardItem[] };
+
+// ai_messages.context_json（用户消息记录当轮冻结信息）
+type FrozenContext = {
+  sceneId: string | null;
+  sceneName: string;
+  systemChars: number;                   // 最终 system 提示词字符数
+  parts: { key: string; chars: number; truncated: boolean }[];
+  omittedTurns: number;
+  model: string;
+  temperature: number;
+};
+```
+
+### 5.4 迁移策略
+
+`PRAGMA user_version` 从 0 起；`migrations: ((db) => void)[]`，索引 i 对应版本 i+1。启动时循环执行并写回 `user_version`。v1 一次建好全部表。
+
+`SCHEMA_VERSION = 1` 与 DB 版本分开维护，用于导入校验：
+- `data.schemaVersion > SCHEMA_VERSION` → 拒绝并提示升级；
+- 更低 → `backup.upgrade()` 逐版本补默认值（如旧数据里的 `characters` 表转换为 `lore_items`）。
+
+---
+
+## 6. 数据访问与状态
+
+### 6.1 db.ts
+
+```ts
+let dbPromise: Promise<DB> | null = null;
+export function getDb() {
+  dbPromise ??= (async () => {
+    const db = open({ name: 'moxia.sqlite', location: 'default' });
+    await db.execute('PRAGMA journal_mode = WAL');
+    await db.execute('PRAGMA foreign_keys = ON');
+    await migrate(db);
+    await seed(db);
+    return db;
+  })();
+  return dbPromise;
+}
+```
+
+- 写入走 `db.transaction`（op-sqlite 同步事务 API），保证「采纳 + 建快照」「建书蓝图」原子性。
+- SQL 集中在 `repos/*`，界面层不拼 SQL。
+- 关联/关系的解析在 `lib/`，repos 只存字符串。
+
+### 6.2 状态分层
+
+| 层 | 方式 | 内容 |
+|---|---|---|
+| 持久数据 | repos + `useFocusEffect` | 列表页每次聚焦重查 |
+| 编辑器 | 组件 state + 2s 防抖 | 章节正文、标题、光标 |
+| 卡片编辑 | 组件 state + 手动保存 | `content_md`（Markdown 不适合每次击键落库） |
+| AI 会话运行时 | 模块级 store + 订阅 | 流式增量、中止标记、未读计数 |
+| 全局 | Context | `currentBookId`、settings |
+
+> 卡片正文采用**手动保存**（顶栏「保存」+ 返回时询问），与章节的自动保存区分开：章节是连续写作，卡片是短文本编辑。
+
+### 6.3 导航与保活
+
+```tsx
+<Tab.Navigator
+  screenOptions={{
+    lazy: false,
+    freezeOnBlur: false,
+    headerShown: false,
+    tabBarHideOnKeyboard: true,
+  }}
+>
+```
+
+- 每个 Tab 内是独立 `createNativeStackNavigator`，切 Tab 不 reset。
+- 切作品时用 `key={bookId}` 重新挂载 Tab 容器 → 「切书重置」。
+- `react-native-screens` 默认保留 React 状态；若真机丢失，加 `detachInactiveScreens={false}`。
+
+---
+
+## 7. 编辑器与自动保存（章节）
+
+```
+onChangeText
+  → setText + 本地字数
+  → debounce 2s → chaptersRepo.updateContent(id, text, wordCount)
+onBlur / 返回 / AppState 退后台
+  → flush 立即写库
+  → 若 hash 与最近一次 session 快照不同 且 距其上份 ≥5min → 建 session 快照
+```
+
+- 字数：`text.replace(/\s/g, '').length`。
+- 长文：单实例 `TextInput`；超过 5 万字提示拆章。
+- 章节正文不渲染 Markdown、不解析关联，保持纯文本（避免输入法/性能问题）。
+
+---
+
+## 8. 快照引擎
+
+```ts
+const RETAIN = () => settings.snapshotRetain ?? 5;   // 3..50
+
+async function snapshotChapter(chapterId, trigger, note?) {
+  const ch = await chapters.get(chapterId);
+  const hash = fnv1a(normalize(ch.content));
+  const last = await snapshots.latestHash(chapterId);
+  if (trigger !== 'manual' && last === hash) return null;
+  await snapshots.insert({ chapterId, content: ch.content, wordCount: ch.wordCount, hash, trigger, note, locked: 0 });
+  await snapshots.prune(chapterId, RETAIN());
+}
+
+async function prune(chapterId, n) {
+  await db.execute(
+    `DELETE FROM chapter_snapshots
+      WHERE chapter_id = ?
+        AND locked = 0
+        AND id NOT IN (
+          SELECT id FROM chapter_snapshots
+           WHERE chapter_id = ? AND locked = 0
+           ORDER BY created_at DESC LIMIT ?
+        )`,
+    [chapterId, chapterId, n],
+  );
+}
+```
+
+触发点：`ai_adopt` / `rollback` / `import` / `session` / `manual`，实现位置见 PRODUCT §6。
+
+回滚：`snapshotChapter('rollback')` → 写入选中快照正文 → 若正在编辑该章则刷新编辑器。
+
+---
+
+## 9. 设定、Markdown 与关联
+
+### 9.1 关联语法解析（`lib/refs.ts`）
+
+```ts
+const REF_RE = /\[\[c:([A-Za-z0-9_-]{4,32})\|([^\]\n]{0,120})\]\]/g;
+
+export function findRefs(md: string): { id: string; name: string; start: number; end: number }[];
+export function insertRef(md: string, offset: number, id: string, name: string): string;
+export function removeRef(md: string, start: number, end: number): string;
+export function rewriteName(md: string, id: string, newName: string): string;
+export function demoteRefs(md: string, id: string, fallbackName: string): { md: string; count: number };
+```
+
+- 渲染前用 `buildRefTokenMap(md)` 一次扫描，得到 id → 名称，再从库取最新名称替换显示。
+- `demoteRefs`：把 `[[c:id|名]]` 换成纯文本名，用于卡片删除。
+- 序列化对名称中的 `|` `]` 做转义（`\|` `\]`），渲染时还原。
+
+### 9.2 Markdown 渲染（`components/MarkdownView.tsx`）
+
+- 基于 `react-native-marked`，自定义 renderer：
+  - `codespan` / `text` 后处理：将 `[[c:...]]` 替换为 `<RefChip id name onPress onRemove />`
+  - `heading2`/`heading3`、`list`、`blockquote`、`hr`、`strong`、`em` 的深色样式
+- 预处理步骤（渲染前执行）：
+  1. `resolveRefNames(md, itemMap)` → 用最新标题替换语法中的显示名
+  2. `maskRefs(md)` → 把关联语法临时替换为占位符（如 `\u0000REF0\u0000`），避免 Markdown 解析器把 `[[...]]` 当链接
+  3. 渲染时把占位符换回 chip 组件
+- 不支持的语法（表格、图片、HTML）在源码态给出黄色提示条，不影响保存。
+
+> 为什么用占位符：`[[c:id|名]]` 里含 `|`，会被部分解析器当成表格分隔符。占位符方案比改 renderer 的 inline tokenizer 更稳。
+
+### 9.3 关联 chip 交互
+
+- 预览态 chip：`[李长风 ✕]`（圆角、主题蓝底）。
+- 点 chip（非 ✕）→ `RefPopover`：底部/锚点 popover，读取卡片 `content_md` 用 `MarkdownView` 渲染，底部「打开编辑」。
+- 点 ✕ → 确认后 `removeRef` 去掉源码段，切换回源码态可看到已删。
+- 预览态是只读的（不提供输入）；所有编辑在源码态完成。
+
+### 9.4 卡片编辑保存事务
+
+```ts
+async function saveItem(draft) {
+  await db.transaction(async tx => {
+    const old = await items.get(tx, draft.id);
+    await items.update(tx, draft);
+    if (old.title !== draft.title) {
+      const cats = await categories.ofItem(tx, draft.id);
+      for (const c of cats) {
+        const { text, count } = rewriteRelationName(c.relations_text, old.title, draft.title);
+        if (count) await categories.setRelations(tx, c.id, text);
+      }
+      await rewriteRefsInCategoryBodies(tx, draft.bookId, draft.id, draft.title);
+      // 可选：也重写其它卡片正文中引用该卡片的显示名
+    }
+  });
+}
+```
+
+- 关系文本按「名称」匹配，改名必须整串替换（只替换关系行中的参与方，不误伤描述）。
+- 正文引用按 id 匹配，改名后渲染自动跟随；同时把源码里的显示名一并更新，保证导出可读。
+
+### 9.5 关系解析与序列化（`lib/relations.ts`）
+
+```ts
+const LINE_RE = /^\s*([^->|\n]+?)\s*(->|-)\s*([^>|\n]+?)\s*(?:\|\s*(.*))?$/;
+// 组1=from, 组2=方向, 组3=to, 组4=描述
+
+export function parseRelations(text: string): { relations: Relation[]; errors: { line: number; raw: string; reason: string }[] };
+export function serializeRelations(list: Relation[]): string;
+export function rewriteRelationName(text: string, oldName: string, newName: string): { text: string; count: number };
+export function relationsOfItem(list: Relation[], title: string): { dir: 'out' | 'in' | 'both'; other: string; desc: string }[];
+```
+
+- 解析失败的行原样保留并在行编辑器里标红，绝不静默丢弃。
+- 卡片编辑页「只读关系区」用 `relationsOfItem` 生成（`→` 出边、`←` 入边、`—` 双向）。
+- 保存关系时只做文本重写，不做结构化双写（单一数据源）。
+
+### 9.6 关系图（`components/RelationGraph.tsx`）
+
+- **渲染**：`react-native-svg` 的 `<Svg><G transform="translate/scale"><Rect/><Text/><Path markerEnd/></G></Svg>`。
+  - 节点：圆角矩形 + 标题文本（截断 8 字，加省略号）。
+  - 边：`<Path>` 二次贝塞尔或直线；单向加 `markerEnd` 箭头；双向不加；描述文本置于边中点。
+  - 节点尺寸固定（约 96×40），按文字长度预留。
+- **手势**：外层 `GestureDetector` 组合
+  - `Gesture.Pan()` 在节点上 → 拖动该节点（更新本地坐标 → 松手写 `graph_layout_json`）
+  - `Gesture.Pan()` 在空白 → 平移画布；`Gesture.Pinch()` → 缩放（0.5~2.0）
+  - `Gesture.Tap()` 在节点 → 打开 `RefPopover`；双击空白 → 新建卡片
+  - 手势冲突用 `.simultaneousWithExternalGesture` / `.block` 组合，参考 GH v3 的 `Gesture.Race` / `Gesture.Exclusive`
+- **布局**（`lib/graphLayout.ts`）
+  - `ring(nodes)`：按角度均分，半径随节点数调整。
+  - `bfsLayers(nodes, edges)`：仅用 `dir='forward'` 的边构建有向图，从入度为 0 的节点出发分层，孤岛归入最后一层。
+  - 预设：人物 / 地点用 `ring`，组织用 `bfsLayers`。
+  - `edgePath(a, b, dir)`：计算起止点（矩形边界交点）与弯折。
+- **位置持久化**：拖动结束 `graph_layout_json[itemId] = {x,y}`，整串写回分类行（防抖 300ms）。
+- 节点不存在但关系文本里出现的名称：跳过渲染，顶部给一条「N 条关系指向不存在的卡片」提示，点开可一键清理。
+
+### 9.7 Markdown 模板应用
+
+**两类模板**
+
+| kind | 绑定方 | 用途 | 注入方式 |
+|---|---|---|---|
+| `skeleton` | 场景（`scene_templates`，可多份） | 卡片正文骨架；生成时约束正文结构 | App 自动追加到 system 的 `## 模板` 段 |
+| `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在系统提示词编辑器用工具栏「模板」按钮插入到光标处 |
+
+```ts
+// 场景绑定的骨架模板 → system 的「## 模板」段
+function appendSkeletons(systemPrompt: string, skeletons: string[]): string {
+  if (!skeletons.length) return systemPrompt;
+  const body = skeletons.map(s => '```\\n' + s.trim() + '\\n```').join('\\n');
+  return `${systemPrompt}\\n\\n## 模板\\n${body}`;
+}
+
+// 新建卡片：该分类的 scene 绑定的第一份 skeleton 作为正文初始值
+function initialContentFor(category: lore_categories, skeletons: string[]): string {
+  return (skeletons[0] ?? '').trim();
+}
+```
+
+- 新建卡片时取该分类 `scene_id` 对应场景绑定的骨架模板预填 `content_md`（多份取第一份）。
+- 模板管理页纯源码编辑（带 Markdown 工具栏，无 `@`），保存前只做「不支持语法」提示，不阻断。
+- 两类模板在一个列表混排展示，每行带类型标签（骨架 / 提示词片段）。
+
+### 9.8 Markdown 工具栏（`lib/mdInsert.ts`）
+
+所有 Markdown 输入区（卡片正文、模板编辑、场景系统提示词）共用一条工具栏，仅作用于当前聚焦输入框、仅源码态显示。
+
+```ts
+type Sel = { start: number; end: number };
+type Result = { text: string; selection: Sel };
+
+function lineStartOf(text: string, index: number): number;
+function lineRangeOf(text: string, sel: Sel): { first: number; last: number };   // 选区覆盖的行范围
+
+function toggleHeading(text: string, sel: Sel, level: 2 | 3): Result;
+function toggleUnordered(text: string, sel: Sel): Result;
+function toggleOrdered(text: string, sel: Sel): Result;      // 多行按 1..n 编号
+function insertRef(text: string, sel: Sel, id: string, name: string): Result;  // [[c:id|name]]
+```
+
+**标题智能切换（`##` / `###`）**
+
+对目标行的行首判定：
+1. 无前缀 → 加 `## ` / `### `
+2. 已是同级（`##` 目标为 `## `；`###` 目标为 `### `）→ 去掉
+3. 现为 `### `、目标 `##` → 替换为 `## `
+4. 现为 `## `、目标 `###` → 替换为 `### `
+
+（按上面顺序判定，3/4 就是跨级替换。实现上先剥离行首已有 `#{2,3} `，再按目标写入或省略。）
+
+**列表切换（`-` / `1.`）**
+
+- 目标行已有同种前缀 → 去掉；已有异种列表前缀 → 先剥离再加目标前缀。
+- 多行选区：逐行处理；`1.` 按行序编号 `1. 2. 3.`。
+
+**选区与光标**
+
+- 无选区（`start===end`）：对包含该索引的整行做行首操作。
+- 有选区：对选区覆盖的所有行逐行处理，并保持选区覆盖范围。
+- 光标在行中间时点行首按钮：符号插到行首，光标相对偏移不变（等价于把插入点前的字符数补回去）。
+
+**`@` 插入关联 / 模板片段插入**
+
+```ts
+function insertRef(text, sel, id, name) {
+  const token = `[[c:${id}|${escapeName(name)}]]`;
+  return {
+    text: text.slice(0, sel.start) + token + text.slice(sel.end),
+    selection: { start: sel.start + token.length, end: sel.start + token.length },
+  };
+}
+
+function insertSnippet(text, sel, snippet) {
+  const next = text.slice(0, sel.start) + snippet + text.slice(sel.end);
+  return { text: next, selection: { start: sel.start + snippet.length, end: sel.start + snippet.length } };
+}
+```
+
+- 打开 `RefPicker` 前记录当前选区；选择器关闭后按记录的选区插入（避免键盘弹回导致选区丢失）。
+- 名称中的 `|` `]` 转义（`\|` `\]`），渲染时还原。
+- 场景系统提示词编辑器的工具栏多一个 **`模板`** 按钮：点击弹出 `kind='prompt'` 片段列表，选中后 `insertSnippet` 插入光标处（可多次插入）。
+
+**RN 侧接线**
+
+- `TextInput` 受控 `selection` + `onSelectionChange` 记录光标。
+- 插入后 `requestAnimationFrame` 再 `setSelection`，避免 Android 键盘抖动/光标跳回。
+- 点工具栏按钮时不让 `TextInput` 失焦（`Pressable` + `keyboardShouldPersistTaps`）。
+- 工具栏放在输入区下方、随键盘上浮（`KeyboardAvoidingView` / `adjustResize`）。
+
+---
+
+## 10. 关系与关联的性能与一致性
+
+| 场景 | 处理 |
+|---|---|
+| 卡片列表加载 | 一次查 `lore_items`（按 `category_id`），不 join 关系文本 |
+| 关系视图打开 | 一次查分类行 + 该分类全部卡片标题（构造 name→id 映射） |
+| 关联渲染 | 卡片编辑页打开时一次性查询被引用卡片（`findRefs` 的 id 集合 → `IN (...)`），避免逐 chip 查询 |
+| 引用完整性 | 无数据库外键（正文是文本），靠删除流程扫描维护 |
+| 删除卡片 | `demoteRefs` 扫该书的 `lore_items.content_md` + `md_templates`（不扫章节），批量 UPDATE 在同一事务 |
+| 分类删除 | 级联删卡片（FK）→ 关系文本随分类行删除 |
+
+> 扫描范围：单本书的卡片正文通常 < 2MB，`LIKE '%[[c:<id>|%'` 先粗筛再用正则替换，足够快。
+
+---
+
+## 11. AI 子系统
+
+### 11.1 SSE 客户端（`lib/sse.ts`）
+
+```ts
+export function streamChat({ config, messages, signal, onDelta, onDone, onError }) {
+  const es = new EventSource(`${config.base_url.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.api_key}`,
+      ...extraHeaders(config.extra_json),
+    },
+    body: JSON.stringify({
+      model: config.model, stream: true,
+      temperature: config.temperature, max_tokens: config.max_tokens, messages,
+    }),
+    pollingInterval: 0,
+    timeout: 0,
+  });
+  es.addEventListener('message', e => {
+    if (e.data === '[DONE]') return onDone();
+    try {
+      const delta = JSON.parse(e.data)?.choices?.[0]?.delta?.content;
+      if (delta) onDelta(delta);
+    } catch { /* 忽略心跳 */ }
+  });
+  es.addEventListener('error', onError);
+  return () => es.close();
+}
+```
+
+- 首字超时 30s、空闲超时 60s（自行定时器）。
+- 中止 → `close()` + assistant 消息标 `aborted`；「继续」追加 user 指令沿同一 assistant 消息续写。
+- 「换一组」用同一 `context_json` 重发，原地覆盖 assistant 消息。
+- 不支持流式的端点：首包非 `data:` 结构时退化为一次性读取。
+
+### 11.2 提示词拼接（`ai/contextBuilder.ts`）
+
+最终 system 提示词由「场景系统提示词 + 骨架模板段 + 绑定卡片段 + 关系文本（+ 预留开关）」拼成，格式约束由 `output_kind` 决定是否注入。
+
+**默认对话（`scene_id IS NULL`）**
+
+```
+system = 无（messages 里不含 system 角色，只有 user / assistant 历史）
+```
+
+**通用拼装骨架**
+
+```
+system = scene.system_prompt
+       + [场景绑定了骨架模板时]
+            "## 模板\n```\n(skeleton 全文，多份依次拼接)\n```"
+       + [场景绑定了卡片时]
+            "## 上下文"
+            每张卡片：## 分类名 / ### 卡片标题 / (正文全文)
+            该分类相关关系文本：### 分类名 · 关系 / (相关行)
+       + [output_kind='cards'] App 固定的 JSON 格式约束（见 §11.4）
+       + [预留开关命中时] 章节正文 / 前 N 章摘要 / 大纲卡片
+user   = 选区（润色）/ 初始方向（卡片生成）/ 用户输入（其他）
+```
+
+**润色（`type='menu'`，`output_kind='text'`）**
+
+```
+system = scene.system_prompt        // 不绑模板、不绑卡片、不带关系
+user   = 选区文本
+```
+
+- 由 `ai/polishRuntime.ts` 一次性流式执行，**不落 ai_sessions / ai_messages**。
+
+**卡片生成（`type='card_gen'`，`output_kind='cards'`）**
+
+```
+system = scene.system_prompt
+       + "## 模板" + 场景绑定的 skeleton（如该分类的人物骨架）
+       + "## 上下文" + 场景绑定的卡片（默认「作品」卡片正文 + 相关关系）
+       + App 固定 JSON 格式约束
+user   = 初始方向
+```
+
+**灵感起书（`type='book_idea'`，`output_kind='cards'`）**
+
+```
+system = scene.system_prompt
+       + "## 模板" + 全部 9 份 skeleton（人物/地点/组织/物品/世界观/作品/大纲/事件/通用）
+       + App 固定 JSON 格式约束（要求 categoryId 用分类的 builtin_key）
+user   = 多轮对话的用户输入
+```
+
+**卡片与关系收集规则**
+
+- 场景绑定的卡片来自 `scene_cards`；卡片生成默认绑「作品」那一条。
+- 卡片按分类分组输出：分类名 `##`、卡片标题 `###`、正文原样；空分类不输出。
+- 行内关联处理：卡片正文里的 `[[c:id|名]]` 拼进提示词时**只还原为名称**（不展开正文）。
+- 关系文本：仅当场景绑定了卡片时附带，取相关分类 `relations_text`，**任一端是已绑定卡片名称**的行即带上；位置在该分类卡片之后（`### 分类名 · 关系`）。
+
+**预留开关（`scenes.switches`，v1 不实现）**
+
+- `includeChapter` / `includeChapterSummary` / `includeOutline` 命中时，分别在 system 末尾追加章节正文 / 前 N 章摘要 / 大纲卡片。字段先存在，逻辑留空。
+
+**预算与冻结**
+
+- 首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`（默认对话为 NULL），**之后每轮直接复用该快照**，不再重新采集。
+- 每轮把 `context_json`（含各部分字符数、`model`、`systemChars`）记在 user 消息上，供「换一组」复现与审计。
+- 因内容已冻结：修改场景提示词或绑定卡片正文**不影响已锁定会话**；要换只能新建会话。
+
+### 11.3 会话运行时（`ai/conversationStore.ts`）
+
+```ts
+type Runtime = { sessionId: string; streaming: boolean; abort: (() => void) | null; draftMessageId: string | null };
+const runtimes = new Map<string, Runtime>();   // 模块级，跨 Tab 存活
+
+async function openSession(bookId: string): Promise<Session> {
+  const empty = await sessions.findEmpty(bookId);   // turn_count = 0，保留其 scene_id
+  if (empty) return empty;
+  return sessions.create({ bookId, sceneId: null, title: '未命名会话' });
+}
+
+async function send(session, input) {
+  if (session.turn_count === 0) {
+    const system = session.scene_id ? buildSystem(session.scene_id) : null;
+    await sessions.setSnapshot(session.id, system);        // 冻结
+    await sessions.setTitle(session.id, makeTitle(session, input));  // 定名
+  }
+  const system = session.system_snapshot;                 // 之后永久用快照
+  // ... 写 user 消息（含 context_json）、assistant streaming、启动 SSE
+}
+```
+
+- 发送：写 user 消息（含 `context_json`）→ 写空 assistant 消息（`streaming`）→ 启动 SSE → 每 120ms 批量 flush 增量。
+- 完成：`done` + `last_message_at` + `turn_count+1`；若当前不是 AI Tab 或不是当前会话 → `unread=1`。
+- 失败：`error` + `meta_json.error`，保留部分内容。
+- 进入 AI Tab 且打开该会话 → `unread=0`。
+- 空会话不入会话切换列表（查询加 `turn_count > 0`）。
+
+### 11.4 结构化输出协议
+
+`output_kind='cards'` 时，App 在 system 末尾追加固定格式约束（用户不可改）：
+
+```
+## 输出要求
+只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
+{"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
+可返回一张或多张卡片；每张卡片的正文严格遵循对应分类在「## 模板」中给出的结构。
+```
+
+AI 返回：
+
+```json
+{
+  "items": [
+    { "categoryId": "character", "title": "李长风", "contentMd": "## 基础\n- 身份：…" },
+    { "categoryId": "place", "title": "落雁城", "contentMd": "## 概览\n…" }
+  ]
+}
+```
+
+- 灵感起书同理，只是 `items` 里可混合多个分类（含 `work`、`world` 的文档卡片、`outline`、`event`）。
+- `categoryId` 优先按 `builtin_key` 解析到本书对应分类，其次按分类 id。
+- 解析容错：先 `JSON.parse`；失败则截取首个 `{` 到最后一个 `}`；再失败退化为纯文本展示 + 「手动填入」。
+
+**卡片渲染与采纳**
+
+- `cards` 回复在气泡内渲染为卡片列表（标题 + 正文首段），点卡片展开详情（`MarkdownView`）。
+- 采纳：逐张或全选 → 新建 `lore_items`；同名标题提示「覆盖 / 另存为新卡片 / 跳过」。
+- 采纳走改名同步事务（§9.4），生成正文即按分类骨架模板组织。
+- 「作品」卡片采纳时同时更新 `books.title`（书名）与状态。
+- 若卡片缺少 `categoryId` 或指向不存在的分类 → 回退到会话锚点分类；仍无则标红要求先选分类。
+
+### 11.5 场景与内置场景（v1 共 6 个）
+
+| builtin_key | 名称 | type | 归属 | 绑骨架模板 | 绑卡片 | output_kind |
+|---|---|---|---|---|---|---|
+| `polish` | 润色 | menu | 本书 | — | — | text |
+| `char_gen` | 人物生成 | card_gen | 本书 | 人物 | 作品 | cards |
+| `place_gen` | 地点生成 | card_gen | 本书 | 地点 | 作品 | cards |
+| `org_gen` | 组织生成 | card_gen | 本书 | 组织 | 作品 | cards |
+| `item_gen` | 物品生成 | card_gen | 本书 | 物品 | 作品 | cards |
+| `book_idea` | 灵感起书 | book_idea | 全局 | 全部 9 份 | — | cards |
+
+- 建书时复制 5 个本书场景（润色 + 4 个分类生成）；全局场景只有一份（`book_id IS NULL`）。
+- 4 个分类场景的系统提示词**初始文案相同**（「请严格按提供的模板生成卡片，正文只含模板小节，不增删」），用户可各自修改。
+- 大纲、事件不配场景，只在灵感起书时产出卡片；作品、世界观为文档型，不配生成场景。
+- 「自定义场景」后续开放；v1 UI 中不可新建。
+- 内置场景仅系统提示词可编辑；type / output_kind 只读；不可删。
+
+**润色的触发**
+
+- 选中菜单点击「润色」→ 打开章节内 `PolishPopover`（不切 Tab、不建会话）→ 选区作为第一条 user 消息 → 立即流式。
+
+**卡片生成的触发（会话先建、场景后配）**
+
+1. 入口：分类列表页「＋ → AI 生成」，或 AI Tab「＋」。
+2. 会话管理器 `openSession()`：找本书 `turn_count = 0` 的空会话，有则复用（保留其 `scene_id`），无则新建（`scene_id = NULL`、`title = '未命名会话'`、`system_snapshot = NULL`）。
+3. 从分类页进入时预置 `scene_id` 为该分类的生成场景；用户可在会话头部「选择场景」改（未锁定前）。
+4. 输入方向文本 → 发送；发送时如首条消息则冻结 `system_snapshot` 并定标题。
+5. 采集冻结 system（场景提示词 + 骨架模板 + 上下文卡片 + 关系 + `cards` 格式约束）→ 生成 `cards`。
+
+**场景锁定与内容冻结**
+
+- 锁定条件：`turn_count > 0`。首条消息发送后，头部场景 chip 变为只读，点击提示「场景已固定，如需更换请新建会话」。
+- 内容冻结：首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`；后续每轮**只读快照**，不再重新采集。因此之后修改场景提示词或绑定卡片正文，**不影响进行中的会话**。
+- `scene_id IS NULL`（默认对话）：`system_snapshot` 为 NULL，请求 messages 中**不含 system**，只有 user/assistant 历史。
+- 模型 `ai_config_id` 可中途切换，不影响 system 快照，每轮 `context_json.model` 记录实际值。
+
+### 11.6 采纳
+
+| 锚点 | 采纳动作 |
+|---|---|
+| 章节（润色） | `PolishPopover` 内点「采纳」→ `snapshotChapter('ai_adopt')` → 用生成文本替换选区 → 关闭浮层（不落会话、不走差异视图） |
+| 卡片（卡片生成/灵感起书） | `cards` 回复逐张/全选 → 新建 `lore_items`；同名提示覆盖/另存/跳过；保存走 9.4 事务（含改名同步） |
+| 全文章节（快照对比） | 见 §8/§11.7，`DiffScreen` 只读对比，整章回滚 |
+
+> `DiffScreen` v1 仅用于**快照对比**（无勾选、仅整章回滚）；AI 润色采纳不经差异视图。
+
+### 11.7 差异视图（快照对比）
+
+> v1 中差异视图**仅用于快照对比**：单栏内联呈现、只读、无勾选，底部只有「回滚到此版本」。AI 润色采纳不经此视图（见 §11.6 / §11.8）。下面的块结构与 `applyDiff` 先保留，供后续「逐块采纳」扩展。
+
+**数据结构（`lib/diff.ts`）**
+
+```ts
+type Range = [number, number];               // 字符区间 [start, end)
+
+type ChangeBlock = {
+  id: string;                                // `${index}-${hash(old+new)}`
+  oldLines: string[];                        // 空数组 = 纯新增
+  newLines: string[];                        // 空数组 = 纯删除
+  inline: { old: Range[]; new: Range[] };    // 行内红删 / 绿增区间（按行索引分组）
+};
+
+type Segment =
+  | { kind: 'equal'; lines: string[] }
+  | { kind: 'collapsed'; count: number; lines: string[] }   // 折叠 > 3 段的未变内容
+  | { kind: 'change'; block: ChangeBlock };
+
+buildDiff(oldText: string, newText: string): Segment[]
+applyDiff(segments: Segment[], appliedIds: Set<string> | 'all'): string
+```
+
+**构建算法（四步）**
+
+1. `diffLines(oldText, newText)` 按段落切分（**以 `\n` 切分，保留空行**，不做 trim）。
+2. 相邻的 `removed` 与 `added` 片段合并为同一个 `ChangeBlock`；连续的纯 `added` 也是块（`oldLines=[]`），连续的纯 `removed` 同样是块（`newLines=[]`）。
+3. 块内**按序配对**：第 i 条 `oldLines` 与第 i 条 `newLines` 用 `diffChars` 求行内区间，写入 `inline.old[i]` / `inline.new[i]`；多出的行整行标色（旧行标红、新行标绿）。
+4. 连续的 `equal` 段：
+   - `length <= 3` → 输出 `equal`；
+   - `length > 3` → 拆成「首 1 行 `equal` + `collapsed(count = length - 2)` + 末 1 行 `equal`」，折叠行点击展开后原地替换为 `equal`（展开状态存组件 state，不重构 `Segment[]`）。
+
+`id` 用 `index + hash(old+new)` 生成，哈希前 8 位，保证同一对文本重复构建时 id 稳定。
+
+**应用算法**
+
+```ts
+function applyDiff(segments, applied) {
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === 'equal') out.push(...seg.lines);
+    else if (seg.kind === 'collapsed') { /* 折叠的未变内容永远保留 */ out.push(...seg.lines); }
+    else {
+      const chosen = applied === 'all' || applied.has(seg.block.id) ? seg.block.newLines : seg.block.oldLines;
+      out.push(...chosen);
+    }
+  }
+  return out.join('\n');
+}
+```
+
+- 只应用部分块时，未勾选的块用 `oldLines` 还原（所以重建后的文本 = 原文中被选中的块替换为新内容，其余保持原样）。
+- 应用前必须把编辑器里未落库的内容 flush，并以库中正文作为 `oldText`。
+
+**渲染（组件职责）**
+
+| 组件 | 职责 |
+|---|---|
+| `components/DiffView.tsx` | 遍历 `Segment[]`：`equal` 正常色；`collapsed` 渲染「…… N 段未变更 …… ▸ 展开」；`change` 交给 `DiffBlock`。顶部可选「仅变更」开关（隐藏所有 `equal`/`collapsed`）。 |
+| `components/DiffBlock.tsx` | 旧段（红底 + 删除线 + 行内深红）+ 新段（绿底 + 行内深绿）。v1 无勾选框/应用按钮（只读）。 |
+| `features/chapters/SnapshotDiffScreen.tsx` | 快照对比：复用 `DiffView`，底部单按钮「回滚到此版本」（回滚前自动兼错）。 |
+
+**回滚写入序列（快照对比）**
+
+```
+snapshotChapter(chapterId, 'rollback')   // 先存当前正文
+chapters.updateContent(chapterId, snapshot.content, snapshot.word_count)
+emit('chapter:changed', { chapterId })
+```
+
+**边界**
+
+- `oldText === newText` → 显示「没有差异」空态。
+- 回滚本身不改变章节状态、不触发摘要更新。
+- 折叠状态只影响视图，不影响数据。
+
+---
+
+## 12. 原生选中菜单
+
+目标：长按/选中文字后，系统菜单里直接出现场景名（当前仅「润色」）。
+
+### 12.1 Kotlin（约 60 行）
+
+```kotlin
+// android/app/src/main/java/com/moxia/app/SelectionActionModule.kt
+class SelectionActionModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
+  override fun getName() = "SelectionAction"
+
+  @ReactMethod
+  fun install(actionsJson: String) {
+    val actions = JSONArray(actionsJson)
+    val activity = currentActivity ?: return
+    activity.runOnUiThread {
+      val editText = findReactEditText(activity.window.decorView) ?: return@runOnUiThread
+      val original = editText.customSelectionActionModeCallback
+      editText.customSelectionActionModeCallback = object : ActionMode.Callback {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+          original?.onCreateActionMode(mode, menu) ?: run { }
+          actions.forEachIndexed { i, a ->
+            menu.add(Menu.NONE, MENU_ID_BASE + i, Menu.NONE, a.getString("label"))
+              .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+          }
+          return true
+        }
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) =
+          original?.onPrepareActionMode(mode, menu) ?: false
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+          val idx = item.itemId - MENU_ID_BASE
+          if (idx < 0 || idx >= actions.length()) return original?.onActionItemClicked(mode, item) ?: false
+          val action = actions.optJSONObject(idx) ?: return false
+          emit("MoxiaSelection", Arguments.createMap().apply {
+            putString("actionId", action.getString("id"))
+            putString("text", editText.text.substring(editText.selectionStart, editText.selectionEnd))
+            putInt("start", editText.selectionStart)
+            putInt("end", editText.selectionEnd)
+          })
+          mode.finish()
+          return true
+        }
+        override fun onDestroyActionMode(mode: ActionMode) { original?.onDestroyActionMode(mode) }
+      }
+    }
+  }
+  // findReactEditText: 递归 decorView，命中 com.facebook.react.views.textinput.ReactEditText
+}
+```
+
+- 注册 `SelectionActionPackage` 并在 `MainApplication.kt` 里 `add(SelectionActionPackage())`。
+- JS 侧 `src/native/selectionMenu.ts`：`NativeModules.SelectionAction.install(JSON.stringify(scenes))` + `DeviceEventEmitter.addListener('MoxiaSelection', …)`；场景变化时重新 `install`。
+
+### 12.2 已知不确定性
+
+`ReactEditText` 自身也会设置 `customSelectionActionModeCallback`（粘贴/分享等），直接覆盖有冲突风险。
+
+M0 PoC 顺序：
+1. **包装**（首选）：保存原 callback，先调原实现再 `menu.add`，`onActionItemClicked` 未命中时回落原实现（见上面代码）。
+2. 直接覆盖：测剪切/复制/粘贴是否仍正常。
+3. 降级：编辑器键盘上方浮动工具条（`KeyboardAvoidingView` + 选中状态监听），仅丢失「在系统菜单内」的形态。
+
+**M0 结论（真机已验证）**：采用①包装方案**通过**。长按选中出现「润色」自定义项；系统项（剪切/复制/粘贴/翻译/搜索/分享/朗读等）保留且正常，属预期；「润色」回调携带选中原文与选区。无需降级。
+
+### 12.3 菜单内容
+
+由当前书 `scenes` 中 `type='menu'` 的全部场景生成，当前只有「润色」。点击 → 打开章节内 `PolishPopover`（不切 Tab、不建会话），选区自动填入。
+
+### 11.8 润色运行时（`ai/polishRuntime.ts`）
+
+润色是一次性操作：不进 AI Tab、不写 `ai_sessions / ai_messages`，仅在 `PolishPopover` 内完成。
+
+```ts
+type PolishState = {
+  source: string;          // 选中原文（只读展示，固定不覆盖）
+  result: string;          // 当前生成结果（每次覆盖）
+  streaming: boolean;
+  abort: (() => void) | null;
+};
+
+// 每次「发送」/「换一组」：清空 result → 用同一 system + user 重新流式，覆盖 result
+```
+
+- `system = scene.system_prompt`；`user` = 选区原文（首个请求）+ 用户可选补充方向（追加为后续 user 消息，由同一运行时拼接）。
+- 结果只写入 `state.result`，**不落库、不建快照**；「采纳」时才 `snapshotChapter('ai_adopt')` + 替换选区 + 关闭浮层。
+- 可中止；关闭浮层即丢弃 state（无历史记录）。
+- 复用 `lib/sse.ts`，不依赖 `conversationStore`。
+
+---
+
+## 13. 导入导出
+
+### 13.1 导出
+
+```ts
+const text = buildBackupJson(book);      // 或 buildTxt / buildMarkdown
+if (byteLength(text) > 2 * 1024 * 1024) {
+  const path = `${cacheDir}/moxia-${Date.now()}.json`;
+  await FileSystem.writeFile(path, base64EncodeUtf8(text), 'base64');
+  await Share.open({ url: 'file://' + path, type: 'application/json', failOnCancel: false });
+} else {
+  await Share.open({ url: `data:application/json;base64,${base64EncodeUtf8(text)}`, filename, failOnCancel: false });
+}
+```
+
+JSON 结构：
+
+```json
+{
+  "app": "moxia", "schemaVersion": 1, "exportedAt": 1763900000000, "includeApiKeys": false,
+  "books": [], "chapters": [], "chapterSnapshots": [],
+  "mdTemplates": [], "loreCategories": [], "loreItems": [],
+  "scenes": [], "sceneTemplates": [], "sceneCards": [],
+  "aiConfigs": [], "aiSessions": [], "aiMessages": []
+}
+```
+
+- **Markdown 导出**额外可选「附带设定集」：按分类输出 `# 分类名` + 每张卡片 `## 标题` + 正文；关联语法原样导出（可读），或替换为纯名（选项）。
+- 关系文本随分类导出为 `## 分类名 · 关系` 代码块。
+
+### 13.2 导入
+
+1. `pick({ type: [types.json] })` → `keepLocalCopy` 到缓存；
+2. `FileAccess.readFile(path, 'utf8')` → `JSON.parse`；
+3. 校验 `app` 与 `schemaVersion`；
+4. 冲突策略：`作为新作品导入`（重生成所有 id，书名加「(导入)」）/ `覆盖同名作品`（删原书前先为受影响章节建 `import` 快照）；
+5. 单事务写入，`idMap` 重映射所有外键（含 `lore_categories.scene_id`、`scene_templates`、`scene_cards`）；
+6. 结果页：新建 N 部、M 章、K 张卡片、J 条关系。
+
+> 导入时若 `mdTemplates` 与本地预设同名，按 id 匹配；新 id 的模板直接插入。
+
+---
+
+## 14. 性能与风险
+
+| 项 | 措施 |
+|---|---|
+| 章节列表长 | `FlatList` + `getItemLayout`；超 500 章再换 FlashList |
+| 正文编辑卡顿 | 单实例 TextInput；`useRef` 存文本，避免高频 setState |
+| 卡片正文编辑 | 手动保存；预览切换时 `MarkdownView` 用 `useMemo` 缓存渲染结果 |
+| Markdown 大文档渲染 | 超过 2 万字符提示拆分为多张卡片 |
+| 关系图节点多 | 超过 80 节点提示「建议切换卡片视图」；SVG 渲染仍需保持单层 `<G>` |
+| 快照膨胀 | 去重 + 5 份 + 锁定上限 |
+| 流式写库频率 | 120ms 批量 flush |
+| 原生库兼容 | M0 已真机验证：选中菜单（包装方案）、`reorderable-list` 拖拽、SVG 关系图、`react-native-sse` 流式**全部通过**；仍需保留降级预案（选中菜单 → 浮动条；关系图 → 纯列表；拖拽 → 长按上移/下移） |
+| `react-native-marked` 解析 | 关联占位符法绕开 `[[...]]`；不支持的语法只提示不阻断 |
+
+---
+
+## 15. 质量校验
+
+```powershell
+npx tsc --noEmit
+npx eslint .
+npx jest
+```
+
+单测（纯函数，无需真机）：
+- `hash.ts` / `wordcount.ts`
+- `diff.ts`：
+  - 相邻增删合并成同一块、连续纯增/纯删各自成块
+  - 折叠阈值（3 段边界：3 不折、4 折、首尾各留 1 行）
+  - 行内区间（配对行 `diffChars` 结果、多出行整行标色）
+  - `applyDiff` 全选 / 部分勾选 / 空勾选（= 原文）/ 纯新增块 / 纯删除块
+  - `oldText === newText` 返回空段列表
+  - 块 id 稳定性（同输入重复构建 id 相同）
+- `refs.ts`：解析、插入、删除、改名重写、降级（含名称里带 `|` `]` 的转义）
+- `relations.ts`：三种写法解析、错误行保留、改名替换不误伤描述
+- `graphLayout.ts`：环形、BFS 分层、孤岛处理
+- `mdInsert.ts`：标题智能切换（无→加、同级→去、跨级→替换）、列表切换、多行编号、行中光标、`insertSnippet`
+- `contextBuilder.ts`：模板段追加、卡片分组、关系行筛选、`cards` 格式约束注入、`buildSystem(null)` 返回空字符串
+- `sessionRuntime`：`findEmpty` 复用（保留 scene_id）、首条消息冻结 `system_snapshot` 与定标题、已锁定会话不重算 system、改场景内容不影响旧会话、标题三态（未命名/对话·摘要/分类或场景名·摘要）
+- `backup.ts`：id 重映射、版本校验
+- `blueprint.ts`：卡片集 JSON 容错解析、`builtin_key`/`id` 解析、建书事务外键重映射
+
+---
+
+## 16. M0 任务清单（可直接执行，✅ 已完成真机验证）
+
+1. ✅ 改名改包名（§3.1），`MainActivity` 组件名 `Moxia`。
+2. ✅ 装依赖分三批（§2.3），每批后 `run-android`。
+3. ✅ `App.tsx` 换成 `GestureHandlerRootView > SafeAreaProvider > BootGate > 5 Tab 骨架`，验证保活（切 Tab 后 TextInput 内容仍在）。
+4. ✅ `src/db` 建库 + `migrations[0]` 全量 DDL + `seed`，启动打印 `user_version` 与预设数量（实测 分类 8/8 · 模板 13/13 · 场景 1/1）。
+5. ✅ PoC ①：原生选中菜单（包装方案，通过）。
+6. ✅ PoC ②：`reorderable-list` 拖拽静态列表（通过；改动后需 `--reset-cache` 整包重载）。
+7. ✅ `react-native-marked` 渲染 `##`/列表 Markdown（注意其浅色模式硬编码白底，需覆盖 FlatList 背景）。
+8. ✅ PoC ③：`react-native-svg` + GH 画 3 节点 2 边，拖动与缩放（通过）。
+9. ✅ SSE：真端点跑通流式（DeepSeek，通过；输入需 `trim`）。
+10. PoC 页保留在「设置 → PoC 实验台」，进入 M1 后可按需删除。
