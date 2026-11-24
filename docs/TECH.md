@@ -428,6 +428,12 @@ CREATE TABLE app_settings (
 // lore_categories.graph_layout_json
 type GraphLayout = { [itemId: string]: { x: number; y: number } };
 
+// lore_categories.icon
+// 存「图标键」而非 emoji/字符；由 components/CategoryIcon 用 react-native-svg 绘制。
+// 预设默认键：work=book / character=user / place=map / org=landmark /
+//             item=sword / world=globe / outline=list / event=zap；空串回退 'file'。
+// 可选键集见 lib/categoryIcon.ts 的 CATEGORY_ICON_CHOICES。
+
 // lore_categories.relations_text 的解析结果
 type Relation = {
   fromName: string;

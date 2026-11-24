@@ -1,0 +1,523 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
+import { BackButton } from '../../components/BackButton';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { IconPicker } from '../../components/IconPicker';
+import { TextField } from '../../components/TextField';
+import { getDb } from '../../db/db';
+import {
+  countCardsByCategory,
+  createCategory,
+  deleteCategory,
+  getCategory,
+  updateCategory,
+} from '../../db/repos/categories';
+import { listBookScenes } from '../../db/repos/scenes';
+import type { CategoryRow, CategoryView, SceneRow } from '../../db/types';
+import { iconFor } from '../../lib/categoryIcon';
+import type { LoreStackParamList } from '../../nav/types';
+import { useCurrentBook } from '../../state/CurrentBookContext';
+import { colors, fontSize, radius, spacing } from '../../theme/tokens';
+
+type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryEdit'>;
+type Route = RouteProp<LoreStackParamList, 'CategoryEdit'>;
+
+function CheckRow({
+  label,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={disabled ? undefined : onToggle}
+      style={[styles.checkRow, disabled && styles.checkRowDisabled]}>
+      <View style={[styles.checkbox, checked && styles.checkboxOn]}>
+        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+      </View>
+      <Text style={styles.checkLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function CategoryEditScreen() {
+  const navigation = useNavigation<Nav>();
+  const route = useRoute<Route>();
+  const insets = useSafeAreaInsets();
+  const { bookId } = useCurrentBook();
+  const categoryId = route.params?.categoryId;
+
+  const [category, setCategory] = useState<CategoryRow | null>(null);
+  const [scenes, setScenes] = useState<SceneRow[]>([]);
+  const [cardCount, setCardCount] = useState(0);
+  const [loading, setLoading] = useState(Boolean(categoryId));
+  const [saving, setSaving] = useState(false);
+
+  const [name, setName] = useState('');
+  const [icon, setIcon] = useState('');
+  const [view, setView] = useState<CategoryView>('card');
+  const [enableRelation, setEnableRelation] = useState(false);
+  const [relForward, setRelForward] = useState(false);
+  const [relBoth, setRelBoth] = useState(false);
+  const [relDesc, setRelDesc] = useState(false);
+  const [sceneId, setSceneId] = useState<string | null>(null);
+
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [sceneSheetOpen, setSceneSheetOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!bookId) {
+      setLoading(false);
+      return;
+    }
+    const db = await getDb();
+    const sceneRows = await listBookScenes(db, bookId);
+    setScenes(sceneRows);
+
+    if (categoryId) {
+      const cat = await getCategory(db, categoryId);
+      if (cat) {
+        setCategory(cat);
+        setName(cat.name);
+        setIcon(cat.icon);
+        setView(cat.view);
+        setEnableRelation(cat.enable_relation === 1);
+        setRelForward(cat.rel_forward === 1);
+        setRelBoth(cat.rel_both === 1);
+        setRelDesc(cat.rel_desc === 1);
+        setSceneId(cat.scene_id);
+      }
+      const counts = await countCardsByCategory(db, bookId);
+      setCardCount(counts[categoryId] ?? 0);
+    }
+    setLoading(false);
+  }, [bookId, categoryId]);
+
+  useEffect(() => {
+    load().catch(error => {
+      console.log('[Moxia] load category edit failed', error);
+      setLoading(false);
+    });
+  }, [load]);
+
+  const isPreset = (category?.is_preset ?? 0) === 1;
+  const isDocument = view === 'document';
+  const sceneName = useMemo(() => {
+    if (!sceneId) {
+      return '无';
+    }
+    return scenes.find(s => s.id === sceneId)?.name ?? '无';
+  }, [sceneId, scenes]);
+
+  const sceneItems: ActionSheetItem[] = [
+    { label: '无', onPress: () => setSceneId(null) },
+    ...scenes.map(scene => ({
+      label: scene.name,
+      onPress: () => setSceneId(scene.id),
+    })),
+  ];
+
+  const handleSave = useCallback(async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      Alert.alert('请填写名称', '分类名称不能为空。');
+      return;
+    }
+    if (!bookId || saving) {
+      return;
+    }
+
+    // Guard card → document conversion with more than one card.
+    if (category && category.view === 'card' && view === 'document' && cardCount > 1) {
+      Alert.alert('无法切换视图', `该分类已有 ${cardCount} 张卡片，不能改为单篇文档。`);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const db = await getDb();
+      if (category) {
+        // Relations only apply to card-list categories; document categories
+        // always persist as relation-off.
+        const relationsOn = !isDocument && enableRelation;
+        await updateCategory(db, category.id, {
+          name: trimmed,
+          icon,
+          ...(isPreset ? {} : { view }),
+          enable_relation: relationsOn ? 1 : 0,
+          rel_forward: relationsOn && relForward ? 1 : 0,
+          rel_both: relationsOn && relBoth ? 1 : 0,
+          rel_desc: relationsOn && relDesc ? 1 : 0,
+          scene_id: sceneId,
+        });
+      } else {
+        await createCategory(db, { bookId, name: trimmed, icon, view });
+      }
+      navigation.goBack();
+    } catch (error) {
+      console.log('[Moxia] save category failed', error);
+      Alert.alert('保存失败', '请稍后重试。');
+    } finally {
+      setSaving(false);
+    }
+  }, [
+    name,
+    bookId,
+    saving,
+    category,
+    view,
+    isDocument,
+    cardCount,
+    icon,
+    isPreset,
+    enableRelation,
+    relForward,
+    relBoth,
+    relDesc,
+    sceneId,
+    navigation,
+  ]);
+
+  const handleDelete = useCallback(async () => {
+    if (!category) {
+      return;
+    }
+    const db = await getDb();
+    await deleteCategory(db, category.id);
+    setDeleting(false);
+    navigation.goBack();
+  }, [category, navigation]);
+
+  if (loading) {
+    return (
+      <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (!bookId) {
+    return (
+      <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
+        <Text style={styles.muted}>没有打开的作品。</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
+      <View style={styles.header}>
+        <BackButton onPress={() => navigation.goBack()} />
+        <Text style={styles.headerTitle}>{category ? '编辑分类' : '新建分类'}</Text>
+        <Pressable onPress={handleSave} disabled={saving} hitSlop={10}>
+          <Text style={[styles.headerAction, saving && styles.headerActionDisabled]}>
+            {saving ? '保存中…' : '保存'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
+        keyboardShouldPersistTaps="handled">
+        <Text style={styles.label}>名称</Text>
+        <TextField value={name} onChangeText={setName} placeholder="分类名称" />
+
+        <Text style={styles.label}>图标</Text>
+        <Pressable onPress={() => setIconPickerOpen(true)} style={styles.iconRow}>
+          <CategoryIcon
+            name={iconFor({ icon, builtin_key: category?.builtin_key ?? null })}
+            size={30}
+            color={colors.text}
+          />
+          <Text style={styles.iconHint}>选择图标</Text>
+        </Pressable>
+
+        <Text style={styles.label}>视图</Text>
+        <View style={styles.segmentRow}>
+          {(['card', 'document'] as CategoryView[]).map(option => {
+            const active = view === option;
+            return (
+              <Pressable
+                key={option}
+                disabled={isPreset}
+                onPress={() => setView(option)}
+                style={[
+                  styles.segment,
+                  active && styles.segmentActive,
+                  isPreset && styles.segmentDisabled,
+                ]}>
+                <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                  {option === 'card' ? '卡片列表' : '单篇文档'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {isPreset ? <Text style={styles.hint}>预设分类的视图不可修改。</Text> : null}
+
+        {isDocument ? null : (
+          <>
+            <Text style={styles.label}>关系</Text>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>开启关系</Text>
+              <Switch
+                value={enableRelation}
+                onValueChange={setEnableRelation}
+                trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
+                thumbColor={colors.text}
+              />
+            </View>
+            <CheckRow
+              label="单向 A → B"
+              checked={relForward}
+              disabled={!enableRelation}
+              onToggle={() => setRelForward(v => !v)}
+            />
+            <CheckRow
+              label="双向 A — B"
+              checked={relBoth}
+              disabled={!enableRelation}
+              onToggle={() => setRelBoth(v => !v)}
+            />
+            <CheckRow
+              label="关系描述"
+              checked={relDesc}
+              disabled={!enableRelation}
+              onToggle={() => setRelDesc(v => !v)}
+            />
+          </>
+        )}
+
+        <Text style={styles.label}>生成场景</Text>
+        <Pressable onPress={() => setSceneSheetOpen(true)} style={styles.pickerRow}>
+          <Text style={styles.pickerValue}>{sceneName}</Text>
+          <Text style={styles.pickerChevron}>▾</Text>
+        </Pressable>
+
+        {category && !isPreset ? (
+          <Pressable
+            onPress={() => setDeleting(true)}
+            style={({ pressed }) => [styles.deleteButton, pressed && styles.deletePressed]}>
+            <Text style={styles.deleteLabel}>删除分类</Text>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+
+      <IconPicker
+        visible={iconPickerOpen}
+        value={icon}
+        onSelect={setIcon}
+        onClose={() => setIconPickerOpen(false)}
+      />
+
+      <ActionSheet
+        visible={sceneSheetOpen}
+        title="生成场景"
+        items={sceneItems}
+        onClose={() => setSceneSheetOpen(false)}
+      />
+
+      <ConfirmDialog
+        visible={deleting}
+        title={`删除「${category?.name ?? ''}」？`}
+        message="该自定义分类下的卡片与关系文本将被一并删除，无法恢复。"
+        confirmLabel="删除"
+        destructive
+        onConfirm={handleDelete}
+        onCancel={() => setDeleting(false)}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  muted: {
+    color: colors.textMuted,
+    fontSize: fontSize.md,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    gap: spacing.md,
+  },
+  headerTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '700',
+  },
+  headerAction: {
+    color: colors.accent,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+  },
+  headerActionDisabled: {
+    opacity: 0.5,
+  },
+  content: {
+    paddingHorizontal: spacing.lg,
+  },
+  label: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginTop: spacing.lg,
+    marginBottom: spacing.xs,
+  },
+  hint: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    marginTop: spacing.xs,
+  },
+  iconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  iconPreview: {
+    fontSize: 26,
+  },
+  iconHint: {
+    color: colors.accent,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  segment: {
+    flex: 1,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+  },
+  segmentActive: {
+    backgroundColor: colors.accent,
+  },
+  segmentDisabled: {
+    opacity: 0.6,
+  },
+  segmentText: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  segmentTextActive: {
+    color: colors.onAccent,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  switchLabel: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '600',
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xs,
+  },
+  checkRowDisabled: {
+    opacity: 0.4,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxOn: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  checkMark: {
+    color: colors.onAccent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
+  },
+  checkLabel: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    fontWeight: '600',
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  pickerValue: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '600',
+  },
+  pickerChevron: {
+    color: colors.textMuted,
+    fontSize: fontSize.md,
+  },
+  deleteButton: {
+    marginTop: spacing.xl,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.danger,
+  },
+  deletePressed: {
+    opacity: 0.7,
+  },
+  deleteLabel: {
+    color: colors.danger,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+  },
+});

@@ -5,13 +5,21 @@ import { AiHomeScreen } from '../features/ai/AiHomeScreen';
 import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
 import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
 import { PocScreen } from '../features/dev/PocScreen';
+import { CategoryEditScreen } from '../features/lore/CategoryEditScreen';
+import { CategoryListScreen } from '../features/lore/CategoryListScreen';
+import { ItemEditScreen } from '../features/lore/ItemEditScreen';
 import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
 import { AiIcon, ChaptersIcon, LoreIcon, OutlineIcon, SettingsIcon } from './TabIcons';
-import type { ChaptersStackParamList, SettingsStackParamList, TabParamList } from './types';
+import type {
+  ChaptersStackParamList,
+  LoreStackParamList,
+  SettingsStackParamList,
+  TabParamList,
+} from './types';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 
@@ -37,7 +45,19 @@ function ChaptersStackScreen() {
   );
 }
 
-const LoreStackScreen = makeTabStack(LoreHomeScreen);
+const LoreStack = createNativeStackNavigator<LoreStackParamList>();
+
+function LoreStackScreen() {
+  return (
+    <LoreStack.Navigator screenOptions={{ headerShown: false }}>
+      <LoreStack.Screen name="LoreHome" component={LoreHomeScreen} />
+      <LoreStack.Screen name="CategoryList" component={CategoryListScreen} />
+      <LoreStack.Screen name="ItemEdit" component={ItemEditScreen} />
+      <LoreStack.Screen name="CategoryEdit" component={CategoryEditScreen} />
+    </LoreStack.Navigator>
+  );
+}
+
 const OutlineStackScreen = makeTabStack(OutlineHomeScreen);
 const AiStackScreen = makeTabStack(AiHomeScreen);
 

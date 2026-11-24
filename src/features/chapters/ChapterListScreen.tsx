@@ -9,7 +9,8 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { TextField } from '../../components/TextField';
+import { SearchIcon } from '../../components/SearchIcon';
+import { SearchInput } from '../../components/SearchInput';
 import { getDb } from '../../db/db';
 import { getBook } from '../../db/repos/books';
 import {
@@ -254,25 +255,32 @@ export function ChapterListScreen() {
         <Pressable onPress={() => rootNavigation.navigate('Shelf')} hitSlop={10}>
           <Text style={styles.shelfLink}>‹ 书架</Text>
         </Pressable>
-        <Text style={styles.bookTitle} numberOfLines={1}>
-          {bookTitle || '章节'}
-        </Text>
+        {searchOpen ? (
+          <SearchInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="搜索标题或正文"
+            autoFocus
+            style={styles.headerSearch}
+          />
+        ) : (
+          <Text style={styles.bookTitle} numberOfLines={1}>
+            {bookTitle || '章节'}
+          </Text>
+        )}
         <View style={styles.headerActions}>
-          <Pressable onPress={() => setSearchOpen(open => !open)} hitSlop={10}>
-            <Text style={styles.headerAction}>搜索</Text>
+          <Pressable
+            onPress={() => {
+              if (searchOpen) {
+                setQuery('');
+              }
+              setSearchOpen(open => !open);
+            }}
+            hitSlop={10}>
+            <SearchIcon color={searchOpen ? colors.accent : colors.textMuted} />
           </Pressable>
         </View>
       </View>
-
-      {searchOpen ? (
-        <TextField
-          value={query}
-          onChangeText={setQuery}
-          placeholder="搜索标题或正文"
-          autoFocus
-          style={styles.search}
-        />
-      ) : null}
 
       <View style={styles.filters}>
         <View style={styles.filterPills}>
@@ -379,14 +387,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.lg,
   },
-  headerAction: {
-    color: colors.accent,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  search: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.md,
+  headerSearch: {
+    flex: 1,
   },
   filters: {
     flexDirection: 'row',

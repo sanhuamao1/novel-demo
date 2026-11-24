@@ -13,7 +13,7 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { PromptDialog } from '../../components/PromptDialog';
+import { BackButton } from '../../components/BackButton';
 import { getDb } from '../../db/db';
 import { touchBook } from '../../db/repos/books';
 import { getChapter, updateChapterContent, updateChapterStatus, updateChapterTitle } from '../../db/repos/chapters';
@@ -46,12 +46,13 @@ export function ChapterEditorScreen() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState<ChapterStatus>('draft');
   const [wordCount, setWordCount] = useState(0);
-  const [renaming, setRenaming] = useState(false);
 
   const editorRef = useRef<TextInputInstance>(null);
   const pendingCursorRef = useRef<number | null>(null);
   const textRef = useRef('');
   const lastSavedRef = useRef('');
+  const titleRef = useRef('');
+  const savedTitleRef = useRef('');
   const loadedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -83,6 +84,26 @@ export function ChapterEditorScreen() {
     }
   }, [chapterId, bookId]);
 
+  const persistTitle = useCallback(async () => {
+    if (!loadedRef.current) {
+      return;
+    }
+    const next = titleRef.current.trim() || '未命名章节';
+    if (next === savedTitleRef.current) {
+      return;
+    }
+    savedTitleRef.current = next;
+    try {
+      const db = await getDb();
+      await updateChapterTitle(db, chapterId, next);
+      if (bookId) {
+        await touchBook(db, bookId);
+      }
+    } catch (error) {
+      console.log('[Moxia] save chapter title failed', error);
+    }
+  }, [chapterId, bookId]);
+
   const load = useCallback(async () => {
     const db = await getDb();
     const chapter = await getChapter(db, chapterId);
@@ -93,6 +114,8 @@ export function ChapterEditorScreen() {
     setTitle(chapter.title);
     setStatus(chapter.status);
     setWordCount(chapter.word_count);
+    titleRef.current = chapter.title;
+    savedTitleRef.current = chapter.title;
 
     // Blank chapters open already indented so the first line matches body
     // style. Existing content is normalized so the opening paragraph matches
@@ -117,20 +140,22 @@ export function ChapterEditorScreen() {
   useFocusEffect(
     useCallback(() => {
       return () => {
+        persistTitle();
         persist();
       };
-    }, [persist]),
+    }, [persistTitle, persist]),
   );
 
   // Flush when the app goes to the background.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
       if (state !== 'active') {
+        persistTitle();
         persist();
       }
     });
     return () => subscription.remove();
-  }, [persist]);
+  }, [persistTitle, persist]);
 
   const scheduleAutosave = useCallback(() => {
     if (timerRef.current) {
@@ -175,22 +200,15 @@ export function ChapterEditorScreen() {
   }, [text]);
 
   const handleBack = useCallback(async () => {
+    await persistTitle();
     await persist();
     navigation.goBack();
-  }, [persist, navigation]);
+  }, [persistTitle, persist, navigation]);
 
-  const handleRename = useCallback(
-    async (nextTitle: string) => {
-      setRenaming(false);
-      const db = await getDb();
-      await updateChapterTitle(db, chapterId, nextTitle);
-      setTitle(nextTitle.trim() || '未命名章节');
-      if (bookId) {
-        await touchBook(db, bookId);
-      }
-    },
-    [chapterId, bookId],
-  );
+  const handleChangeTitle = useCallback((value: string) => {
+    titleRef.current = value;
+    setTitle(value);
+  }, []);
 
   const handleStatus = useCallback(
     async (next: ChapterStatus) => {
@@ -213,14 +231,18 @@ export function ChapterEditorScreen() {
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
       <View style={styles.header}>
-        <Pressable onPress={handleBack} hitSlop={12}>
-          <Text style={styles.back}>←</Text>
-        </Pressable>
-        <Pressable style={styles.titleButton} onPress={() => setRenaming(true)}>
-          <Text style={styles.title} numberOfLines={1}>
-            {title || '未命名章节'}
-          </Text>
-        </Pressable>
+        <BackButton onPress={handleBack} />
+        <TextInput
+          style={styles.titleInput}
+          value={title}
+          onChangeText={handleChangeTitle}
+          onBlur={persistTitle}
+          placeholder="未命名章节"
+          placeholderTextColor={colors.textMuted}
+          selectionColor={colors.accent}
+          numberOfLines={1}
+          autoCorrect={false}
+        />
         <Text style={styles.wordCount}>{formatWordCount(wordCount)} 字</Text>
         <Pressable
           onPress={cycleStatus}
@@ -252,15 +274,6 @@ export function ChapterEditorScreen() {
         <Text style={styles.summaryLabel}>摘要</Text>
         <Text style={styles.summaryHint}>未生成 · 后续版本开放</Text>
       </View>
-
-      <PromptDialog
-        visible={renaming}
-        title="章节标题"
-        initialValue={title}
-        placeholder="章节标题"
-        onConfirm={handleRename}
-        onCancel={() => setRenaming(false)}
-      />
     </View>
   );
 }
@@ -276,17 +289,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
-  back: {
-    color: colors.text,
-    fontSize: 24,
-  },
-  titleButton: {
+  titleInput: {
     flex: 1,
-  },
-  title: {
     color: colors.text,
     fontSize: fontSize.lg,
     fontWeight: '700',
+    paddingVertical: 0,
   },
   wordCount: {
     color: colors.textMuted,

@@ -17,6 +17,13 @@ export type ChaptersStackParamList = {
   ChapterEditor: { chapterId: string };
 };
 
+export type LoreStackParamList = {
+  LoreHome: undefined;
+  CategoryList: { categoryId: string };
+  ItemEdit: { itemId?: string; categoryId?: string };
+  CategoryEdit: { categoryId?: string };
+};
+
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   Poc: undefined;

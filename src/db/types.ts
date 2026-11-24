@@ -63,6 +63,18 @@ export type LoreItemRow = {
   updated_at: number;
 };
 
+export type MdTemplateRow = {
+  id: string;
+  name: string;
+  kind: 'skeleton' | 'prompt';
+  content: string;
+  is_preset: number;
+  builtin_key: string | null;
+  sort: number;
+  created_at: number;
+  updated_at: number;
+};
+
 export type SceneRow = {
   id: string;
   book_id: string | null;

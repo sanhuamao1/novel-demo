@@ -5,14 +5,16 @@ type Props = TextInputProps & {
   multilineHeight?: number;
 };
 
-export function TextField({ style, multilineHeight, ...rest }: Props) {
+export function TextField({ style, multiline, multilineHeight, ...rest }: Props) {
   return (
     <TextInput
       placeholderTextColor={colors.textMuted}
       selectionColor={colors.accent}
+      multiline={multiline}
       style={[
         styles.input,
-        multilineHeight ? [styles.multiline, { minHeight: multilineHeight }] : null,
+        multiline && styles.multiline,
+        multilineHeight ? { minHeight: multilineHeight } : null,
         style,
       ]}
       {...rest}

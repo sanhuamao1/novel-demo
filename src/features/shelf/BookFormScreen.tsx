@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { BackButton } from '../../components/BackButton';
 import { Button } from '../../components/Button';
 import { Screen } from '../../components/Screen';
 import { TextField } from '../../components/TextField';
@@ -46,9 +47,7 @@ export function BookFormScreen() {
   return (
     <Screen withBottomInset>
       <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <Text style={styles.back}>←</Text>
-        </Pressable>
+        <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title}>新建作品</Text>
         <Pressable
           onPress={() => Alert.alert('即将开放', 'AI 帮我起书将在后续版本提供。')}
@@ -98,10 +97,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.md,
-  },
-  back: {
-    color: colors.text,
-    fontSize: 24,
   },
   title: {
     color: colors.text,
