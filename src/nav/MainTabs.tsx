@@ -11,6 +11,8 @@ import { ItemEditScreen } from '../features/lore/ItemEditScreen';
 import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
+import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
+import { TemplateListScreen } from '../features/templates/TemplateListScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
 import { AiIcon, ChaptersIcon, LoreIcon, OutlineIcon, SettingsIcon } from './TabIcons';
@@ -67,6 +69,8 @@ function SettingsStackScreen() {
   return (
     <SettingsStack.Navigator screenOptions={{ headerShown: false }}>
       <SettingsStack.Screen name="SettingsHome" component={SettingsHomeScreen} />
+      <SettingsStack.Screen name="TemplateList" component={TemplateListScreen} />
+      <SettingsStack.Screen name="TemplateEdit" component={TemplateEditScreen} />
       <SettingsStack.Screen
         name="Poc"
         component={PocScreen}

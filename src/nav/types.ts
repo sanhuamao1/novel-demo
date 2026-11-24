@@ -20,11 +20,13 @@ export type ChaptersStackParamList = {
 export type LoreStackParamList = {
   LoreHome: undefined;
   CategoryList: { categoryId: string };
-  ItemEdit: { itemId?: string; categoryId?: string };
+  ItemEdit: { itemId?: string; categoryId?: string; isNew?: boolean };
   CategoryEdit: { categoryId?: string };
 };
 
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   Poc: undefined;
+  TemplateList: undefined;
+  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'prompt' };
 };

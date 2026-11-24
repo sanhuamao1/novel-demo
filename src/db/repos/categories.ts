@@ -12,6 +12,7 @@ export type CategoryPatch = Partial<{
   rel_both: number;
   rel_desc: number;
   scene_id: string | null;
+  card_template_id: string | null;
 }>;
 
 const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
@@ -23,6 +24,7 @@ const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
   rel_both: 'rel_both',
   rel_desc: 'rel_desc',
   scene_id: 'scene_id',
+  card_template_id: 'card_template_id',
 };
 
 /** Settings-grid categories only (`placement='lore'`), fixed sort order. */
@@ -70,29 +72,44 @@ export async function countCardsByCategory(
  */
 export async function createCategory(
   db: DB,
-  input: { bookId: string; name: string; icon?: string; view: CategoryView },
+  input: {
+    bookId: string;
+    name: string;
+    icon?: string;
+    view: CategoryView;
+    templateId?: string | null;
+  },
 ): Promise<CategoryRow> {
   const id = makeId();
   const ts = now();
   const name = input.name.trim() || '新分类';
   const icon = input.icon ?? '';
+  const templateId = input.templateId ?? null;
   const sort = await nextSort(db, 'lore_categories', 'book_id = ?', [input.bookId]);
+
+  const initialContent = templateId
+    ? ((await queryOne<{ content: string }>(
+        db,
+        "SELECT content FROM md_templates WHERE id = ? AND kind = 'skeleton'",
+        [templateId],
+      ))?.content.trim() ?? '')
+    : '';
 
   await db.transaction(async tx => {
     await tx.execute(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-          scene_id, is_preset, builtin_key, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', NULL, 0, NULL, ?, ?, ?)`,
-      [id, input.bookId, name, icon, input.view, sort, ts, ts],
+          scene_id, card_template_id, is_preset, builtin_key, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', NULL, ?, 0, NULL, ?, ?, ?)`,
+      [id, input.bookId, name, icon, input.view, templateId, sort, ts, ts],
     );
     if (input.view === 'document') {
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [makeId(), input.bookId, id, name, ts, ts],
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [makeId(), input.bookId, id, name, initialContent, ts, ts],
       );
     }
   });
@@ -111,6 +128,7 @@ export async function createCategory(
     relations_text: '',
     graph_layout_json: '{}',
     scene_id: null,
+    card_template_id: templateId,
     is_preset: 0,
     builtin_key: null,
     sort,

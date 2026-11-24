@@ -16,7 +16,6 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { getDb } from '../../db/db';
-import { getBook } from '../../db/repos/books';
 import {
   countCardsByCategory,
   deleteCategory,
@@ -38,7 +37,6 @@ export function LoreHomeScreen() {
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
 
-  const [bookTitle, setBookTitle] = useState('');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -51,12 +49,10 @@ export function LoreHomeScreen() {
       return;
     }
     const db = await getDb();
-    const [book, rows, cardCounts] = await Promise.all([
-      getBook(db, bookId),
+    const [rows, cardCounts] = await Promise.all([
       listLoreCategories(db, bookId),
       countCardsByCategory(db, bookId),
     ]);
-    setBookTitle(book?.title ?? '');
     setCategories(rows);
     setCounts(cardCounts);
     setLoading(false);
@@ -75,11 +71,7 @@ export function LoreHomeScreen() {
 
   const openCategory = useCallback(
     (category: CategoryRow) => {
-      if (category.view === 'document') {
-        navigation.navigate('ItemEdit', { categoryId: category.id });
-      } else {
-        navigation.navigate('CategoryList', { categoryId: category.id });
-      }
+      navigation.navigate('CategoryList', { categoryId: category.id });
     },
     [navigation],
   );
@@ -114,8 +106,7 @@ export function LoreHomeScreen() {
 
   const renderTile = (category: CategoryRow) => {
     const count = counts[category.id] ?? 0;
-    const label =
-      category.builtin_key === 'work' && bookTitle ? bookTitle : category.name;
+    const label = category.name;
     const showCount = category.view === 'card' && count > 0;
     return (
       <Pressable
@@ -157,12 +148,6 @@ export function LoreHomeScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.lg }]}>
-      <View style={styles.header}>
-        <Text style={styles.title} numberOfLines={1}>
-          {bookTitle || '设定'}
-        </Text>
-      </View>
-
       <ScrollView
         contentContainerStyle={[styles.gridWrap, { paddingBottom: insets.bottom + spacing.xl }]}
         showsVerticalScrollIndicator={false}>
@@ -210,15 +195,6 @@ const styles = StyleSheet.create({
   center: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  header: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.lg,
-  },
-  title: {
-    color: colors.text,
-    fontSize: 32,
-    fontWeight: '800',
   },
   gridWrap: {
     paddingHorizontal: spacing.lg,

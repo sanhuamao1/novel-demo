@@ -1,0 +1,259 @@
+import { useMemo } from 'react';
+import type { ReactNode } from 'react';
+import { StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import Markdown, { Renderer, type MarkedStyles } from 'react-native-marked';
+import type { RefToken } from '../lib/refs';
+import { maskRefs } from '../lib/refs';
+import { colors, fontSize, spacing } from '../theme/tokens';
+import { RefChip } from './RefChip';
+
+type Props = {
+  value: string;
+  itemNameById: Map<string, string>;
+  onRefPress?: (id: string) => void;
+  onRefRemove?: (ref: RefToken) => void;
+  style?: StyleProp<ViewStyle>;
+};
+
+const PLACEHOLDER_RE = /\u241E(\d+)\u241E/g;
+
+const PUNCT_RE = /[，。、；：！？）」』】…—,.!?;:()["'“”‘’]/;
+const SPACE_RE = /\s/;
+
+type Segment = { text: string } | { index: number };
+
+function splitPlaceholders(text: string): Segment[] {
+  const re = new RegExp(PLACEHOLDER_RE.source, 'g');
+  const out: Segment[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null = re.exec(text);
+  while (match !== null) {
+    if (match.index > last) {
+      out.push({ text: text.slice(last, match.index) });
+    }
+    out.push({ index: Number(match[1]) });
+    last = match.index + match[0].length;
+    match = re.exec(text);
+  }
+  if (last < text.length) {
+    out.push({ text: text.slice(last) });
+  }
+  return out;
+}
+
+type RefRendererOptions = {
+  tokens: RefToken[];
+  itemNameById: Map<string, string>;
+  onRefPress?: (id: string) => void;
+  onRefRemove?: (ref: RefToken) => void;
+};
+
+class RefRenderer extends Renderer {
+  private tokens: RefToken[];
+  private itemNameById: Map<string, string>;
+  private onRefPress?: (id: string) => void;
+  private onRefRemove?: (ref: RefToken) => void;
+
+  constructor(options: RefRendererOptions) {
+    super({ selectable: false });
+    this.tokens = options.tokens;
+    this.itemNameById = options.itemNameById;
+    this.onRefPress = options.onRefPress;
+    this.onRefRemove = options.onRefRemove;
+  }
+
+  private renderTokens(text: string, styles?: TextStyle): ReactNode {
+    const segments = splitPlaceholders(text);
+    const nodes: ReactNode[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const segment = segments[i];
+      if ('text' in segment) {
+        if (segment.text) {
+          nodes.push(segment.text);
+        }
+        continue;
+      }
+      const token = this.tokens[segment.index];
+      if (!token) {
+        continue;
+      }
+      const prev = segments[i - 1];
+      const next = segments[i + 1];
+      const prevText = prev && 'text' in prev ? prev.text : '';
+      const nextText = next && 'text' in next ? next.text : '';
+      const needBefore =
+        prev === undefined
+          ? false
+          : 'index' in prev
+            ? true
+            : prevText.length > 0 &&
+              !SPACE_RE.test(prevText.slice(-1)) &&
+              !PUNCT_RE.test(prevText.slice(-1));
+      const needAfter =
+        next === undefined
+          ? false
+          : 'index' in next
+            ? true
+            : nextText.length > 0 &&
+              !SPACE_RE.test(nextText[0]) &&
+              !PUNCT_RE.test(nextText[0]);
+
+      const valid = this.itemNameById.has(token.id);
+      const name = this.itemNameById.get(token.id) ?? token.name;
+      if (needBefore) {
+        nodes.push('\u2009');
+      }
+      nodes.push(
+        <RefChip
+          key={`ref-${i}`}
+          name={name}
+          invalid={!valid}
+          onPress={valid && this.onRefPress ? () => this.onRefPress?.(token.id) : undefined}
+          onRemove={valid && this.onRefRemove ? () => this.onRefRemove?.(token) : undefined}
+        />,
+      );
+      if (needAfter) {
+        nodes.push('\u2009');
+      }
+    }
+    return (
+      <Text key={this.getKey()} style={styles}>
+        {nodes}
+      </Text>
+    );
+  }
+
+  text(text: string | ReactNode[], styles?: TextStyle): ReactNode {
+    if (typeof text === 'string' && text.includes('\u241E')) {
+      return this.renderTokens(text, styles);
+    }
+    return super.text(text, styles);
+  }
+
+  heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
+    if (typeof text === 'string' && text.includes('\u241E')) {
+      return this.renderTokens(text, styles);
+    }
+    return super.heading(text, styles);
+  }
+
+  strong(children: string | ReactNode[], styles?: TextStyle): ReactNode {
+    if (typeof children === 'string' && children.includes('\u241E')) {
+      return this.renderTokens(children, styles);
+    }
+    return super.strong(children, styles);
+  }
+
+  em(children: string | ReactNode[], styles?: TextStyle): ReactNode {
+    if (typeof children === 'string' && children.includes('\u241E')) {
+      return this.renderTokens(children, styles);
+    }
+    return super.em(children, styles);
+  }
+
+  codespan(text: string, styles?: TextStyle): ReactNode {
+    if (text.includes('\u241E')) {
+      return this.renderTokens(text, styles);
+    }
+    return super.codespan(text, styles);
+  }
+}
+
+const THEME = {
+  colors: {
+    background: colors.bg,
+    text: colors.text,
+    border: colors.border,
+    code: colors.surfaceAlt,
+    link: colors.accent,
+  },
+};
+
+const MD_STYLES: MarkedStyles = {
+  text: { color: colors.text, fontSize: fontSize.md, lineHeight: 26 },
+  paragraph: { paddingVertical: spacing.sm },
+  h2: {
+    color: colors.text,
+    fontSize: fontSize.xl,
+    lineHeight: 30,
+    fontWeight: '800',
+    borderBottomWidth: 0,
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+    paddingBottom: 0,
+  },
+  h3: {
+    color: colors.text,
+    fontSize: fontSize.lg,
+    lineHeight: 26,
+    fontWeight: '700',
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  strong: { color: colors.text, fontWeight: '700' },
+  em: { color: colors.text, fontStyle: 'italic' },
+  link: { color: colors.accent },
+  codespan: {
+    color: colors.text,
+    backgroundColor: colors.surfaceAlt,
+    fontStyle: 'normal',
+    fontWeight: '500',
+    paddingHorizontal: 4,
+    borderRadius: 4,
+  },
+  code: { backgroundColor: colors.surface, padding: spacing.md, minWidth: '100%' },
+  codeText: { color: colors.text, fontSize: fontSize.sm, lineHeight: 20 },
+  blockquote: {
+    borderLeftColor: colors.accent,
+    borderLeftWidth: 3,
+    paddingLeft: spacing.md,
+    opacity: 0.9,
+  },
+  hr: {
+    borderBottomColor: colors.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginVertical: spacing.md,
+  },
+  list: {},
+  li: { color: colors.text, fontSize: fontSize.md, lineHeight: 26 },
+};
+
+const CONTENT_STYLE = { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm };
+
+export function MarkdownView({
+  value,
+  itemNameById,
+  onRefPress,
+  onRefRemove,
+  style,
+}: Props) {
+  const masked = useMemo(() => maskRefs(value), [value]);
+  const renderer = useMemo(
+    () =>
+      new RefRenderer({
+        tokens: masked.map,
+        itemNameById,
+        onRefPress,
+        onRefRemove,
+      }),
+    [masked.map, itemNameById, onRefPress, onRefRemove],
+  );
+  const flatListProps = useMemo(
+    () => ({
+      style: [{ backgroundColor: colors.bg }, style],
+      contentContainerStyle: CONTENT_STYLE,
+      showsVerticalScrollIndicator: false,
+    }),
+    [style],
+  );
+
+  return (
+    <Markdown
+      value={masked.masked}
+      renderer={renderer}
+      theme={THEME}
+      styles={MD_STYLES}
+      flatListProps={flatListProps}
+    />
+  );
+}

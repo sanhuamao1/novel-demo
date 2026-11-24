@@ -2,7 +2,8 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { SettingsStackParamList } from '../../nav/types';
+import { ChaptersIcon } from '../../nav/TabIcons';
+import type { RootStackParamList, SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>;
@@ -10,14 +11,31 @@ type Nav = NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>;
 export function SettingsHomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
+  const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.lg }]}>
-      <Text style={styles.title}>设置</Text>
-      <Text style={styles.subtitle}>M0 骨架 · 设置宫格将在后续里程碑接入。</Text>
-
       <Pressable
         style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+        onPress={() => rootNavigation.navigate('Shelf')}>
+        <View style={styles.cardHeader}>
+          <ChaptersIcon color={colors.accent} size={20} />
+          <Text style={styles.cardTitle}>书架</Text>
+        </View>
+        <Text style={styles.cardBody}>切换或新建作品，返回书架总览。</Text>
+      </Pressable>
+
+      <Pressable
+        style={({ pressed }) => [styles.card, styles.cardGap, pressed && styles.cardPressed]}
+        onPress={() => navigation.navigate('TemplateList')}>
+        <Text style={styles.cardTitle}>Markdown 模板</Text>
+        <Text style={styles.cardBody}>
+          骨架模板与提示词片段的列表、编辑与场景使用次数。
+        </Text>
+      </Pressable>
+
+      <Pressable
+        style={({ pressed }) => [styles.card, styles.cardGap, pressed && styles.cardPressed]}
         onPress={() => navigation.navigate('Poc')}>
         <Text style={styles.cardTitle}>PoC 实验台</Text>
         <Text style={styles.cardBody}>
@@ -34,18 +52,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
     paddingHorizontal: spacing.lg,
   },
-  title: {
-    color: colors.text,
-    fontSize: fontSize.xl,
-    fontWeight: '800',
-    marginTop: spacing.sm,
-  },
-  subtitle: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    marginTop: spacing.xs,
-    marginBottom: spacing.lg,
-  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -53,6 +59,14 @@ const styles = StyleSheet.create({
   },
   cardPressed: {
     backgroundColor: colors.surfaceAlt,
+  },
+  cardGap: {
+    marginTop: spacing.md,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   cardTitle: {
     color: colors.text,

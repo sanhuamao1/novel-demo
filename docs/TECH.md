@@ -690,8 +690,11 @@ export function relationsOfItem(list: Relation[], title: string): { dir: 'out' |
 
 | kind | 绑定方 | 用途 | 注入方式 |
 |---|---|---|---|
-| `skeleton` | 场景（`scene_templates`，可多份） | 卡片正文骨架；生成时约束正文结构 | App 自动追加到 system 的 `## 模板` 段 |
+| `skeleton` | 分类（`lore_categories.card_template_id`，单份） | 新建卡片时预填正文 | 取模板正文作为 `content_md` 初值 |
+| `skeleton` | 场景（`scene_templates`，可多份） | AI 生成时约束正文结构 | App 自动追加到 system 的 `## 模板` 段 |
 | `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在系统提示词编辑器用工具栏「模板」按钮插入到光标处 |
+
+> 分类预填模板与场景骨架是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（`scene_templates`）。不要用场景反推预填。
 
 ```ts
 // 场景绑定的骨架模板 → system 的「## 模板」段
@@ -701,15 +704,15 @@ function appendSkeletons(systemPrompt: string, skeletons: string[]): string {
   return `${systemPrompt}\\n\\n## 模板\\n${body}`;
 }
 
-// 新建卡片：该分类的 scene 绑定的第一份 skeleton 作为正文初始值
-function initialContentFor(category: lore_categories, skeletons: string[]): string {
-  return (skeletons[0] ?? '').trim();
+// 新建卡片：直接取分类身上 card_template_id 指向的骨架正文
+function initialContentFor(category: lore_categories, template: md_templates | null): string {
+  return (template?.content ?? '').trim();
 }
 ```
 
-- 新建卡片时取该分类 `scene_id` 对应场景绑定的骨架模板预填 `content_md`（多份取第一份）。
+- 新建卡片时取 `lore_categories.card_template_id` → `md_templates.content` 预填 `content_md`；未绑定则为空（见 `repos/items.ts#prefillTemplateForCategory`）。
 - 模板管理页纯源码编辑（带 Markdown 工具栏，无 `@`），保存前只做「不支持语法」提示，不阻断。
-- 两类模板在一个列表混排展示，每行带类型标签（骨架 / 提示词片段）。
+- 模板管理页按「骨架 / 提示词」两个 Tab 分组，卡片两列网格；骨架卡片用胶囊（图标 + 数量）只读汇总「被多少分类用作预填 / 被多少场景绑定」。
 
 ### 9.8 Markdown 工具栏（`lib/mdInsert.ts`）
 

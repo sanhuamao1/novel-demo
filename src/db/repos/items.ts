@@ -1,7 +1,96 @@
-import type { DB } from '@op-engineering/op-sqlite';
+import type { DB, Transaction } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { nextSort, now, queryAll, queryOne, run } from '../sql';
+import { demoteRefs, rewriteName } from '../../lib/refs';
+import { rewriteRelationName } from '../../lib/relations';
+import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
 import type { CategoryRow, LoreItemRow } from '../types';
+
+export type CascadeCounts = { refCount: number; relationCount: number };
+
+async function txAll<T>(
+  tx: Transaction,
+  sql: string,
+  params: Scalar[] = [],
+): Promise<T[]> {
+  const res = await tx.execute(sql, params);
+  return (res.rows ?? []) as unknown as T[];
+}
+
+async function txOne<T>(
+  tx: Transaction,
+  sql: string,
+  params: Scalar[] = [],
+): Promise<T | null> {
+  const rows = await txAll<T>(tx, sql, params);
+  return rows[0] ?? null;
+}
+
+function refLike(id: string): string {
+  return `%[[c:${id}|%`;
+}
+
+async function cascadeRename(
+  tx: Transaction,
+  input: { id: string; bookId: string; oldTitle: string; newTitle: string },
+): Promise<CascadeCounts> {
+  const { id, bookId, oldTitle, newTitle } = input;
+  const ts = now();
+  const like = refLike(id);
+  let refCount = 0;
+  let relationCount = 0;
+
+  const items = await txAll<{ id: string; content_md: string }>(
+    tx,
+    "SELECT id, content_md FROM lore_items WHERE book_id = ? AND content_md LIKE ? ESCAPE '\\'",
+    [bookId, like],
+  );
+  for (const row of items) {
+    const result = rewriteName(row.content_md, id, newTitle);
+    if (result.count > 0) {
+      await tx.execute('UPDATE lore_items SET content_md = ?, updated_at = ? WHERE id = ?', [
+        result.md,
+        ts,
+        row.id,
+      ]);
+      refCount += result.count;
+    }
+  }
+
+  const templates = await txAll<{ id: string; content: string }>(
+    tx,
+    "SELECT id, content FROM md_templates WHERE content LIKE ? ESCAPE '\\'",
+    [like],
+  );
+  for (const row of templates) {
+    const result = rewriteName(row.content, id, newTitle);
+    if (result.count > 0) {
+      await tx.execute('UPDATE md_templates SET content = ?, updated_at = ? WHERE id = ?', [
+        result.md,
+        ts,
+        row.id,
+      ]);
+      refCount += result.count;
+    }
+  }
+
+  const categories = await txAll<{ id: string; relations_text: string }>(
+    tx,
+    "SELECT id, relations_text FROM lore_categories WHERE book_id = ? AND relations_text != ''",
+    [bookId],
+  );
+  for (const row of categories) {
+    const result = rewriteRelationName(row.relations_text, oldTitle, newTitle);
+    if (result.count > 0) {
+      await tx.execute(
+        'UPDATE lore_categories SET relations_text = ?, updated_at = ? WHERE id = ?',
+        [result.text, ts, row.id],
+      );
+      relationCount += result.count;
+    }
+  }
+
+  return { refCount, relationCount };
+}
 
 /** Escape LIKE wildcards so user input is matched literally. */
 function escapeLike(input: string): string {
@@ -33,6 +122,59 @@ export async function searchInCategory(
       WHERE category_id = ? AND (title LIKE ? ESCAPE '\\' OR content_md LIKE ? ESCAPE '\\')
       ORDER BY sort ASC, created_at ASC`,
     [categoryId, like, like],
+  );
+}
+
+export async function searchByBook(
+  db: DB,
+  bookId: string,
+  query: string,
+): Promise<LoreItemRow[]> {
+  const term = query.trim();
+  if (!term) {
+    return queryAll<LoreItemRow>(
+      db,
+      'SELECT * FROM lore_items WHERE book_id = ? ORDER BY category_id ASC, sort ASC, created_at ASC',
+      [bookId],
+    );
+  }
+  const like = `%${escapeLike(term)}%`;
+  return queryAll<LoreItemRow>(
+    db,
+    `SELECT * FROM lore_items
+      WHERE book_id = ? AND (title LIKE ? ESCAPE '\\' OR content_md LIKE ? ESCAPE '\\')
+      ORDER BY updated_at DESC`,
+    [bookId, like, like],
+  );
+}
+
+/**
+ * Body prefill for a brand-new card, sourced purely from the category's own
+ * `card_template_id` (managed in the category editor). It is intentionally
+ * decoupled from AI scenes — scenes only drive generation, not new-card bodies.
+ * Returns '' when no template is bound.
+ */
+export async function prefillTemplateForCategory(db: DB, categoryId: string): Promise<string> {
+  const row = await queryOne<{ content: string }>(
+    db,
+    `SELECT t.content AS content
+       FROM lore_categories c
+       JOIN md_templates t ON t.id = c.card_template_id AND t.kind = 'skeleton'
+      WHERE c.id = ?
+      LIMIT 1`,
+    [categoryId],
+  );
+  return row?.content.trim() ?? '';
+}
+
+export async function listItemTitles(
+  db: DB,
+  bookId: string,
+): Promise<{ id: string; title: string }[]> {
+  return queryAll<{ id: string; title: string }>(
+    db,
+    'SELECT id, title FROM lore_items WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
+    [bookId],
   );
 }
 
@@ -119,17 +261,91 @@ export async function deleteItem(db: DB, id: string): Promise<void> {
   await run(db, 'DELETE FROM lore_items WHERE id = ?', [id]);
 }
 
-/**
- * Save a card's name + body in one transaction. Renaming the "work" card also
- * updates `books.title` so the shelf and grid show the new book name. Relation
- * / ref rewriting is introduced in M3/M4.
- */
+export async function renameItemCascade(
+  db: DB,
+  input: { id: string; bookId: string; oldTitle: string; newTitle: string },
+): Promise<CascadeCounts> {
+  const title = input.newTitle.trim() || '未命名';
+  let counts: CascadeCounts = { refCount: 0, relationCount: 0 };
+  await db.transaction(async tx => {
+    await tx.execute('UPDATE lore_items SET title = ?, updated_at = ? WHERE id = ?', [
+      title,
+      now(),
+      input.id,
+    ]);
+    counts = await cascadeRename(tx, {
+      id: input.id,
+      bookId: input.bookId,
+      oldTitle: input.oldTitle,
+      newTitle: title,
+    });
+  });
+  return counts;
+}
+
+export async function deleteItemCascade(
+  db: DB,
+  input: { id: string; bookId: string },
+): Promise<{ affected: number }> {
+  let affected = 0;
+  await db.transaction(async tx => {
+    const row = await txOne<{ title: string }>(
+      tx,
+      'SELECT title FROM lore_items WHERE id = ?',
+      [input.id],
+    );
+    if (!row) {
+      return;
+    }
+    const like = refLike(input.id);
+    const ts = now();
+
+    const items = await txAll<{ id: string; content_md: string }>(
+      tx,
+      "SELECT id, content_md FROM lore_items WHERE book_id = ? AND id <> ? AND content_md LIKE ? ESCAPE '\\'",
+      [input.bookId, input.id, like],
+    );
+    for (const item of items) {
+      const result = demoteRefs(item.content_md, input.id, row.title);
+      if (result.count > 0) {
+        await tx.execute('UPDATE lore_items SET content_md = ?, updated_at = ? WHERE id = ?', [
+          result.md,
+          ts,
+          item.id,
+        ]);
+        affected += result.count;
+      }
+    }
+
+    const templates = await txAll<{ id: string; content: string }>(
+      tx,
+      "SELECT id, content FROM md_templates WHERE content LIKE ? ESCAPE '\\'",
+      [like],
+    );
+    for (const template of templates) {
+      const result = demoteRefs(template.content, input.id, row.title);
+      if (result.count > 0) {
+        await tx.execute('UPDATE md_templates SET content = ?, updated_at = ? WHERE id = ?', [
+          result.md,
+          ts,
+          template.id,
+        ]);
+        affected += result.count;
+      }
+    }
+
+    await tx.execute('DELETE FROM lore_items WHERE id = ?', [input.id]);
+  });
+  return { affected };
+}
+
 export async function saveItem(
   db: DB,
   input: { id: string; title: string; contentMd: string },
-): Promise<void> {
+): Promise<CascadeCounts> {
   const title = input.title.trim() || '未命名';
   const ts = now();
+  let counts: CascadeCounts = { refCount: 0, relationCount: 0 };
   await db.transaction(async tx => {
     const res = await tx.execute(
       `SELECT i.book_id, i.title, c.builtin_key
@@ -147,6 +363,15 @@ export async function saveItem(
       [title, input.contentMd, ts, input.id],
     );
 
+    if (row && row.title !== title) {
+      counts = await cascadeRename(tx, {
+        id: input.id,
+        bookId: row.book_id,
+        oldTitle: row.title,
+        newTitle: title,
+      });
+    }
+
     if (row && row.builtin_key === 'work' && row.title !== title) {
       await tx.execute('UPDATE books SET title = ?, updated_at = ? WHERE id = ?', [
         title,
@@ -155,4 +380,5 @@ export async function saveItem(
       ]);
     }
   });
+  return counts;
 }

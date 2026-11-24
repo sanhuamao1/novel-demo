@@ -38,18 +38,22 @@ export async function createBookWithPresets(
       [bookId, bookTitle, status, bookSort, ts, ts],
     );
 
-    // 1. Copy preset categories, keeping a builtin_key → new-id map.
+    // 1. Copy preset categories, keeping a builtin_key → new-id map. Each
+    //    category owns its new-card prefill template (the skeleton with the
+    //    same key); scenes stay AI-only.
     const categoryIdByKey = new Map<string, string>();
+    const skeletonContentByKey = new Map(SKELETONS.map(s => [s.key, s.content.trim()]));
     for (let i = 0; i < PRESET_CATEGORIES.length; i++) {
       const c = PRESET_CATEGORIES[i];
       const categoryId = makeId();
       categoryIdByKey.set(c.key, categoryId);
+      const templateId = skeletonContentByKey.has(c.key) ? presetTemplateId(c.key) : null;
       await tx.execute(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-            scene_id, is_preset, builtin_key, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, ?, '', '{}', NULL, 1, ?, ?, ?, ?)`,
+            scene_id, card_template_id, is_preset, builtin_key, sort, created_at, updated_at)
+         VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, ?, '', '{}', NULL, ?, 1, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -59,6 +63,7 @@ export async function createBookWithPresets(
           c.relForward,
           c.relBoth,
           c.relDesc,
+          templateId,
           c.key,
           i,
           ts,
@@ -67,7 +72,8 @@ export async function createBookWithPresets(
       );
     }
 
-    // 2. Document-type categories get one empty card each.
+    // 2. Document-type categories get one card each, prefilled from their
+    //    bound skeleton (作品/世界观).
     const workCategoryId = categoryIdByKey.get('work');
     const worldCategoryId = categoryIdByKey.get('world');
     const itemIdByKey = new Map<string, string>();
@@ -78,8 +84,8 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [workItemId, bookId, workCategoryId, bookTitle, ts, ts],
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [workItemId, bookId, workCategoryId, bookTitle, skeletonContentByKey.get('work') ?? '', ts, ts],
       );
     }
     if (worldCategoryId) {
@@ -88,8 +94,8 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [worldItemId, bookId, worldCategoryId, '世界观', ts, ts],
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [worldItemId, bookId, worldCategoryId, '世界观', skeletonContentByKey.get('world') ?? '', ts, ts],
       );
     }
 

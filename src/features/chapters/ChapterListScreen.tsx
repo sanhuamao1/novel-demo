@@ -9,10 +9,9 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { SearchIcon } from '../../components/SearchIcon';
+import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
 import { getDb } from '../../db/db';
-import { getBook } from '../../db/repos/books';
 import {
   createChapter,
   deleteChapter,
@@ -29,7 +28,7 @@ import {
   CHAPTER_STATUS_OPTIONS,
   formatWordCount,
 } from '../../lib/format';
-import type { ChaptersStackParamList, RootStackParamList } from '../../nav/types';
+import type { ChaptersStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -100,12 +99,10 @@ function ChapterRowView({ chapter, number, canReorder, onOpen, onMenu, onStatus 
 
 export function ChapterListScreen() {
   const navigation = useNavigation<Nav>();
-  const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
 
-  const [bookTitle, setBookTitle] = useState('');
   const [chapters, setChapters] = useState<ChapterRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<ChapterFilter['status']>('all');
   const [query, setQuery] = useState('');
@@ -122,8 +119,7 @@ export function ChapterListScreen() {
       return;
     }
     const db = await getDb();
-    const [book, rows] = await Promise.all([getBook(db, bookId), listChapters(db, bookId)]);
-    setBookTitle(book?.title ?? '');
+    const rows = await listChapters(db, bookId);
     setChapters(rows);
   }, [bookId]);
 
@@ -252,9 +248,6 @@ export function ChapterListScreen() {
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => rootNavigation.navigate('Shelf')} hitSlop={10}>
-          <Text style={styles.shelfLink}>‹ 书架</Text>
-        </Pressable>
         {searchOpen ? (
           <SearchInput
             value={query}
@@ -264,9 +257,7 @@ export function ChapterListScreen() {
             style={styles.headerSearch}
           />
         ) : (
-          <Text style={styles.bookTitle} numberOfLines={1}>
-            {bookTitle || '章节'}
-          </Text>
+          <View style={styles.headerSpacer} />
         )}
         <View style={styles.headerActions}>
           <Pressable
@@ -277,8 +268,17 @@ export function ChapterListScreen() {
               setSearchOpen(open => !open);
             }}
             hitSlop={10}>
-            <SearchIcon color={searchOpen ? colors.accent : colors.textMuted} />
+            {searchOpen ? (
+              <CloseIcon color={colors.textMuted} />
+            ) : (
+              <SearchIcon color={colors.textMuted} />
+            )}
           </Pressable>
+          {searchOpen ? null : (
+            <Pressable onPress={handleAdd} hitSlop={10} style={styles.addButton}>
+              <Text style={styles.addButtonText}>＋</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -298,9 +298,6 @@ export function ChapterListScreen() {
             );
           })}
         </View>
-        <Pressable onPress={handleAdd} hitSlop={10} style={styles.addButton}>
-          <Text style={styles.addButtonText}>＋</Text>
-        </Pressable>
       </View>
 
       {visible.length === 0 ? (
@@ -371,16 +368,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
-  shelfLink: {
-    color: colors.accent,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  bookTitle: {
+  headerSpacer: {
     flex: 1,
-    color: colors.text,
-    fontSize: fontSize.xl,
-    fontWeight: '800',
   },
   headerActions: {
     flexDirection: 'row',

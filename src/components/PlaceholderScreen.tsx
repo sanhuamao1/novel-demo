@@ -2,7 +2,7 @@ import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { colors, fontSize, spacing } from '../theme/tokens';
 
 type Props = {
-  title: string;
+  title?: string;
   subtitle?: string;
   style?: ViewStyle;
   children?: React.ReactNode;
@@ -14,7 +14,7 @@ type Props = {
 export function PlaceholderScreen({ title, subtitle, style, children }: Props) {
   return (
     <View style={[styles.container, style]}>
-      <Text style={styles.title}>{title}</Text>
+      {title ? <Text style={styles.title}>{title}</Text> : null}
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       {children}
     </View>

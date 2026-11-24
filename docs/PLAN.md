@@ -187,17 +187,17 @@ npx react-native run-android
 
 - [ ] `LoreHomeScreen`：4 列宫格，只显示 `placement='lore'`
 - [ ] 块 = 图标 + 名称 + 卡片数（0 不显示）
-- [ ] 「作品」块显示书名（点击进文档型正文）；「世界观」同
+- [ ] 每块显示分类名称；点击任意分类进入统一分类页
 - [ ] 「＋ 新建分类」块
 
 ### 5.3 分类列表与卡片
 
-- [ ] `CategoryListScreen`：卡片列表（标题 + 正文前 60 字，剥 Markdown 符号）
-- [ ] 头部：[卡片/关系] 切换（开启关系时才显示）+ 搜索 + [＋]
+- [ ] `CategoryListScreen`（统一分类页）：顶部分类切换器（点开 4 列宫格选分类）；卡片列表（标题 + 正文前 60 字，剥 Markdown 符号）
+- [ ] 头部右侧操作区：[卡片/关系] 图标切换（开启关系时才显示）+ 搜索 + [＋]
 - [ ] `＋` 小菜单：新建卡片 / AI 生成（M8 前先置灰）
 - [ ] 长按卡片：重命名 / 复制 / 删除
 - [ ] `ItemEditScreen`：名称 + 正文（纯 TextInput，M3 再接 Markdown）+ 只读关系区（M4 接数据）
-- [ ] 文档型分类：直接进编辑，无列表
+- [ ] 文档型分类：在同页内联编辑（无标题），「源码/预览」在头部右侧
 - [ ] `CategoryEditScreen`：名称、图标、视图、关系开关与方向、绑定生成场景；预设只读项按 PRODUCT §3.1
 
 ### 5.4 验收
@@ -212,41 +212,43 @@ npx react-native run-android
 
 ### 6.1 渲染
 
-- [ ] `components/MarkdownView.tsx`：封装 `react-native-marked`，深色样式覆盖 `##`/`###`/列表/引用/hr
-- [ ] 预处理：`resolveRefNames` → `maskRefs`（占位符）→ 渲染 → 还原 chip
-- [ ] 不支持的语法（表格/图片/HTML）顶部黄色提示条
+- [x] `components/MarkdownView.tsx`：封装 `react-native-marked`，深色样式覆盖 `##`/`###`/列表/引用/hr
+- [x] 预处理：`resolveRefNames` → `maskRefs`（占位符）→ 渲染 → 还原 chip
+- [x] 不支持的语法（表格/图片/HTML）顶部黄色提示条
 
 ### 6.2 工具栏
 
-- [ ] `lib/mdInsert.ts`：`toggleHeading/toggleUnordered/toggleOrdered/insertRef/insertSnippet` + `lineStartOf`
-- [ ] 单测覆盖：无选区 / 单行 / 多行 / 同级去 / 跨级换 / 行中光标
-- [ ] `components/MarkdownToolbar.tsx`：`##` `###` `-` `1.` `@` + 场景页额外 `模板`
-- [ ] RN 接线：受控 `selection` + `onSelectionChange`，插入后 `requestAnimationFrame` 复位，按钮不失焦
-- [ ] 卡片编辑页接入源码/预览切换；工具栏仅源码态
+- [x] `lib/mdInsert.ts`：`toggleHeading/toggleUnordered/toggleOrdered/insertRef/insertSnippet` + `lineStartOf`
+- [x] 单测覆盖：无选区 / 单行 / 多行 / 同级去 / 跨级换 / 行中光标
+- [x] `components/MarkdownToolbar.tsx`：`##` `###` `-` `1.` `@` + 场景页额外 `模板`
+- [x] RN 接线：受控 `selection` + `onSelectionChange`，插入后 `requestAnimationFrame` 复位，按钮不失焦
+- [x] 卡片编辑页接入源码/预览切换；工具栏仅源码态
 
 ### 6.3 模板
 
-- [ ] `TemplateListScreen`：混排列表 + `[骨架]/[提示词]` 标签 + 使用次数
-- [ ] `TemplateEditScreen`：纯源码 + 工具栏（无 `@`/`模板`）
-- [ ] 新建卡片时按分类 `scene_id` → `scene_templates` 首份预填正文
+- [x] `TemplateListScreen`：「骨架 / 提示词」Tab + 两列网格 + 用量胶囊（图标 + 数量）
+- [x] `TemplateEditScreen`：纯源码 + 工具栏（无 `@`/`模板`）
+- [x] 新建卡片时按分类 `card_template_id` → `md_templates` 预填正文（分类编辑页绑定，与场景解耦）
 
 ### 6.4 关联
 
-- [ ] `lib/refs.ts`：`findRefs/insertRef/removeRef/rewriteName/demoteRefs`（含 `\|` `\]` 转义）
-- [ ] `RefPicker`：分类分页 + 搜索，选中插入
-- [ ] `RefChip` + `RefPopover`：点 chip 渲染被引用卡片正文，`✕` 删源码段
-- [ ] 删除卡片时 `demoteRefs` 扫全书卡片正文 + 模板，提示影响 N 处
-- [ ] 改名时同步 `relations_text` 与正文显示名，提示 N 处
+- [x] `lib/refs.ts`：`findRefs/insertRef/removeRef/rewriteName/demoteRefs`（含 `\|` `\]` 转义）
+- [x] `RefPicker`：分类分页 + 搜索，选中插入
+- [x] `RefChip` + `RefPopover`：点 chip 渲染被引用卡片正文，`✕` 删源码段
+- [x] 删除卡片时 `demoteRefs` 扫全书卡片正文 + 模板，提示影响 N 处
+- [x] 改名时同步 `relations_text` 与正文显示名，提示 N 处
 
 ### 6.5 验收
 
-- [ ] 工具栏智能切换全部行为符合 PRODUCT §5.8 表格
-- [ ] 插入关联 → 预览成 chip → 点开 popover → `✕` 删除 → 源码正确
-- [ ] 删被引用卡片后引用变纯文本且提示数量
+- [x] 工具栏智能切换全部行为符合 PRODUCT §5.8 表格
+- [x] 插入关联 → 预览成 chip → 点开 popover → `✕` 删除 → 源码正确
+- [x] 删被引用卡片后引用变纯文本且提示数量
 
 ---
 
 ## 7. M4 · 关系
+
+> 详细实施：`docs/M4.md`。
 
 - [ ] `lib/relations.ts`：`parseRelations/serializeRelations/rewriteRelationName/relationsOfItem`
 - [ ] 单测：三种写法、错误行保留、改名不误伤描述
@@ -377,7 +379,7 @@ npx react-native run-android
 | diff | diff@5.2.0（CJS） | TECH §2.1 |
 | 润色 | 一次性浮层，不落会话、不落库 | TECH §11.8 |
 | 会话 | 空会话可复用；首条消息冻结 system 并锁场景 | TECH §11.3 |
-| 模板 | 两类：骨架（场景绑定）/ 提示词片段（手插） | TECH §9.7 |
+| 模板 | 骨架（分类预填 `card_template_id` + 场景绑定 `scene_templates` 两条独立链路）/ 提示词片段（手插） | TECH §9.7 |
 
 ---
 

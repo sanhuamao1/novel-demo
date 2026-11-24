@@ -182,6 +182,26 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute(INITIAL_SCHEMA);
   },
+  // v2: decouple the "new card prefill template" from AI scenes. A category now
+  // owns its prefill skeleton directly; scenes keep serving AI generation only.
+  async (db: DB) => {
+    await db.execute(
+      'ALTER TABLE lore_categories ADD COLUMN card_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL',
+    );
+    // Back-fill preset categories to the skeleton with the same builtin_key so
+    // existing books keep prefilling as before. Guarded by EXISTS in case the
+    // seed has not created the templates yet on a fresh install.
+    await db.execute(
+      `UPDATE lore_categories
+          SET card_template_id = 'preset_tpl_' || builtin_key
+        WHERE is_preset = 1
+          AND builtin_key IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM md_templates
+             WHERE id = 'preset_tpl_' || lore_categories.builtin_key
+          )`,
+    );
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -194,4 +214,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;

@@ -28,7 +28,8 @@ import {
   updateCategory,
 } from '../../db/repos/categories';
 import { listBookScenes } from '../../db/repos/scenes';
-import type { CategoryRow, CategoryView, SceneRow } from '../../db/types';
+import { listByKind } from '../../db/repos/templates';
+import type { CategoryRow, CategoryView, MdTemplateRow, SceneRow } from '../../db/types';
 import { iconFor } from '../../lib/categoryIcon';
 import type { LoreStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -69,6 +70,7 @@ export function CategoryEditScreen() {
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [scenes, setScenes] = useState<SceneRow[]>([]);
+  const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
   const [cardCount, setCardCount] = useState(0);
   const [loading, setLoading] = useState(Boolean(categoryId));
   const [saving, setSaving] = useState(false);
@@ -81,9 +83,11 @@ export function CategoryEditScreen() {
   const [relBoth, setRelBoth] = useState(false);
   const [relDesc, setRelDesc] = useState(false);
   const [sceneId, setSceneId] = useState<string | null>(null);
+  const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [sceneSheetOpen, setSceneSheetOpen] = useState(false);
+  const [templateSheetOpen, setTemplateSheetOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
@@ -92,8 +96,12 @@ export function CategoryEditScreen() {
       return;
     }
     const db = await getDb();
-    const sceneRows = await listBookScenes(db, bookId);
+    const [sceneRows, templateRows] = await Promise.all([
+      listBookScenes(db, bookId),
+      listByKind(db, 'skeleton'),
+    ]);
     setScenes(sceneRows);
+    setTemplates(templateRows);
 
     if (categoryId) {
       const cat = await getCategory(db, categoryId);
@@ -107,6 +115,7 @@ export function CategoryEditScreen() {
         setRelBoth(cat.rel_both === 1);
         setRelDesc(cat.rel_desc === 1);
         setSceneId(cat.scene_id);
+        setCardTemplateId(cat.card_template_id);
       }
       const counts = await countCardsByCategory(db, bookId);
       setCardCount(counts[categoryId] ?? 0);
@@ -135,6 +144,21 @@ export function CategoryEditScreen() {
     ...scenes.map(scene => ({
       label: scene.name,
       onPress: () => setSceneId(scene.id),
+    })),
+  ];
+
+  const templateName = useMemo(() => {
+    if (!cardTemplateId) {
+      return '无';
+    }
+    return templates.find(t => t.id === cardTemplateId)?.name ?? '无';
+  }, [cardTemplateId, templates]);
+
+  const templateItems: ActionSheetItem[] = [
+    { label: '无（正文留空）', onPress: () => setCardTemplateId(null) },
+    ...templates.map(template => ({
+      label: template.name,
+      onPress: () => setCardTemplateId(template.id),
     })),
   ];
 
@@ -170,9 +194,16 @@ export function CategoryEditScreen() {
           rel_both: relationsOn && relBoth ? 1 : 0,
           rel_desc: relationsOn && relDesc ? 1 : 0,
           scene_id: sceneId,
+          card_template_id: cardTemplateId,
         });
       } else {
-        await createCategory(db, { bookId, name: trimmed, icon, view });
+        await createCategory(db, {
+          bookId,
+          name: trimmed,
+          icon,
+          view,
+          templateId: cardTemplateId,
+        });
       }
       navigation.goBack();
     } catch (error) {
@@ -196,6 +227,7 @@ export function CategoryEditScreen() {
     relBoth,
     relDesc,
     sceneId,
+    cardTemplateId,
     navigation,
   ]);
 
@@ -309,6 +341,15 @@ export function CategoryEditScreen() {
           </>
         )}
 
+        <Text style={styles.label}>卡片模板（新建卡片时预填正文）</Text>
+        <Pressable onPress={() => setTemplateSheetOpen(true)} style={styles.pickerRow}>
+          <Text style={styles.pickerValue}>{templateName}</Text>
+          <Text style={styles.pickerChevron}>▾</Text>
+        </Pressable>
+        <Text style={styles.hint}>
+          只影响新建卡片的初始正文，与下方 AI 生成场景无关。
+        </Text>
+
         <Text style={styles.label}>生成场景</Text>
         <Pressable onPress={() => setSceneSheetOpen(true)} style={styles.pickerRow}>
           <Text style={styles.pickerValue}>{sceneName}</Text>
@@ -336,6 +377,13 @@ export function CategoryEditScreen() {
         title="生成场景"
         items={sceneItems}
         onClose={() => setSceneSheetOpen(false)}
+      />
+
+      <ActionSheet
+        visible={templateSheetOpen}
+        title="卡片模板"
+        items={templateItems}
+        onClose={() => setTemplateSheetOpen(false)}
       />
 
       <ConfirmDialog

@@ -45,6 +45,7 @@ export type CategoryRow = {
   relations_text: string;
   graph_layout_json: string;
   scene_id: string | null;
+  card_template_id: string | null;
   is_preset: number;
   builtin_key: string | null;
   sort: number;
