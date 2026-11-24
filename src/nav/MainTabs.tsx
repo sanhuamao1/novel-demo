@@ -2,13 +2,15 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { ComponentType } from 'react';
 import { AiHomeScreen } from '../features/ai/AiHomeScreen';
-import { ChaptersHomeScreen } from '../features/chapters/ChaptersHomeScreen';
+import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
+import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
 import { PocScreen } from '../features/dev/PocScreen';
 import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
+import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
-import type { SettingsStackParamList, TabParamList } from './types';
+import type { ChaptersStackParamList, SettingsStackParamList, TabParamList } from './types';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 
@@ -23,7 +25,17 @@ function makeTabStack(Screen: ComponentType) {
   };
 }
 
-const ChaptersStackScreen = makeTabStack(ChaptersHomeScreen);
+const ChaptersStack = createNativeStackNavigator<ChaptersStackParamList>();
+
+function ChaptersStackScreen() {
+  return (
+    <ChaptersStack.Navigator screenOptions={{ headerShown: false }}>
+      <ChaptersStack.Screen name="ChapterList" component={ChapterListScreen} />
+      <ChaptersStack.Screen name="ChapterEditor" component={ChapterEditorScreen} />
+    </ChaptersStack.Navigator>
+  );
+}
+
 const LoreStackScreen = makeTabStack(LoreHomeScreen);
 const OutlineStackScreen = makeTabStack(OutlineHomeScreen);
 const AiStackScreen = makeTabStack(AiHomeScreen);
@@ -49,8 +61,10 @@ function SettingsStackScreen() {
 }
 
 export function MainTabs() {
+  const { bookId } = useCurrentBook();
   return (
     <Tab.Navigator
+      key={bookId ?? 'no-book'}
       screenOptions={{
         lazy: false,
         freezeOnBlur: false,

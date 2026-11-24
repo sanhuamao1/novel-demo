@@ -10,6 +10,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BootGate } from './src/components/BootGate';
 import { RootNavigator } from './src/nav/RootNavigator';
+import { CurrentBookProvider } from './src/state/CurrentBookContext';
 import { colors } from './src/theme/tokens';
 
 const navigationTheme: Theme = {
@@ -30,9 +31,11 @@ function App() {
       <SafeAreaProvider>
         <StatusBar barStyle="light-content" />
         <BootGate>
-          <NavigationContainer theme={navigationTheme}>
-            <RootNavigator />
-          </NavigationContainer>
+          <CurrentBookProvider>
+            <NavigationContainer theme={navigationTheme}>
+              <RootNavigator />
+            </NavigationContainer>
+          </CurrentBookProvider>
         </BootGate>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -12,6 +12,11 @@ export type TabParamList = {
   Settings: undefined;
 };
 
+export type ChaptersStackParamList = {
+  ChapterList: undefined;
+  ChapterEditor: { chapterId: string };
+};
+
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   Poc: undefined;
