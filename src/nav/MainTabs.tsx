@@ -10,6 +10,7 @@ import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
+import { AiIcon, ChaptersIcon, LoreIcon, OutlineIcon, SettingsIcon } from './TabIcons';
 import type { ChaptersStackParamList, SettingsStackParamList, TabParamList } from './types';
 
 const Tab = createBottomTabNavigator<TabParamList>();
@@ -60,6 +61,39 @@ function SettingsStackScreen() {
   );
 }
 
+type TabIconArgs = { focused: boolean; color: string; size: number };
+
+const CHAPTERS_OPTIONS = {
+  title: '章节',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <ChaptersIcon color={color} focused={focused} size={size} />
+  ),
+};
+const LORE_OPTIONS = {
+  title: '设定',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <LoreIcon color={color} focused={focused} size={size} />
+  ),
+};
+const OUTLINE_OPTIONS = {
+  title: '大纲',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <OutlineIcon color={color} focused={focused} size={size} />
+  ),
+};
+const AI_OPTIONS = {
+  title: 'AI',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <AiIcon color={color} focused={focused} size={size} />
+  ),
+};
+const SETTINGS_OPTIONS = {
+  title: '设置',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <SettingsIcon color={color} focused={focused} size={size} />
+  ),
+};
+
 export function MainTabs() {
   const { bookId } = useCurrentBook();
   return (
@@ -73,12 +107,13 @@ export function MainTabs() {
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textMuted,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}>
-      <Tab.Screen name="Chapters" component={ChaptersStackScreen} options={{ title: '章节' }} />
-      <Tab.Screen name="Lore" component={LoreStackScreen} options={{ title: '设定' }} />
-      <Tab.Screen name="Outline" component={OutlineStackScreen} options={{ title: '大纲' }} />
-      <Tab.Screen name="Ai" component={AiStackScreen} options={{ title: 'AI' }} />
-      <Tab.Screen name="Settings" component={SettingsStackScreen} options={{ title: '设置' }} />
+      <Tab.Screen name="Chapters" component={ChaptersStackScreen} options={CHAPTERS_OPTIONS} />
+      <Tab.Screen name="Lore" component={LoreStackScreen} options={LORE_OPTIONS} />
+      <Tab.Screen name="Outline" component={OutlineStackScreen} options={OUTLINE_OPTIONS} />
+      <Tab.Screen name="Ai" component={AiStackScreen} options={AI_OPTIONS} />
+      <Tab.Screen name="Settings" component={SettingsStackScreen} options={SETTINGS_OPTIONS} />
     </Tab.Navigator>
   );
 }
