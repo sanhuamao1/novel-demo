@@ -274,22 +274,20 @@ npx react-native run-android
 
 ---
 
-## 9. M6 · 快照与差异视图
+## 9. M6 · 版本历史 + 差异视图（只读对比）
 
 > 详细实施：`docs/M6.md`。
 
-- [ ] `repos/snapshots.ts`：`insert/latestHash/latestAt/prune/list/get/setLocked/setNote/delete`
-- [ ] `lib/snapshot.ts`：`snapshotChapter`（去重 + 裁剪，默认 5，锁定不计）+ `maybeSessionSnapshot`（≥5min）
-- [ ] 触发点接入：`manual`、`session`（离开编辑器）、`rollback`；`ai_adopt`/`import` 接口就位（M8/M10 调用）
-- [ ] `lib/events.ts`（新）+ 编辑器订阅 `chapter:changed` 刷新
-- [ ] `SnapshotListScreen`：时间 / 字数 / 来源标签 / 🔒 / 备注 / 存为版本
+- [ ] `repos/versions.ts`：`createFromChapter/list/get/setNote/delete`
+- [ ] 触发点：`manual`（存为版本）、`rollback`（回滚前勾选存版本）、`ai_adopt`/`import`（M8/M10 调用）
+- [ ] `VersionListScreen`：当前正文 + 版本列表（时间/字数/备注）+ 存为版本 + 预览/对比/备注/删除
 - [ ] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）+ `src/types/diff.d.ts`
 - [ ] 单测：切块、折叠边界、行内区间、`applyDiff` 各分支、id 稳定
 - [ ] `DiffView` + `DiffBlock`：单栏内联（红删在上/绿增在下）
-- [ ] `SnapshotDiffScreen`：只读、无勾选、底部「回滚到此版本」（回滚前自动兼错）
-- [ ] 编辑器加「历史」入口
+- [ ] `VersionDiffScreen`：只读、无勾选、底部「回滚到此版本」+ 确认框「先存当前」勾选
+- [ ] 编辑器加「历史」入口 + 聚焦重载刷新
 
-**验收**：改稿 3 次产生 3 份快照；超 5 份自动删最旧；锁定份永不删；对比与回滚正确。
+**验收**：手动存为版本进入列表；对比（对当前/版本间）正确；回滚（勾选则先存）正确。
 
 ---
 
