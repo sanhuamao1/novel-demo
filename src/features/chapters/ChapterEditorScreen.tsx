@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   Pressable,
   StyleSheet,
@@ -13,10 +14,14 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
+import { MenuIcon } from '../../components/MenuIcon';
+import { PromptDialog } from '../../components/PromptDialog';
 import { getDb } from '../../db/db';
 import { touchBook } from '../../db/repos/books';
 import { getChapter, updateChapterContent, updateChapterStatus, updateChapterTitle } from '../../db/repos/chapters';
+import { createFromChapter } from '../../db/repos/versions';
 import type { ChapterStatus } from '../../db/types';
 import {
   CHAPTER_STATUS_COLOR,
@@ -46,6 +51,8 @@ export function ChapterEditorScreen() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState<ChapterStatus>('draft');
   const [wordCount, setWordCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [savingVersion, setSavingVersion] = useState(false);
 
   const editorRef = useRef<TextInputInstance>(null);
   const pendingCursorRef = useRef<number | null>(null);
@@ -54,6 +61,7 @@ export function ChapterEditorScreen() {
   const titleRef = useRef('');
   const savedTitleRef = useRef('');
   const loadedRef = useRef(false);
+  const firstFocusRef = useRef(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const persist = useCallback(async () => {
@@ -136,6 +144,18 @@ export function ChapterEditorScreen() {
     load().catch(error => console.log('[Moxia] load chapter failed', error));
   }, [load]);
 
+  // Re-read the DB on return (e.g. after a rollback), skipping the initial
+  // focus so it doesn't duplicate the mount effect above.
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocusRef.current) {
+        firstFocusRef.current = false;
+        return;
+      }
+      load().catch(error => console.log('[Moxia] reload chapter failed', error));
+    }, [load]),
+  );
+
   // Flush on leaving the screen (back / tab switch / unmount).
   useFocusEffect(
     useCallback(() => {
@@ -205,6 +225,28 @@ export function ChapterEditorScreen() {
     navigation.goBack();
   }, [persistTitle, persist, navigation]);
 
+  const openHistory = useCallback(async () => {
+    await persistTitle();
+    await persist();
+    navigation.navigate('VersionList', { chapterId });
+  }, [persistTitle, persist, navigation, chapterId]);
+
+  const handleSaveVersion = useCallback(
+    async (note: string) => {
+      setSavingVersion(false);
+      try {
+        await persistTitle();
+        await persist();
+        const db = await getDb();
+        await createFromChapter(db, chapterId, 'manual', note);
+        Alert.alert('已存为版本');
+      } catch (error) {
+        console.log('[Moxia] save version failed', error);
+      }
+    },
+    [persistTitle, persist, chapterId],
+  );
+
   const handleChangeTitle = useCallback((value: string) => {
     titleRef.current = value;
     setTitle(value);
@@ -227,6 +269,17 @@ export function ChapterEditorScreen() {
     const next = CHAPTER_STATUS_OPTIONS[(index + 1) % CHAPTER_STATUS_OPTIONS.length];
     handleStatus(next).catch(error => console.log('[Moxia] update status failed', error));
   }, [status, handleStatus]);
+
+  const menuItems: ActionSheetItem[] = [
+    { label: '存为版本', onPress: () => setSavingVersion(true) },
+    {
+      label: '版本历史',
+      onPress: () => {
+        openHistory().catch(error => console.log('[Moxia] open history failed', error));
+      },
+    },
+    { label: 'AI（待开发）', disabled: true, onPress: () => {} },
+  ];
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
@@ -253,6 +306,14 @@ export function ChapterEditorScreen() {
           <View style={[styles.statusDot, { backgroundColor: CHAPTER_STATUS_COLOR[status] }]} />
           <Text style={styles.statusButtonText}>{CHAPTER_STATUS_LABEL[status]}</Text>
         </Pressable>
+        <Pressable
+          onPress={() => setMenuOpen(true)}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="更多操作"
+          style={({ pressed }) => [styles.menuButton, pressed && styles.statusButtonPressed]}>
+          <MenuIcon color={colors.textMuted} size={20} />
+        </Pressable>
       </View>
 
       <TextInput
@@ -270,10 +331,27 @@ export function ChapterEditorScreen() {
         scrollEnabled
       />
 
-      <View style={styles.summaryBar}>
+      <View style={[styles.summaryBar, { paddingBottom: insets.bottom + spacing.md }]}>
         <Text style={styles.summaryLabel}>摘要</Text>
         <Text style={styles.summaryHint}>未生成 · 后续版本开放</Text>
       </View>
+
+      <ActionSheet
+        visible={menuOpen}
+        items={menuItems}
+        onClose={() => setMenuOpen(false)}
+      />
+
+      <PromptDialog
+        visible={savingVersion}
+        title="存为版本"
+        initialValue=""
+        placeholder="版本备注（可选）"
+        confirmLabel="保存"
+        allowEmpty
+        onConfirm={handleSaveVersion}
+        onCancel={() => setSavingVersion(false)}
+      />
     </View>
   );
 }
@@ -299,6 +377,10 @@ const styles = StyleSheet.create({
   wordCount: {
     color: colors.textMuted,
     fontSize: fontSize.xs,
+  },
+  menuButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statusButton: {
     flexDirection: 'row',

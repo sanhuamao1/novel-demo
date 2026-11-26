@@ -1,9 +1,12 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { getFocusedRouteNameFromRoute, type RouteProp } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { ComponentType } from 'react';
 import { AiHomeScreen } from '../features/ai/AiHomeScreen';
 import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
 import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
+import { VersionDiffScreen } from '../features/chapters/VersionDiffScreen';
+import { VersionListScreen } from '../features/chapters/VersionListScreen';
 import { PocScreen } from '../features/dev/PocScreen';
 import { CategoryEditScreen } from '../features/lore/CategoryEditScreen';
 import { CategoryListScreen } from '../features/lore/CategoryListScreen';
@@ -44,6 +47,8 @@ function ChaptersStackScreen() {
     <ChaptersStack.Navigator screenOptions={{ headerShown: false }}>
       <ChaptersStack.Screen name="ChapterList" component={ChapterListScreen} />
       <ChaptersStack.Screen name="ChapterEditor" component={ChapterEditorScreen} />
+      <ChaptersStack.Screen name="VersionList" component={VersionListScreen} />
+      <ChaptersStack.Screen name="VersionDiff" component={VersionDiffScreen} />
     </ChaptersStack.Navigator>
   );
 }
@@ -129,6 +134,20 @@ const SETTINGS_OPTIONS = {
   ),
 };
 
+/**
+ * Only keep the bottom tab bar visible on a tab's top-level screen(s); hide it
+ * on deeper pushed screens so they get the full height.
+ */
+function tabBarVisibility(
+  route: RouteProp<Record<string, object | undefined>, string>,
+  topLevelScreens: string[],
+) {
+  const focused = getFocusedRouteNameFromRoute(route) ?? topLevelScreens[0];
+  return topLevelScreens.includes(focused)
+    ? {}
+    : { tabBarStyle: { display: 'none' as const } };
+}
+
 export function MainTabs() {
   const { bookId } = useCurrentBook();
   return (
@@ -144,11 +163,39 @@ export function MainTabs() {
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}>
-      <Tab.Screen name="Chapters" component={ChaptersStackScreen} options={CHAPTERS_OPTIONS} />
-      <Tab.Screen name="Lore" component={LoreStackScreen} options={LORE_OPTIONS} />
-      <Tab.Screen name="Outline" component={OutlineStackScreen} options={OUTLINE_OPTIONS} />
+      <Tab.Screen
+        name="Chapters"
+        component={ChaptersStackScreen}
+        options={({ route }) => ({
+          ...CHAPTERS_OPTIONS,
+          ...tabBarVisibility(route, ['ChapterList']),
+        })}
+      />
+      <Tab.Screen
+        name="Lore"
+        component={LoreStackScreen}
+        options={({ route }) => ({
+          ...LORE_OPTIONS,
+          ...tabBarVisibility(route, ['LoreHome', 'CategoryList']),
+        })}
+      />
+      <Tab.Screen
+        name="Outline"
+        component={OutlineStackScreen}
+        options={({ route }) => ({
+          ...OUTLINE_OPTIONS,
+          ...tabBarVisibility(route, ['OutlineHome']),
+        })}
+      />
       <Tab.Screen name="Ai" component={AiStackScreen} options={AI_OPTIONS} />
-      <Tab.Screen name="Settings" component={SettingsStackScreen} options={SETTINGS_OPTIONS} />
+      <Tab.Screen
+        name="Settings"
+        component={SettingsStackScreen}
+        options={({ route }) => ({
+          ...SETTINGS_OPTIONS,
+          ...tabBarVisibility(route, ['SettingsHome']),
+        })}
+      />
     </Tab.Navigator>
   );
 }

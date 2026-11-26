@@ -533,6 +533,10 @@ export function getDb() {
 - 每个 Tab 内是独立 `createNativeStackNavigator`，切 Tab 不 reset。
 - 切作品时用 `key={bookId}` 重新挂载 Tab 容器 → 「切书重置」。
 - `react-native-screens` 默认保留 React 状态；若真机丢失，加 `detachInactiveScreens={false}`。
+- **底部 Tab 栏按层级显隐**（M6 追加）：仅在各 Tab 的一级页显示，进入更深页面隐藏。用 `getFocusedRouteNameFromRoute(route)` 判断，命中一级页名单则保持默认样式，否则 `tabBarStyle: { display: 'none' }`。
+  - 一级页：章节 `ChapterList`；设定 `LoreHome` + `CategoryList`；大纲 `OutlineHome`；AI `AiHome`；设置 `SettingsHome`。
+  - 同 Tab 再点回到栈首由 `native-stack` 内建 `tabPress → popToTop` 提供（如设定停在分类列表再点设定 → 回宫格）；从其它 Tab 切回保留栈状态。
+  - 隐藏 Tab 栏的页面须自行补 `insets.bottom` 以防内容贴系统手势条。
 
 ---
 

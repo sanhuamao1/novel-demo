@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import { GraphPoc } from './GraphPoc';
 import { LibsPoc } from './LibsPoc';
@@ -34,6 +35,7 @@ function renderPoc(key: PocKey) {
 
 export function PocScreen() {
   const [active, setActive] = useState<PocKey>('menu');
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={styles.container}>
@@ -55,7 +57,7 @@ export function PocScreen() {
         })}
       </ScrollView>
 
-      <View style={styles.body}>{renderPoc(active)}</View>
+      <View style={[styles.body, { paddingBottom: insets.bottom }]}>{renderPoc(active)}</View>
     </View>
   );
 }

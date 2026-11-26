@@ -270,7 +270,9 @@ export function TemplateEditScreen() {
         </View>
       ) : null}
 
-      <KeyboardAvoidingView style={styles.editorArea} behavior="padding">
+      <KeyboardAvoidingView
+        style={[styles.editorArea, { paddingBottom: insets.bottom }]}
+        behavior="padding">
         <TextInput
           ref={inputRef}
           style={styles.editor}

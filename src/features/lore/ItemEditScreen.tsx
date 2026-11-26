@@ -534,7 +534,9 @@ export function ItemEditScreen() {
       <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
 
       {mode === 'source' ? (
-        <KeyboardAvoidingView style={styles.editorArea} behavior="padding">
+        <KeyboardAvoidingView
+          style={[styles.editorArea, { paddingBottom: insets.bottom }]}
+          behavior="padding">
           <TextInput
             ref={inputRef}
             style={styles.editor}
@@ -563,6 +565,7 @@ export function ItemEditScreen() {
           onRefPress={handleRefPress}
           onRefRemove={handleRefRemove}
           style={styles.preview}
+          contentPaddingBottom={insets.bottom}
         />
       )}
 

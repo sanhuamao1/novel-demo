@@ -10,17 +10,20 @@ type Props = {
   initialValue?: string;
   placeholder?: string;
   confirmLabel?: string;
+  /** Allow confirming with an empty value (e.g. an optional version note). */
+  allowEmpty?: boolean;
   onConfirm: (value: string) => void;
   onCancel: () => void;
 };
 
-/** Single-field text prompt dialog (rename / new title). */
+/** Single-field text prompt dialog (rename / new title / optional note). */
 export function PromptDialog({
   visible,
   title,
   initialValue = '',
   placeholder,
   confirmLabel = '确定',
+  allowEmpty = false,
   onConfirm,
   onCancel,
 }: Props) {
@@ -51,7 +54,7 @@ export function PromptDialog({
             <Button
               label={confirmLabel}
               onPress={() => onConfirm(trimmed)}
-              disabled={!trimmed}
+              disabled={!allowEmpty && !trimmed}
               style={styles.action}
             />
           </View>

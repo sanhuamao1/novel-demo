@@ -274,24 +274,27 @@ npx react-native run-android
 
 ---
 
-## 9. M6 · 版本历史 + 差异视图（只读对比）
+## 9. M6 · 版本历史 + 差异视图（只读对比）✅（已完成，见 `docs/M6.md`）
 
 > 详细实施：`docs/M6.md`。
 
-- [ ] `repos/versions.ts`：`createFromChapter/list/get/setNote/delete`
-- [ ] 触发点：`manual`（存为版本）、`rollback`（回滚前勾选存版本）、`ai_adopt`/`import`（M8/M10 调用）
-- [ ] `VersionListScreen`：当前正文 + 版本列表（时间/字数/备注）+ 存为版本 + 预览/对比/备注/删除
-- [ ] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）+ `src/types/diff.d.ts`
-- [ ] 单测：切块、折叠边界、行内区间、`applyDiff` 各分支、id 稳定
-- [ ] `DiffView` + `DiffBlock`：单栏内联（红删在上/绿增在下）
-- [ ] `VersionDiffScreen`：只读、无勾选、底部「回滚到此版本」+ 确认框「先存当前」勾选
-- [ ] 编辑器加「历史」入口 + 聚焦重载刷新
+- [x] `repos/versions.ts`：`createFromChapter/list/get/setNote/delete`
+- [x] 触发点：`manual`（编辑器菜单「存为版本」）、`rollback`（回滚前勾选存版本）、`ai_adopt`/`import`（M8/M10 调用）
+- [x] `VersionListScreen`：当前正文 + 版本列表（备注/字数为首行，时间次行）；点按=对比当前、长按=菜单（与另一版本对比/修改备注/删除）
+- [x] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）+ `src/types/diff.d.ts`
+- [x] 单测：切块、折叠边界、行内区间、`applyDiff` 各分支、id 稳定
+- [x] `DiffView` + `DiffBlock`：单栏内联（红删在上/绿增在下）
+- [x] `VersionDiffScreen`：只读、无勾选、底部「回滚到此版本」+ 确认框「先存当前」勾选
+- [x] 编辑器头部菜单（存为版本 / 版本历史 / AI 待开发）+ 聚焦重载刷新
+- [x] 底部 Tab 栏按层级显隐：仅一级页显示，更深页隐藏（含本章版本页）
 
 **验收**：手动存为版本进入列表；对比（对当前/版本间）正确；回滚（勾选则先存）正确。
 
 ---
 
 ## 10. M7 · AI 基座
+
+> 详细实施：`docs/M7.md`。
 
 ### 10.1 配置
 

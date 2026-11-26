@@ -13,6 +13,8 @@ type Props = {
   onRefPress?: (id: string) => void;
   onRefRemove?: (ref: RefToken) => void;
   style?: StyleProp<ViewStyle>;
+  /** Extra padding below the last line (e.g. bottom safe-area inset). */
+  contentPaddingBottom?: number;
 };
 
 const PLACEHOLDER_RE = /\u241E(\d+)\u241E/g;
@@ -226,6 +228,7 @@ export function MarkdownView({
   onRefPress,
   onRefRemove,
   style,
+  contentPaddingBottom,
 }: Props) {
   const masked = useMemo(() => maskRefs(value), [value]);
   const renderer = useMemo(
@@ -241,10 +244,12 @@ export function MarkdownView({
   const flatListProps = useMemo(
     () => ({
       style: [{ backgroundColor: colors.bg }, style],
-      contentContainerStyle: CONTENT_STYLE,
+      contentContainerStyle: contentPaddingBottom
+        ? [CONTENT_STYLE, { paddingBottom: contentPaddingBottom }]
+        : CONTENT_STYLE,
       showsVerticalScrollIndicator: false,
     }),
-    [style],
+    [style, contentPaddingBottom],
   );
 
   return (

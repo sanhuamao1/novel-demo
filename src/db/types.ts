@@ -99,3 +99,18 @@ export type BookWithStats = BookRow & {
   chapter_count: number;
   last_active_at: number;
 };
+
+export type VersionTrigger = 'manual' | 'rollback' | 'ai_adopt' | 'import';
+
+/** Maps a `chapter_snapshots` row; UI calls these "versions". */
+export type ChapterVersion = {
+  id: string;
+  chapter_id: string;
+  content: string;
+  word_count: number;
+  content_hash: string;
+  trigger: VersionTrigger;
+  note: string | null;
+  locked: number;
+  created_at: number;
+};

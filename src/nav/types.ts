@@ -15,6 +15,8 @@ export type TabParamList = {
 export type ChaptersStackParamList = {
   ChapterList: undefined;
   ChapterEditor: { chapterId: string };
+  VersionList: { chapterId: string };
+  VersionDiff: { chapterId: string; versionId: string; againstVersionId?: string };
 };
 
 export type LoreStackParamList = {

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { Button } from './Button';
@@ -9,7 +10,10 @@ type Props = {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
-  onConfirm: () => void;
+  /** Optional checkbox row (e.g. "save current body first" before rollback). */
+  checkboxLabel?: string;
+  checkboxDefault?: boolean;
+  onConfirm: (checked: boolean) => void;
   onCancel: () => void;
 };
 
@@ -21,20 +25,42 @@ export function ConfirmDialog({
   confirmLabel = '确定',
   cancelLabel = '取消',
   destructive,
+  checkboxLabel,
+  checkboxDefault = false,
   onConfirm,
   onCancel,
 }: Props) {
+  const [checked, setChecked] = useState(checkboxDefault);
+
+  useEffect(() => {
+    if (visible) {
+      setChecked(checkboxDefault);
+    }
+  }, [visible, checkboxDefault]);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel}>
         <Pressable style={styles.card} onPress={() => {}}>
           <Text style={styles.title}>{title}</Text>
           {message ? <Text style={styles.message}>{message}</Text> : null}
+          {checkboxLabel ? (
+            <Pressable
+              onPress={() => setChecked(value => !value)}
+              style={styles.checkboxRow}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked }}>
+              <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
+                {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+              </View>
+              <Text style={styles.checkboxLabel}>{checkboxLabel}</Text>
+            </Pressable>
+          ) : null}
           <View style={styles.actions}>
             <Button label={cancelLabel} onPress={onCancel} variant="secondary" style={styles.action} />
             <Button
               label={confirmLabel}
-              onPress={onConfirm}
+              onPress={() => onConfirm(checkboxLabel ? checked : false)}
               variant={destructive ? 'danger' : 'primary'}
               style={styles.action}
             />
@@ -70,6 +96,36 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     lineHeight: 20,
     marginTop: spacing.sm,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: colors.textMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
+  },
+  checkboxMark: {
+    color: colors.onAccent,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+    lineHeight: 16,
+  },
+  checkboxLabel: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fontSize.sm,
   },
   actions: {
     flexDirection: 'row',

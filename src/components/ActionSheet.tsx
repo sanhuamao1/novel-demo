@@ -6,6 +6,7 @@ export type ActionSheetItem = {
   label: string;
   onPress: () => void;
   destructive?: boolean;
+  disabled?: boolean;
 };
 
 type Props = {
@@ -27,15 +28,22 @@ export function ActionSheet({ visible, title, items, onClose }: Props) {
           onPress={() => {}}>
           {title ? <Text style={styles.title}>{title}</Text> : null}
           <ScrollView style={styles.scroll} bounces={false}>
-            {items.map(item => (
+            {items.map((item, index) => (
               <Pressable
-                key={item.label}
+                key={`${item.label}-${index}`}
                 style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
                 onPress={() => {
                   onClose();
-                  item.onPress();
+                  if (!item.disabled) {
+                    item.onPress();
+                  }
                 }}>
-                <Text style={[styles.itemLabel, item.destructive && styles.destructive]}>
+                <Text
+                  style={[
+                    styles.itemLabel,
+                    item.destructive && styles.destructive,
+                    item.disabled && styles.disabled,
+                  ]}>
                   {item.label}
                 </Text>
               </Pressable>
@@ -90,6 +98,10 @@ const styles = StyleSheet.create({
   },
   destructive: {
     color: colors.danger,
+  },
+  disabled: {
+    color: colors.textMuted,
+    opacity: 0.5,
   },
   cancel: {
     marginTop: spacing.md,
