@@ -2,6 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { queryOne, run } from '../sql';
 
 export const SETTING_CURRENT_BOOK = 'currentBookId';
+export const SETTING_AI_LAST_MODEL = 'aiLastModel';
 
 /** Key/value app settings (repos keep SQL out of the UI layer). */
 export async function getSetting(db: DB, key: string): Promise<string | null> {
@@ -35,5 +36,35 @@ export async function setCurrentBookId(db: DB, bookId: string | null): Promise<v
     await setSetting(db, SETTING_CURRENT_BOOK, bookId);
   } else {
     await deleteSetting(db, SETTING_CURRENT_BOOK);
+  }
+}
+
+/** Last model picked in an AI session, used only to preselect in the AI Tab. */
+export type LastUsedModel = { configId: string; model: string };
+
+export async function getLastUsedModel(db: DB): Promise<LastUsedModel | null> {
+  const raw = await getSetting(db, SETTING_AI_LAST_MODEL);
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<LastUsedModel>;
+    if (typeof parsed.configId === 'string' && typeof parsed.model === 'string') {
+      return { configId: parsed.configId, model: parsed.model };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setLastUsedModel(
+  db: DB,
+  value: LastUsedModel | null,
+): Promise<void> {
+  if (value && value.configId && value.model) {
+    await setSetting(db, SETTING_AI_LAST_MODEL, JSON.stringify(value));
+  } else {
+    await deleteSetting(db, SETTING_AI_LAST_MODEL);
   }
 }

@@ -1,0 +1,148 @@
+import type { DB } from '@op-engineering/op-sqlite';
+import { makeId } from '../../lib/id';
+import { now, queryAll, queryOne, run } from '../sql';
+import type { AiSessionRow } from '../types';
+
+export type CreateSessionInput = {
+  bookId: string;
+  sceneId?: string | null;
+  title?: string;
+};
+
+export async function findEmpty(db: DB, bookId: string): Promise<AiSessionRow | null> {
+  return queryOne<AiSessionRow>(
+    db,
+    `SELECT * FROM ai_sessions
+      WHERE book_id = ? AND turn_count = 0
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1`,
+    [bookId],
+  );
+}
+
+export async function createSession(
+  db: DB,
+  input: CreateSessionInput,
+): Promise<AiSessionRow> {
+  const id = makeId();
+  const ts = now();
+  const title = input.title?.trim() || '未命名会话';
+  const sceneId = input.sceneId ?? null;
+  await run(
+    db,
+    `INSERT INTO ai_sessions
+       (id, book_id, scene_id, ai_config_id, model, anchor_type, anchor_id, title,
+        system_snapshot, pinned, unread, draft, turn_count, last_message_at,
+        created_at, updated_at)
+     VALUES (?, ?, ?, NULL, NULL, 'book', NULL, ?, NULL, 0, 0, '', 0, NULL, ?, ?)`,
+    [id, input.bookId, sceneId, title, ts, ts],
+  );
+  return {
+    id,
+    book_id: input.bookId,
+    scene_id: sceneId,
+    ai_config_id: null,
+    model: null,
+    anchor_type: 'book',
+    anchor_id: null,
+    title,
+    system_snapshot: null,
+    pinned: 0,
+    unread: 0,
+    draft: '',
+    turn_count: 0,
+    last_message_at: null,
+    created_at: ts,
+    updated_at: ts,
+  };
+}
+
+/** Sessions shown in the switcher: only those that have sent at least a turn. */
+export async function listSessions(db: DB, bookId: string): Promise<AiSessionRow[]> {
+  return queryAll<AiSessionRow>(
+    db,
+    `SELECT * FROM ai_sessions
+      WHERE book_id = ? AND turn_count > 0
+      ORDER BY pinned DESC, last_message_at DESC, created_at DESC`,
+    [bookId],
+  );
+}
+
+export async function getSession(db: DB, id: string): Promise<AiSessionRow | null> {
+  return queryOne<AiSessionRow>(db, 'SELECT * FROM ai_sessions WHERE id = ?', [id]);
+}
+
+export async function hasMessages(db: DB, id: string): Promise<boolean> {
+  const row = await queryOne<{ present: number }>(
+    db,
+    'SELECT EXISTS(SELECT 1 FROM ai_messages WHERE session_id = ?) AS present',
+    [id],
+  );
+  return Number(row?.present ?? 0) === 1;
+}
+
+export async function setSnapshot(db: DB, id: string, system: string | null): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET system_snapshot = ?, updated_at = ? WHERE id = ?', [
+    system,
+    now(),
+    id,
+  ]);
+}
+
+export async function setTitle(db: DB, id: string, title: string): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET title = ?, updated_at = ? WHERE id = ?', [
+    title.trim() || '未命名会话',
+    now(),
+    id,
+  ]);
+}
+
+export async function setScene(db: DB, id: string, sceneId: string | null): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET scene_id = ?, updated_at = ? WHERE id = ?', [
+    sceneId,
+    now(),
+    id,
+  ]);
+}
+
+export async function setModel(
+  db: DB,
+  id: string,
+  configId: string | null,
+  model: string | null = null,
+): Promise<void> {
+  await run(
+    db,
+    'UPDATE ai_sessions SET ai_config_id = ?, model = ?, updated_at = ? WHERE id = ?',
+    [configId, model, now(), id],
+  );
+}
+
+export async function setUnread(db: DB, id: string, value: number): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET unread = ?, updated_at = ? WHERE id = ?', [
+    value,
+    now(),
+    id,
+  ]);
+}
+
+export async function setPinned(db: DB, id: string, value: number): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET pinned = ?, updated_at = ? WHERE id = ?', [
+    value,
+    now(),
+    id,
+  ]);
+}
+
+export async function touch(db: DB, id: string, turnCount: number): Promise<void> {
+  const ts = now();
+  await run(
+    db,
+    'UPDATE ai_sessions SET turn_count = ?, last_message_at = ?, updated_at = ? WHERE id = ?',
+    [turnCount, ts, ts, id],
+  );
+}
+
+export async function deleteSession(db: DB, id: string): Promise<void> {
+  await run(db, 'DELETE FROM ai_sessions WHERE id = ?', [id]);
+}

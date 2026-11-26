@@ -1,0 +1,413 @@
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Keyboard,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { PinIcon } from '../../components/PinIcon';
+import { Popover, type PopoverItem } from '../../components/Popover';
+import { PromptDialog } from '../../components/PromptDialog';
+import { SearchInput } from '../../components/SearchInput';
+import { CloseIcon } from '../../components/SearchIcon';
+import { getDb } from '../../db/db';
+import {
+  deleteSession,
+  listSessions,
+  setPinned,
+  setTitle,
+} from '../../db/repos/aiSessions';
+import type { AiSessionRow } from '../../db/types';
+import { relativeTime } from '../../lib/time';
+import { colors, fontSize, radius, spacing } from '../../theme/tokens';
+
+type Props = {
+  visible: boolean;
+  bookId: string | null;
+  sceneNames: Map<string, string>;
+  activeSessionId: string | null;
+  onSelect: (session: AiSessionRow) => void;
+  onChanged: () => void;
+  onActiveDeleted: () => void;
+  onClose: () => void;
+};
+
+type Anchor = { x: number; y: number; w: number; h: number };
+
+export function SessionSwitcherSheet({
+  visible,
+  bookId,
+  sceneNames,
+  activeSessionId,
+  onSelect,
+  onChanged,
+  onActiveDeleted,
+  onClose,
+}: Props) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const [sessions, setSessions] = useState<AiSessionRow[]>([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [renaming, setRenaming] = useState<AiSessionRow | null>(null);
+  const [deleting, setDeleting] = useState<AiSessionRow | null>(null);
+  const [menuSession, setMenuSession] = useState<AiSessionRow | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const moreRefs = useRef(new Map<string, ComponentRef<typeof Pressable> | null>());
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, event => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      setKeyboardHeight(0);
+    };
+  }, [visible]);
+
+  const load = useCallback(async () => {
+    if (!bookId) {
+      setSessions([]);
+      return;
+    }
+    const db = await getDb();
+    setSessions(await listSessions(db, bookId));
+  }, [bookId]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    setQuery('');
+    setLoading(true);
+    load()
+      .catch(error => console.log('[Moxia] load sessions failed', error))
+      .finally(() => setLoading(false));
+  }, [visible, load]);
+
+  const filtered = query.trim()
+    ? sessions.filter(session => {
+        const term = query.trim().toLowerCase();
+        const sceneName = sceneNames.get(session.scene_id ?? '') ?? '';
+        return (
+          session.title.toLowerCase().includes(term) ||
+          sceneName.toLowerCase().includes(term)
+        );
+      })
+    : sessions;
+
+  const openMenu = useCallback((session: AiSessionRow) => {
+    const node = moreRefs.current.get(session.id);
+    setMenuSession(session);
+    node?.measureInWindow((x, y, w, h) => setMenuAnchor({ x, y, w, h }));
+  }, []);
+
+  const handlePin = useCallback(async () => {
+    const target = menuSession;
+    setMenuSession(null);
+    if (!target) {
+      return;
+    }
+    const db = await getDb();
+    await setPinned(db, target.id, target.pinned === 1 ? 0 : 1);
+    await load();
+    onChanged();
+  }, [menuSession, load, onChanged]);
+
+  const handleRename = useCallback(
+    async (title: string) => {
+      if (!renaming) {
+        return;
+      }
+      const db = await getDb();
+      await setTitle(db, renaming.id, title);
+      setRenaming(null);
+      await load();
+      onChanged();
+    },
+    [renaming, load, onChanged],
+  );
+
+  const handleDelete = useCallback(async () => {
+    if (!deleting) {
+      return;
+    }
+    const db = await getDb();
+    const wasActive = deleting.id === activeSessionId;
+    await deleteSession(db, deleting.id);
+    setDeleting(null);
+    await load();
+    if (wasActive) {
+      onActiveDeleted();
+      onClose();
+      return;
+    }
+    onChanged();
+  }, [deleting, activeSessionId, load, onChanged, onActiveDeleted, onClose]);
+
+  const menuItems: PopoverItem[] = menuSession
+    ? [
+        {
+          key: 'pin',
+          label: menuSession.pinned === 1 ? '取消置顶' : '置顶',
+          onPress: () => {
+            handlePin().catch(error => console.log('[Moxia] pin session failed', error));
+          },
+        },
+        {
+          key: 'rename',
+          label: '重命名',
+          onPress: () => setRenaming(menuSession),
+        },
+        {
+          key: 'delete',
+          label: '删除',
+          color: colors.danger,
+          onPress: () => setDeleting(menuSession),
+        },
+      ]
+    : [];
+
+  const renderItem = ({ item }: { item: AiSessionRow }) => {
+    const sceneName = sceneNames.get(item.scene_id ?? '') ?? '对话';
+    const active = item.id === activeSessionId;
+    return (
+      <Pressable
+        onPress={() => onSelect(item)}
+        style={({ pressed }) => [
+          styles.row,
+          active && styles.rowActive,
+          pressed && styles.rowPressed,
+        ]}>
+        <View style={styles.rowMain}>
+          <View style={styles.rowTitleLine}>
+            {item.unread === 1 ? <View style={styles.unreadDot} /> : null}
+            {item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              {sceneName} · {item.title}
+            </Text>
+          </View>
+          <Text style={styles.rowTime}>
+            {relativeTime(item.last_message_at ?? item.created_at)}
+          </Text>
+        </View>
+        <Pressable
+          ref={node => {
+            moreRefs.current.set(item.id, node);
+          }}
+          onPress={() => openMenu(item)}
+          hitSlop={8}
+          style={styles.moreButton}>
+          <Text style={styles.moreText}>⋯</Text>
+        </Pressable>
+      </Pressable>
+    );
+  };
+
+  return (
+    <>
+      <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+        <Pressable style={styles.backdrop} onPress={onClose}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                paddingBottom: insets.bottom + spacing.md,
+                marginBottom: keyboardHeight,
+              },
+            ]}
+            onPress={() => {}}>
+            <View style={styles.handle} />
+            <View style={styles.headerRow}>
+              <Text style={styles.sheetTitle}>会话</Text>
+              <SearchInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="搜索会话"
+                autoCorrect={false}
+                style={styles.search}
+              />
+              <Pressable onPress={onClose} hitSlop={10} style={styles.closeButton}>
+                <CloseIcon color={colors.textMuted} size={20} />
+              </Pressable>
+            </View>
+            {loading ? (
+              <View style={styles.loading}>
+                <ActivityIndicator color={colors.accent} />
+              </View>
+            ) : filtered.length === 0 ? (
+              <Text style={styles.empty}>还没有已发消息的会话</Text>
+            ) : (
+              <FlatList
+                data={filtered}
+                keyExtractor={item => item.id}
+                renderItem={renderItem}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.list}
+              />
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Popover
+        visible={menuAnchor !== null && menuSession !== null}
+        items={menuItems}
+        onClose={() => {
+          setMenuAnchor(null);
+          setMenuSession(null);
+        }}
+        bottom={menuAnchor ? height - menuAnchor.y + 4 : 0}
+        width={110}
+        right={
+          menuAnchor
+            ? Math.max(spacing.lg, width - (menuAnchor.x + menuAnchor.w))
+            : spacing.lg
+        }
+      />
+
+      <PromptDialog
+        visible={renaming !== null}
+        title="重命名会话"
+        initialValue={renaming?.title ?? ''}
+        placeholder="会话标题"
+        onConfirm={handleRename}
+        onCancel={() => setRenaming(null)}
+      />
+
+      <ConfirmDialog
+        visible={deleting !== null}
+        title={`删除「${deleting?.title ?? ''}」？`}
+        message="会话及其全部消息将被永久删除。"
+        confirmLabel="删除"
+        destructive
+        onConfirm={handleDelete}
+        onCancel={() => setDeleting(null)}
+      />
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    maxHeight: '78%',
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceAlt,
+    marginBottom: spacing.sm,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  sheetTitle: {
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+  },
+  closeButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  search: {
+    flex: 1,
+  },
+  loading: {
+    paddingVertical: spacing.xl,
+    alignItems: 'center',
+  },
+  empty: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    textAlign: 'center',
+    paddingVertical: spacing.xl,
+  },
+  list: {
+    paddingBottom: spacing.md,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  rowActive: {
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  rowPressed: {
+    opacity: 0.85,
+  },
+  rowMain: {
+    flex: 1,
+  },
+  rowTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  unreadDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.danger,
+  },
+  rowTitle: {
+    flexShrink: 1,
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+  },
+  rowTime: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    marginTop: 4,
+  },
+  moreButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    marginLeft: spacing.sm,
+  },
+  moreText: {
+    color: colors.textMuted,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+  },
+});

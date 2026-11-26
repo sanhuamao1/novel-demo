@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import Markdown, { Renderer, type MarkedStyles } from 'react-native-marked';
+import { StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import Markdown, { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
 import type { RefToken } from '../lib/refs';
 import { maskRefs } from '../lib/refs';
 import { colors, fontSize, spacing } from '../theme/tokens';
@@ -261,4 +261,34 @@ export function MarkdownView({
       flatListProps={flatListProps}
     />
   );
+}
+
+/**
+ * Non-scrolling markdown variant for embedding inside a chat bubble (the
+ * default `Markdown` renders a FlatList, which cannot nest in another list).
+ */
+export function MarkdownBlock({
+  value,
+  itemNameById,
+  onRefPress,
+  onRefRemove,
+  style,
+}: Props) {
+  const masked = useMemo(() => maskRefs(value), [value]);
+  const renderer = useMemo(
+    () =>
+      new RefRenderer({
+        tokens: masked.map,
+        itemNameById,
+        onRefPress,
+        onRefRemove,
+      }),
+    [masked.map, itemNameById, onRefPress, onRefRemove],
+  );
+  const elements = useMarkdown(masked.masked, {
+    renderer,
+    theme: THEME,
+    styles: MD_STYLES,
+  });
+  return <View style={style}>{elements}</View>;
 }

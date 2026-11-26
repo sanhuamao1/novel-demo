@@ -93,6 +93,58 @@ export type SceneRow = {
   updated_at: number;
 };
 
+export type AiConfigRow = {
+  id: string;
+  name: string;
+  base_url: string;
+  api_key: string;
+  /** Default model (`models_json[0]` unless changed in the editor). */
+  model: string;
+  /** JSON array of selectable model ids for this provider. */
+  models_json: string;
+  temperature: number;
+  max_tokens: number;
+  extra_json: string;
+  sort: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type AiSessionRow = {
+  id: string;
+  book_id: string | null;
+  scene_id: string | null;
+  ai_config_id: string | null;
+  /** Model chosen for this session; null falls back to the provider default. */
+  model: string | null;
+  anchor_type: string;
+  anchor_id: string | null;
+  title: string;
+  system_snapshot: string | null;
+  pinned: number;
+  unread: number;
+  draft: string;
+  turn_count: number;
+  last_message_at: number | null;
+  created_at: number;
+  updated_at: number;
+};
+
+export type AiMessageRole = 'user' | 'assistant' | 'system';
+export type AiMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+export type AiMessageRow = {
+  id: string;
+  session_id: string;
+  role: AiMessageRole;
+  content: string;
+  status: AiMessageStatus;
+  context_json: string | null;
+  meta_json: string;
+  sort: number;
+  created_at: number;
+};
+
 /** A book plus the aggregate stats shown on the shelf. */
 export type BookWithStats = BookRow & {
   word_count: number;

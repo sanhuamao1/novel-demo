@@ -1,8 +1,7 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { getFocusedRouteNameFromRoute, type RouteProp } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import type { ComponentType } from 'react';
-import { AiHomeScreen } from '../features/ai/AiHomeScreen';
+import { AiTabScreen } from '../features/ai/AiTabScreen';
 import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
 import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
 import { VersionDiffScreen } from '../features/chapters/VersionDiffScreen';
@@ -13,6 +12,8 @@ import { CategoryListScreen } from '../features/lore/CategoryListScreen';
 import { ItemEditScreen } from '../features/lore/ItemEditScreen';
 import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
+import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
+import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
 import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
 import { TemplateListScreen } from '../features/templates/TemplateListScreen';
@@ -28,17 +29,6 @@ import type {
 } from './types';
 
 const Tab = createBottomTabNavigator<TabParamList>();
-
-function makeTabStack(Screen: ComponentType) {
-  const Stack = createNativeStackNavigator();
-  return function TabStackScreen() {
-    return (
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="Home" component={Screen} />
-      </Stack.Navigator>
-    );
-  };
-}
 
 const ChaptersStack = createNativeStackNavigator<ChaptersStackParamList>();
 
@@ -77,8 +67,6 @@ function OutlineStackScreen() {
   );
 }
 
-const AiStackScreen = makeTabStack(AiHomeScreen);
-
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
 
 function SettingsStackScreen() {
@@ -87,6 +75,8 @@ function SettingsStackScreen() {
       <SettingsStack.Screen name="SettingsHome" component={SettingsHomeScreen} />
       <SettingsStack.Screen name="TemplateList" component={TemplateListScreen} />
       <SettingsStack.Screen name="TemplateEdit" component={TemplateEditScreen} />
+      <SettingsStack.Screen name="AiConfigList" component={AiConfigListScreen} />
+      <SettingsStack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
       <SettingsStack.Screen
         name="Poc"
         component={PocScreen}
@@ -187,7 +177,7 @@ export function MainTabs() {
           ...tabBarVisibility(route, ['OutlineHome']),
         })}
       />
-      <Tab.Screen name="Ai" component={AiStackScreen} options={AI_OPTIONS} />
+      <Tab.Screen name="Ai" component={AiTabScreen} options={AI_OPTIONS} />
       <Tab.Screen
         name="Settings"
         component={SettingsStackScreen}

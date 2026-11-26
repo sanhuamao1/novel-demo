@@ -202,6 +202,23 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
           )`,
     );
   },
+  // v3: a config row now represents a *provider* with several selectable
+  // models. `models_json` holds the model list; `model` stays the default.
+  // Sessions gain a per-session `model` (falls back to the provider default).
+  async (db: DB) => {
+    await db.execute("ALTER TABLE ai_configs ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]'");
+    await db.execute(
+      `UPDATE ai_configs
+          SET models_json = '["' || replace(model, '"', '\\"') || '"]'
+        WHERE models_json = '[]' AND model <> ''`,
+    );
+    await db.execute('ALTER TABLE ai_sessions ADD COLUMN model TEXT');
+  },
+  // v4: drop the "default config" concept. The provider to use is remembered
+  // in `app_settings` (last used), not flagged with `is_default`.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE ai_configs DROP COLUMN is_default');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -214,4 +231,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 4;

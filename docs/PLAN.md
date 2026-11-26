@@ -292,35 +292,38 @@ npx react-native run-android
 
 ---
 
-## 10. M7 · AI 基座
+## 10. M7 · AI 基座 ✅（已完成，见 `docs/M7.md`）
 
-> 详细实施：`docs/M7.md`。
+> 详细实施：`docs/M7.md`（含追加实现 §L：厂商预设 / 高级参数 / 上次使用）。
 
 ### 10.1 配置
 
-- [ ] `AiConfigListScreen` / `AiConfigEditScreen`：名称/BaseURL/Key/模型/温度/max_tokens/默认 + 测试连接
-- [ ] `lib/sse.ts`：EventSource 封装，首字 30s / 空闲 60s 超时、可中止、`[DONE]` 处理、非流式退化
+- [x] `AiConfigListScreen` / `AiConfigEditScreen`：一行=一个厂商（DeepSeek / Agnes / 自定义），厂商名下挂模型数组；Key/温度/max_tokens + 头部测试/保存图标
+- [x] 厂商预设预填 BaseURL（始终显示可编辑）；「自定义」可填厂商名称；模型数组纯增删（首个即主模型）+ 「从接口拉取 /models」
+- [x] 无「默认」概念：AI Tab 记住上次使用的模型（`app_settings.aiLastModel`）用于预选
+- [x] 高级参数：`top_p`（通用）；DeepSeek 思考模式与强度（low/high/max）
+- [x] `lib/sse.ts`：EventSource 封装，首字 30s / 空闲 60s 超时、可中止、`[DONE]` 处理、非流式退化；纯函数拆到 `lib/aiRequest.ts`
 
 ### 10.2 提示词拼接
 
-- [ ] `ai/contextBuilder.ts`：按 TECH §11.2 拼装（默认对话 → 无 system）
-- [ ] 单测：模板段、卡片分组、关系行筛选、`cards` 格式注入、`buildSystem(null)` 为空
+- [x] `ai/contextBuilder.ts`：按 TECH §11.2 拼装（默认对话 → 无 system）
+- [x] 单测：模板段、卡片分组、关系行筛选、`cards` 格式注入、`buildSystem(null)` 为空
 
 ### 10.3 会话生命周期
 
-- [ ] `repos/scenes.ts`：`listByType/get/updatePrompt/setTemplates/setCards`
-- [ ] `repos/aiSessions.ts`：`findEmpty/create/list/hasMessages/setSnapshot/setTitle/setModel/delete/pin`
-- [ ] `ai/conversationStore.ts`：`openSession`（复用空会话）/ `send`（首条消息冻结 + 定标题）/ 中止 / 增量 flush 120ms
-- [ ] 单测：复用空会话、冻结后改场景不影响、标题三态
+- [x] `repos/scenes.ts`：`listByType/get/updatePrompt/setTemplates/setCards`
+- [x] `repos/aiSessions.ts`：`findEmpty/create/list/hasMessages/setSnapshot/setTitle/setModel/delete/pin`
+- [x] `ai/conversationStore.ts`：`openSession`（复用空会话）/ `send`（首条消息冻结 + 定标题）/ 中止 / 增量 flush 120ms
+- [x] 单测：复用空会话、冻结后改场景不影响、标题三态
 
 ### 10.4 UI
 
-- [ ] `AiTabScreen`：气泡列表；头部标题 + 场景 chip（两态）+ 模型切换 + [＋] + 搜索
-- [ ] `SessionSwitcherSheet`：单列、只列 `turn_count > 0`、搜索/置顶/重命名/删除
-- [ ] `ScenePickSheet`：首项「默认对话（不配置）」+ 本书场景 + 置灰自定义
-- [ ] 未读红点（`unread`）+ 进入清除
+- [x] `AiTabScreen`：气泡列表；头部标题 + 搜索 + [＋]；场景/模型 chip 位于输入行上方（两态、锁定后静默）
+- [x] `SessionSwitcherSheet`：单列、只列 `turn_count > 0`、搜索/置顶/重命名/删除
+- [x] 场景/模型 Popover（锚定 chip，向上展开）：场景首项「默认对话（不配置）」+ 本书场景 + 置灰自定义；模型按厂商分组
+- [x] 未读红点（`unread`）+ 进入清除
 
-**验收**：点＋ → 空会话 → 选场景 → 输入 → 流式返回文本；再点＋ 复用同一空会话；发过消息后 chip 只读。
+**验收**：点＋ → 空会话 → 选场景 → 输入 → 流式返回文本；再点＋ 复用同一空会话；发过消息后 chip 只读（点击无提示）。
 
 ---
 

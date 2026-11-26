@@ -255,14 +255,15 @@ CREATE TABLE md_templates (
 
 CREATE TABLE ai_configs (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
+  name TEXT NOT NULL,                          -- 厂商显示名（DeepSeek/Agnes/自定义），不可编辑
   base_url TEXT NOT NULL,
   api_key TEXT NOT NULL DEFAULT '',
-  model TEXT NOT NULL,
+  model TEXT NOT NULL,                         -- = models_json[0]（主模型）
+  models_json TEXT NOT NULL DEFAULT '[]',      -- 该厂商可选模型 id 数组（v3 新增）
   temperature REAL NOT NULL DEFAULT 0.8,
   max_tokens INTEGER NOT NULL DEFAULT 2048,
   extra_json TEXT NOT NULL DEFAULT '{}',
-  is_default INTEGER NOT NULL DEFAULT 0,
+  -- is_default 于 v4 删除：不再有「默认厂商」，改用 app_settings.aiLastModel
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -343,7 +344,8 @@ CREATE TABLE ai_sessions (
   id TEXT PRIMARY KEY,
   book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 书架全局会话
   scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL, -- NULL = 默认对话（不配置）
-  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 会话级覆盖，可中途切换
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 会话级厂商覆盖，可中途切换
+  model TEXT,                                   -- 会话选中的模型；NULL = 用厂商默认（v3 新增）
   anchor_type TEXT NOT NULL DEFAULT 'book',    -- chapter|category|item|book|global
   anchor_id TEXT,
   title TEXT NOT NULL,                          -- 未命名会话 → 首条消息后自动定名
@@ -376,6 +378,7 @@ CREATE TABLE app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+-- 键约定：currentBookId、aiLastModel（{configId, model}，记住上次使用的模型）
 ```
 
 > 建表顺序（受 FK 约束）：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。上方 DDL 已按此顺序排列。
@@ -455,6 +458,25 @@ type SceneSwitches = {
 // scenes.output_kind
 // 'text'   普通文本（润色）；App 不注入结构化格式约束
 // 'cards'  卡片（卡片生成 / 灵感起书）；App 注入固定 JSON 格式约束
+
+// ai_configs.models_json —— 一行 = 一个厂商，模型是可选的数组
+// type ModelsJson = string[];  // 例如 ["deepseek-flash","deepseek-v4-pro"]
+// ai_configs.model = models_json[0]；会话 ai_sessions.model 覆盖它
+// 无「默认厂商/默认模型」：上次使用记在 app_settings.aiLastModel = { configId, model }
+
+// app_settings.aiLastModel（仅 AI Tab 用于预选，设置页不涉及）
+type LastUsedModel = { configId: string; model: string };
+
+// ai_configs.extra_json（厂商预设与厂商差异参数；缺省 '{}' 按无处理）
+type ExtraJson = {
+  provider?: 'deepseek' | 'agnes' | 'custom';  // 厂商预设（base_url 仍可见可编辑，仅用于预填/推断）
+  headers?: Record<string, string>;            // 额外请求头（合并进鉴权头之外）
+  body?: {
+    top_p?: number;                            // 通用，0–1，缺省不发送
+    thinking?: { type: 'enabled' | 'disabled' }; // 仅 DeepSeek（OpenAI 格式）
+    reasoning_effort?: 'low' | 'high' | 'max';   // 仅 DeepSeek，thinking=enabled 时
+  };
+};
 
 // AI 返回的卡片载荷
 type CardItem = { categoryId: string; title: string; contentMd: string };
@@ -815,6 +837,9 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
       ...extraHeaders(config.extra_json),
     },
     body: JSON.stringify({
+      // 厂商差异参数（top_p / thinking / reasoning_effort）来自 extra_json.body，
+      // 先铺开，核心字段随后覆盖，保证 model/stream/messages 不被覆盖
+      ...extraBody(config.extra_json),
       model: config.model, stream: true,
       temperature: config.temperature, max_tokens: config.max_tokens, messages,
     }),
@@ -837,6 +862,24 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 - 中止 → `close()` + assistant 消息标 `aborted`；「继续」追加 user 指令沿同一 assistant 消息续写。
 - 「换一组」用同一 `context_json` 重发，原地覆盖 assistant 消息。
 - 不支持流式的端点：首包非 `data:` 结构时退化为一次性读取。
+- 纯函数拆到 `lib/aiRequest.ts`（`endpointFor / headersFor / bodyFor / parseModelsResponse`），SSE 运行时留在 `lib/sse.ts`，便于单测且测试不引入 `react-native-sse`。
+- `listModels(config)`：`GET ${base_url}/models` → `data[].id`（或 `name`）去重，供配置页「刷新模型列表」。
+- `testConnection(config)`：先 `GET /models`，非 2xx 再发一条 `ping` 的 `chatOnce`，任一成功即视为连通。
+
+**厂商预设（`lib/aiProviders.ts`）**
+
+| key | 名称 | Base URL（预填，可编辑） | 预设模型 | 思考参数 |
+|---|---|---|---|---|
+| `deepseek` | DeepSeek | `https://api.deepseek.com` | `deepseek-flash` / `deepseek-v4-pro` | `thinking` + `reasoning_effort` |
+| `agnes` | Agnes | `https://api.agnes-ai.cn/v1` | `agnes-3.0-flash` | — |
+| `custom` | 自定义 | 手填 | —（手填 / 拉取） | — |
+
+- 选预设厂商 → Base URL 预填该厂商地址但**仍显示且可编辑**；「自定义」可编辑 Base URL 并填写厂商名称。编辑旧配置按 `base_url` 反推厂商，推不出→自定义。
+- **一行 = 一个厂商**（一厂商一条）；厂商名：预设取预设名，自定义取用户填写的名称；模型存 `models_json` 数组，`model` 恒为 `models[0]`。
+- 模型列表由用户维护（纯增删，首个即主模型），可「从接口拉取」`GET /models` 合并；不再有自定义模型候选下拉，也没有「默认/星标」。
+- 思考强度三档 `low / high / max`；关闭思考时不发 `reasoning_effort`，仅发 `thinking.type='disabled'`。
+- 温度 / max_tokens / top_p / 思考均**厂商级共享**，对所有模型生效。
+- `extra_json` 写入采用**合并**，保留历史 `headers` 与未知 body 字段；`{}` 旧配置按无处理。
 
 ### 11.2 提示词拼接（`ai/contextBuilder.ts`）
 
@@ -996,13 +1039,13 @@ AI 返回：
 
 1. 入口：分类列表页「＋ → AI 生成」，或 AI Tab「＋」。
 2. 会话管理器 `openSession()`：找本书 `turn_count = 0` 的空会话，有则复用（保留其 `scene_id`），无则新建（`scene_id = NULL`、`title = '未命名会话'`、`system_snapshot = NULL`）。
-3. 从分类页进入时预置 `scene_id` 为该分类的生成场景；用户可在会话头部「选择场景」改（未锁定前）。
+3. 从分类页进入时预置 `scene_id` 为该分类的生成场景；用户可在输入行上方的场景 chip 改（未锁定前）。
 4. 输入方向文本 → 发送；发送时如首条消息则冻结 `system_snapshot` 并定标题。
 5. 采集冻结 system（场景提示词 + 骨架模板 + 上下文卡片 + 关系 + `cards` 格式约束）→ 生成 `cards`。
 
 **场景锁定与内容冻结**
 
-- 锁定条件：`turn_count > 0`。首条消息发送后，头部场景 chip 变为只读，点击提示「场景已固定，如需更换请新建会话」。
+- 锁定条件：`turn_count > 0`。首条消息发送后，输入行上方的场景 chip 变为只读，点击无任何提示（需更换请新建会话）。
 - 内容冻结：首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`；后续每轮**只读快照**，不再重新采集。因此之后修改场景提示词或绑定卡片正文，**不影响进行中的会话**。
 - `scene_id IS NULL`（默认对话）：`system_snapshot` 为 NULL，请求 messages 中**不含 system**，只有 user/assistant 历史。
 - 模型 `ai_config_id` 可中途切换，不影响 system 快照，每轮 `context_json.model` 记录实际值。

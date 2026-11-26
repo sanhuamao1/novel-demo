@@ -37,4 +37,6 @@ export type SettingsStackParamList = {
   Poc: undefined;
   TemplateList: undefined;
   TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'prompt' };
+  AiConfigList: undefined;
+  AiConfigEdit: { configId?: string };
 };

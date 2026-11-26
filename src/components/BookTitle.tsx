@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getDb } from '../db/db';
 import { getBook } from '../db/repos/books';
 import { useCurrentBook } from '../state/CurrentBookContext';
-import { colors, fontSize } from '../theme/tokens';
+import { colors } from '../theme/tokens';
 
 type Props = { style?: StyleProp<TextStyle> };
 
@@ -48,7 +48,7 @@ export function BookTitle({ style }: Props) {
 const styles = StyleSheet.create({
   title: {
     color: colors.text,
-    fontSize: fontSize.lg,
+    fontSize: 26,
     fontWeight: '800',
   },
 });
