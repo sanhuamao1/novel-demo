@@ -21,17 +21,22 @@ import { MarkdownToolbar } from '../../components/MarkdownToolbar';
 import { MarkdownView } from '../../components/MarkdownView';
 import { RefPicker } from '../../components/RefPicker';
 import { RefPopover } from '../../components/RefPopover';
+import { RelationReadonly } from '../../components/RelationReadonly';
+import { SaveIcon } from '../../components/SaveIcon';
 import { getDb } from '../../db/db';
 import { getCategory } from '../../db/repos/categories';
 import {
   deleteItem,
   ensureDocumentItem,
   getItem,
+  listByCategory,
   listItemTitles,
   saveItem,
 } from '../../db/repos/items';
+import { getRelationsText } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { hasUnsupportedSyntax, insertRef, removeRef, type RefToken, type Sel } from '../../lib/refs';
+import { relationsOfItem } from '../../lib/relations';
 import {
   applyListContinuation,
   toggleHeading,
@@ -64,17 +69,30 @@ export function ItemEditScreen() {
   const [nameById, setNameById] = useState<Map<string, string>>(() => new Map());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popover, setPopover] = useState<PopoverState | null>(null);
+  const [relationText, setRelationText] = useState('');
+  const [savedTitle, setSavedTitle] = useState('');
+  const [categoryItemIdByTitle, setCategoryItemIdByTitle] = useState<Map<string, string>>(
+    () => new Map(),
+  );
 
   const itemRef = useRef<LoreItemRow | null>(null);
+  const categoryRef = useRef<CategoryRow | null>(null);
   const titleRef = useRef('');
   const contentRef = useRef('');
   /** Last persisted { title, content } — the baseline for "dirty" checks. */
   const savedRef = useRef({ title: '', content: '' });
+  /**
+   * Immutable snapshot of a freshly created card (title + body as first loaded).
+   * Autosave never updates it, so we can tell "never touched" apart from
+   * "edited then autosaved" when deciding whether to discard on leave.
+   */
+  const createdBaselineRef = useRef<{ title: string; content: string } | null>(null);
   const createdRef = useRef(isNew === true);
   const loadedRef = useRef(false);
   const allowLeaveRef = useRef(false);
   const leavingRef = useRef(false);
   const inputRef = useRef<TextInputInstance | null>(null);
+  const titleInputRef = useRef<TextInputInstance | null>(null);
   const selectionRef = useRef<Sel>({ start: 0, end: 0 });
   const pendingSelRef = useRef<Sel>({ start: 0, end: 0 });
   const pendingCursorRef = useRef<Sel | null>(null);
@@ -91,6 +109,18 @@ export function ItemEditScreen() {
 
   const currentTitle = useCallback(() => titleRef.current.trim() || '未命名', []);
 
+  const refreshRelations = useCallback(async () => {
+    const cat = categoryRef.current;
+    if (!cat || cat.enable_relation !== 1) {
+      return;
+    }
+    const db = await getDb();
+    const text = await getRelationsText(db, cat.id);
+    const catItems = await listByCategory(db, cat.id);
+    setRelationText(text);
+    setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
+  }, []);
+
   const enqueueSave = useCallback(() => {
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       const item = itemRef.current;
@@ -101,16 +131,21 @@ export function ItemEditScreen() {
       if (nextTitle === savedRef.current.title && contentRef.current === savedRef.current.content) {
         return;
       }
+      const titleChanged = nextTitle !== savedRef.current.title;
       try {
         const db = await getDb();
         await saveItem(db, { id: item.id, title: nextTitle, contentMd: contentRef.current });
         savedRef.current = { title: nextTitle, content: contentRef.current };
+        setSavedTitle(nextTitle);
+        if (titleChanged) {
+          await refreshRelations();
+        }
       } catch (error) {
         console.log('[Moxia] autosave item failed', error);
       }
     });
     return saveQueueRef.current;
-  }, [currentTitle]);
+  }, [currentTitle, refreshRelations]);
 
   const scheduleAutosave = useCallback(() => {
     clearTimer();
@@ -127,7 +162,11 @@ export function ItemEditScreen() {
     savedRef.current = { title: item.title, content: item.content_md };
     selectionRef.current = { start: item.content_md.length, end: item.content_md.length };
     setTitle(item.title);
+    setSavedTitle(item.title);
     setContent(item.content_md);
+    if (createdRef.current && !createdBaselineRef.current) {
+      createdBaselineRef.current = { title: item.title, content: item.content_md };
+    }
     // Existing cards open read-only; empty cards start in source so the writer
     // can type immediately.
     setMode(item.content_md.trim() ? 'preview' : 'source');
@@ -155,10 +194,21 @@ export function ItemEditScreen() {
       setLoading(false);
       return;
     }
+    categoryRef.current = cat;
     setCategory(cat);
 
     const titles = await listItemTitles(db, cat.book_id ?? item?.book_id ?? '');
     setNameById(new Map(titles.map(row => [row.id, row.title])));
+
+    if (cat.enable_relation === 1) {
+      const text = await getRelationsText(db, cat.id);
+      const catItems = await listByCategory(db, cat.id);
+      setRelationText(text);
+      setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
+    } else {
+      setRelationText('');
+      setCategoryItemIdByTitle(new Map());
+    }
 
     if (!item) {
       item = await ensureDocumentItem(db, cat);
@@ -183,18 +233,39 @@ export function ItemEditScreen() {
     });
   }, [load]);
 
-  const isDirty = useCallback(() => {
-    if (!loadedRef.current) {
+  // A freshly created card should land with the cursor in the title field.
+  useEffect(() => {
+    if (loading || isNew !== true || !itemRef.current) {
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [loading, isNew]);
+
+  /**
+   * True only when this is a freshly created card that the writer has never
+   * touched — compared against the immutable creation baseline, not the last
+   * autosave, so editing (and an already-fired autosave) never triggers a
+   * discard on leave.
+   */
+  const isUntouchedNewCard = useCallback(() => {
+    if (!createdRef.current) {
+      return false;
+    }
+    const baseline = createdBaselineRef.current;
+    if (!baseline) {
       return false;
     }
     return (
-      currentTitle() !== savedRef.current.title || contentRef.current !== savedRef.current.content
+      titleRef.current.trim() === baseline.title && contentRef.current === baseline.content
     );
-  }, [currentTitle]);
+  }, []);
 
   /**
    * Runs once when the screen is being left: flush pending edits, or — for a
-   * freshly created card that was never written to — delete the empty row so it
+   * freshly created card that was never touched — delete the empty row so it
    * does not linger in the list.
    */
   const handleLeave = useCallback(async () => {
@@ -204,7 +275,7 @@ export function ItemEditScreen() {
     if (!item) {
       return;
     }
-    if (createdRef.current && !isDirty()) {
+    if (isUntouchedNewCard()) {
       try {
         const db = await getDb();
         await deleteItem(db, item.id);
@@ -214,7 +285,19 @@ export function ItemEditScreen() {
       return;
     }
     await enqueueSave();
-  }, [clearTimer, enqueueSave, isDirty]);
+  }, [clearTimer, enqueueSave, isUntouchedNewCard]);
+
+  /** Explicit save from the header: persist immediately, then leave. */
+  const handleSaveAndExit = useCallback(() => {
+    clearTimer();
+    // An explicit save always keeps the card, even if untouched (no line typed).
+    createdRef.current = false;
+    enqueueSave()
+      .catch(error => console.log('[Moxia] save and exit failed', error))
+      .finally(() => {
+        navigation.goBack();
+      });
+  }, [clearTimer, enqueueSave, navigation]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -355,6 +438,22 @@ export function ItemEditScreen() {
     }
   }, [popover, navigation]);
 
+  const relations = useMemo(
+    () => relationsOfItem(relationText, savedTitle),
+    [relationText, savedTitle],
+  );
+
+  const handleOpenRelation = useCallback(
+    (other: string) => {
+      const targetId = categoryItemIdByTitle.get(other);
+      if (!targetId) {
+        return;
+      }
+      navigation.push('ItemEdit', { itemId: targetId, categoryId: categoryRef.current?.id });
+    },
+    [categoryItemIdByTitle, navigation],
+  );
+
   const unsupported = useMemo(() => hasUnsupportedSyntax(content), [content]);
   const unsupportedLabels = useMemo(() => {
     if (!unsupported) {
@@ -393,6 +492,7 @@ export function ItemEditScreen() {
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <TextInput
+          ref={titleInputRef}
           style={styles.headerTitle}
           value={title}
           onChangeText={handleChangeTitle}
@@ -413,6 +513,14 @@ export function ItemEditScreen() {
           )}
           <Text style={styles.modeText}>{mode === 'source' ? '预览' : '源码'}</Text>
         </Pressable>
+        <Pressable
+          onPress={handleSaveAndExit}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="保存并返回"
+          style={({ pressed }) => [styles.saveButton, pressed && styles.saveButtonPressed]}>
+          <SaveIcon color={colors.accent} size={22} />
+        </Pressable>
       </View>
 
       {unsupported ? (
@@ -422,6 +530,8 @@ export function ItemEditScreen() {
           </Text>
         </View>
       ) : null}
+
+      <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
 
       {mode === 'source' ? (
         <KeyboardAvoidingView style={styles.editorArea} behavior="padding">
@@ -515,6 +625,15 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.xs,
     fontWeight: '700',
+  },
+  saveButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveButtonPressed: {
+    opacity: 0.6,
   },
   headerAction: {
     color: colors.accent,

@@ -19,6 +19,7 @@ import { AiIcon, ChaptersIcon, LoreIcon, OutlineIcon, SettingsIcon } from './Tab
 import type {
   ChaptersStackParamList,
   LoreStackParamList,
+  OutlineStackParamList,
   SettingsStackParamList,
   TabParamList,
 } from './types';
@@ -60,7 +61,17 @@ function LoreStackScreen() {
   );
 }
 
-const OutlineStackScreen = makeTabStack(OutlineHomeScreen);
+const OutlineStack = createNativeStackNavigator<OutlineStackParamList>();
+
+function OutlineStackScreen() {
+  return (
+    <OutlineStack.Navigator screenOptions={{ headerShown: false }}>
+      <OutlineStack.Screen name="OutlineHome" component={OutlineHomeScreen} />
+      <OutlineStack.Screen name="ItemEdit" component={ItemEditScreen} />
+    </OutlineStack.Navigator>
+  );
+}
+
 const AiStackScreen = makeTabStack(AiHomeScreen);
 
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();

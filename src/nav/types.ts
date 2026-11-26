@@ -24,6 +24,12 @@ export type LoreStackParamList = {
   CategoryEdit: { categoryId?: string };
 };
 
+/** Outline/event cards reuse the shared `ItemEditScreen`, so the param shape matches. */
+export type OutlineStackParamList = {
+  OutlineHome: undefined;
+  ItemEdit: { itemId?: string; categoryId?: string; isNew?: boolean };
+};
+
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   Poc: undefined;

@@ -22,3 +22,16 @@ export async function setRelationsText(
     categoryId,
   ]);
 }
+
+/** Category-level node layout keyed by item id (`graph_layout_json`). */
+export async function setGraphLayout(
+  db: DB,
+  categoryId: string,
+  layout: Record<string, { x: number; y: number }>,
+): Promise<void> {
+  await run(
+    db,
+    'UPDATE lore_categories SET graph_layout_json = ?, updated_at = ? WHERE id = ?',
+    [JSON.stringify(layout), now(), categoryId],
+  );
+}

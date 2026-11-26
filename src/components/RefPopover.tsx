@@ -1,5 +1,5 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { MarkdownView } from './MarkdownView';
 
@@ -12,6 +12,33 @@ type Props = {
   onClose: () => void;
 };
 
+const ICON_BASE = {
+  fill: 'none',
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+};
+
+function EditIcon({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        {...ICON_BASE}
+        d="M15 5 l4 4 M4 20 l1 -4 L16 5 a2 2 0 0 1 3 3 L8 19 l-4 1z"
+        stroke={color}
+        strokeWidth={1.8}
+      />
+    </Svg>
+  );
+}
+
+function CloseIcon({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path {...ICON_BASE} d="M6 6 l12 12 M18 6 l-12 12" stroke={color} strokeWidth={1.9} />
+    </Svg>
+  );
+}
+
 export function RefPopover({
   visible,
   name,
@@ -20,42 +47,41 @@ export function RefPopover({
   onOpenItem,
   onClose,
 }: Props) {
-  const insets = useSafeAreaInsets();
-
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
+      <Pressable style={styles.backdrop} onPress={onClose}>
+        <Pressable style={styles.card} onPress={() => {}}>
           <View style={styles.header}>
             <Text style={styles.title} numberOfLines={1}>
               {name}
             </Text>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <Text style={styles.close}>✕</Text>
+            <Pressable
+              onPress={() => {
+                onClose();
+                onOpenItem();
+              }}
+              hitSlop={8}
+              accessibilityLabel="打开编辑"
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
+              <EditIcon color={colors.accent} />
+            </Pressable>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityLabel="关闭"
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
+              <CloseIcon color={colors.textMuted} />
             </Pressable>
           </View>
           <View style={styles.body}>
             {content.trim() ? (
-              <MarkdownView
-                value={content}
-                itemNameById={itemNameById}
-                style={styles.markdown}
-              />
+              <MarkdownView value={content} itemNameById={itemNameById} style={styles.markdown} />
             ) : (
               <Text style={styles.empty}>这张卡片还没有正文。</Text>
             )}
           </View>
-          <Pressable
-            onPress={() => {
-              onClose();
-              onOpenItem();
-            }}
-            style={({ pressed }) => [styles.open, pressed && styles.openPressed]}>
-            <Text style={styles.openText}>打开编辑</Text>
-          </Pressable>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }
@@ -64,21 +90,31 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
   },
-  sheet: {
-    height: '72%',
+  card: {
+    width: '100%',
+    maxHeight: '80%',
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.sm,
+    gap: spacing.xs,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.sm,
+    paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
@@ -87,38 +123,28 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.lg,
     fontWeight: '800',
-    marginRight: spacing.md,
+    marginRight: spacing.xs,
   },
-  close: {
-    color: colors.textMuted,
-    fontSize: fontSize.lg,
-    fontWeight: '700',
+  iconBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+  },
+  pressed: {
+    opacity: 0.6,
   },
   body: {
-    flex: 1,
+    flexShrink: 1,
   },
   markdown: {
-    flex: 1,
+    flexGrow: 0,
+    maxHeight: 420,
   },
   empty: {
     color: colors.textMuted,
     fontSize: fontSize.md,
     padding: spacing.lg,
-  },
-  open: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.sm,
-    paddingVertical: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-  },
-  openPressed: {
-    backgroundColor: colors.accentPressed,
-  },
-  openText: {
-    color: colors.onAccent,
-    fontSize: fontSize.md,
-    fontWeight: '800',
   },
 });

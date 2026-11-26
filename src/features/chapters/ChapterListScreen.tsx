@@ -5,6 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
+import { BookTitle } from '../../components/BookTitle';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
@@ -257,7 +258,9 @@ export function ChapterListScreen() {
             style={styles.headerSearch}
           />
         ) : (
-          <View style={styles.headerSpacer} />
+          <View style={styles.titleWrap}>
+            <BookTitle />
+          </View>
         )}
         <View style={styles.headerActions}>
           <Pressable
@@ -365,10 +368,11 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
     gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
   },
-  headerSpacer: {
+  titleWrap: {
     flex: 1,
   },
   headerActions: {

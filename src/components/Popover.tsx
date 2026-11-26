@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -6,6 +7,8 @@ export type PopoverItem = {
   label: string;
   /** Optional leading dot color. */
   color?: string;
+  /** Optional leading icon (rendered before the label, in place of the dot). */
+  icon?: ReactNode;
   /** Highlight the current selection. */
   active?: boolean;
   onPress: () => void;
@@ -39,10 +42,19 @@ export function Popover({ visible, items, onClose, top, right = spacing.lg }: Pr
                 item.onPress();
               }}
               style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}>
-              {item.color ? (
+              {item.icon ? (
+                <View style={styles.icon}>{item.icon}</View>
+              ) : item.color ? (
                 <View style={[styles.dot, { backgroundColor: item.color }]} />
               ) : null}
-              <Text style={[styles.label, item.active && styles.labelActive]}>{item.label}</Text>
+              <Text
+                style={[
+                  styles.label,
+                  item.active && styles.labelActive,
+                  item.color && !item.active ? { color: item.color } : null,
+                ]}>
+                {item.label}
+              </Text>
               {item.active ? <Text style={styles.check}>✓</Text> : null}
             </Pressable>
           ))}
@@ -85,6 +97,11 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+  },
+  icon: {
+    width: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   label: {
     flex: 1,

@@ -246,43 +246,48 @@ npx react-native run-android
 
 ---
 
-## 7. M4 · 关系
+## 7. M4 · 关系 ✅（已完成，见 `docs/M4.md`）
 
-> 详细实施：`docs/M4.md`。
+> 详细实施：`docs/M4.md`（最终交互见其 §K）。
 
-- [ ] `lib/relations.ts`：`parseRelations/serializeRelations/rewriteRelationName/relationsOfItem`
-- [ ] 单测：三种写法、错误行保留、改名不误伤描述
-- [ ] `RelationRow`：`[radio] [A▾] [B▾] [描述] ✕`，按分类配置显隐
-- [ ] 关系区默认**收起**，点标题展开；收起时图占满
-- [ ] `lib/graphLayout.ts`：`ring` / `bfsLayers` / `edgePath`
-- [ ] `components/RelationGraph.tsx`：SVG 节点/边/箭头，GH 拖拽 + 缩放 + 平移，双击空白新建
-- [ ] 位置持久化 `graph_layout_json`（防抖 300ms）+ 「重新布局」
-- [ ] 只读关系区接入 `ItemEditScreen`
+- [x] `lib/relations.ts`：`parseRelations/serializeRelations/rewriteRelationName/relationsOfItem`
+- [x] 单测：三种写法、错误行保留、改名不误伤描述
+- [x] `RelationRow`：方向选择 + A/B 选择 + 描述 + 更多菜单，按分类配置显隐
+- [x] 关系区默认**收起**，点标题展开；收起时图占满
+- [x] `lib/graphLayout.ts`：`ring` / `bfsLayers` / `edgePath`
+- [x] `components/RelationGraph.tsx`：SVG 节点/边/箭头，GH 拖拽 + 缩放 + 平移（画布锁定模式）
+- [x] 位置持久化 `graph_layout_json`（防抖 300ms）+ 「重新布局」
+- [x] 只读关系区接入 `ItemEditScreen`
 
 **验收**：人物可 `→/—` 选向并带描述；地点只能 `—`；组织只能 `→` 带描述；不存在的名称标红且图中跳过。
 
 ---
 
-## 8. M5 · 大纲 Tab
+## 8. M5 · 大纲 Tab ✅（已完成，见 `docs/M5.md`）
 
-- [ ] `OutlineScreen`：顶部胶囊由 `placement IN ('outline','event')` 生成
-- [ ] 每个胶囊 = 该分类卡片列表（复用 `CategoryListScreen` 的精简版）
-- [ ] 新建 / 搜索 / 编辑 / 删除
-- [ ] 不做卷层级、时间线、章节关联
+> 详细实施：`docs/M5.md`（最终形态见其 §J）。
+
+- [x] `OutlineHomeScreen`：顶部胶囊由 `placement IN ('outline','event')` 生成
+- [x] 每个胶囊 = 该分类卡片列表（独立精简页，编辑复用 `ItemEditScreen`）
+- [x] 新建 / 搜索 / 编辑 / 删除
+- [x] 不做卷层级、时间线、章节关联
 
 ---
 
 ## 9. M6 · 快照与差异视图
 
-- [ ] `repos/snapshots.ts`：`insert/latestHash/prune/list/get/lock/note`
-- [ ] `lib/snapshot.ts`：`snapshotChapter(chapterId, trigger, note?)` + 去重 + 裁剪（默认 5，锁定不计）
-- [ ] 触发点接入：`ai_adopt`（M8）、`rollback`、`import`（M10）、`session`（编辑器 blur，间隔 ≥5min）、`manual`
+> 详细实施：`docs/M6.md`。
+
+- [ ] `repos/snapshots.ts`：`insert/latestHash/latestAt/prune/list/get/setLocked/setNote/delete`
+- [ ] `lib/snapshot.ts`：`snapshotChapter`（去重 + 裁剪，默认 5，锁定不计）+ `maybeSessionSnapshot`（≥5min）
+- [ ] 触发点接入：`manual`、`session`（离开编辑器）、`rollback`；`ai_adopt`/`import` 接口就位（M8/M10 调用）
+- [ ] `lib/events.ts`（新）+ 编辑器订阅 `chapter:changed` 刷新
 - [ ] `SnapshotListScreen`：时间 / 字数 / 来源标签 / 🔒 / 备注 / 存为版本
-- [ ] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）
+- [ ] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）+ `src/types/diff.d.ts`
 - [ ] 单测：切块、折叠边界、行内区间、`applyDiff` 各分支、id 稳定
 - [ ] `DiffView` + `DiffBlock`：单栏内联（红删在上/绿增在下）
 - [ ] `SnapshotDiffScreen`：只读、无勾选、底部「回滚到此版本」（回滚前自动兼错）
-- [ ] 编辑器订阅 `chapter:changed` 事件刷新
+- [ ] 编辑器加「历史」入口
 
 **验收**：改稿 3 次产生 3 份快照；超 5 份自动删最旧；锁定份永不删；对比与回滚正确。
 
