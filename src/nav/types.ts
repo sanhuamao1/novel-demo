@@ -34,9 +34,10 @@ export type OutlineStackParamList = {
 
 export type SettingsStackParamList = {
   SettingsHome: undefined;
-  Poc: undefined;
   TemplateList: undefined;
-  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'prompt' };
+  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'prompt' | 'output' };
+  SceneList: undefined;
+  SceneEdit: { sceneId?: string } | undefined;
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };
 };

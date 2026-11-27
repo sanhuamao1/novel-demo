@@ -219,6 +219,17 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE ai_configs DROP COLUMN is_default');
   },
+  // v5 (M7.5): scenes own their output template and can override the provider
+  // model/parameters. Legacy `output_kind` and the scene_templates/scene_cards
+  // tables stay in the schema but are no longer read.
+  async (db: DB) => {
+    await db.execute(
+      'ALTER TABLE scenes ADD COLUMN output_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL',
+    );
+    await db.execute(
+      "ALTER TABLE scenes ADD COLUMN scene_model_json TEXT NOT NULL DEFAULT '{}'",
+    );
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -231,4 +242,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;

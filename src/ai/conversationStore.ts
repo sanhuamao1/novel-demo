@@ -1,5 +1,5 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import { getConfig, getFirstConfig } from '../db/repos/aiConfigs';
+import { listConfigs } from '../db/repos/aiConfigs';
 import {
   createMessage,
   listMessages,
@@ -17,10 +17,17 @@ import {
   setUnread,
   touch,
 } from '../db/repos/aiSessions';
+import { getScene } from '../db/repos/scenes';
 import { getLastUsedModel } from '../db/repos/settings';
+import { getTemplate } from '../db/repos/templates';
 import type { AiConfigRow, AiMessageStatus, AiSessionRow } from '../db/types';
 import { getDb } from '../db/db';
-import { firstModel, parseModels } from '../lib/aiProviders';
+import {
+  parseExtra,
+  serializeExtra,
+  type ExtraBody,
+} from '../lib/aiProviders';
+import { chooseModel, parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
 import {
   chatOnce,
   isConnectionError,
@@ -68,52 +75,58 @@ function notify(sessionId: string, delta: ConversationDelta): void {
 }
 
 /**
- * Resolve which provider + model a session should use:
- *   session bound → last used (if still valid) → first provider.
- * The model likewise: session override → last used (same provider) → first model.
+ * Resolve which provider + model a session should use (see `chooseModel`):
+ *   session binding → scene binding → last used → first provider.
+ * The model likewise: session override → scene model → last used → first.
  */
 export async function resolveModelChoice(
   db: DB,
   session: AiSessionRow,
+  sceneModel?: SceneModelJson,
 ): Promise<{ config: AiConfigRow | null; model: string }> {
-  let config: AiConfigRow | null = null;
-  let model = '';
+  const configs = await listConfigs(db);
+  const last = await getLastUsedModel(db);
+  const choice = chooseModel({ configs, sceneModel, session, lastUsed: last });
+  const config = choice.configId
+    ? configs.find(row => row.id === choice.configId) ?? null
+    : null;
+  return { config, model: choice.model };
+}
 
-  if (session.ai_config_id) {
-    config = await getConfig(db, session.ai_config_id);
+/** Overlay `scene_model_json` on the provider defaults (empty = no override). */
+export function applySceneModelOverrides(
+  config: AiConfigRow,
+  sceneModel: SceneModelJson,
+): AiConfigRow {
+  if (Object.keys(sceneModel).length === 0) {
+    return config;
   }
-
-  if (!config) {
-    const last = await getLastUsedModel(db);
-    if (last) {
-      const candidate = await getConfig(db, last.configId);
-      if (candidate) {
-        config = candidate;
-        const models = parseModels(candidate.models_json);
-        if (models.includes(last.model)) {
-          model = last.model;
-        }
-      }
+  const extra = parseExtra(config.extra_json);
+  const body: ExtraBody = { ...(extra.body ?? {}) };
+  if (sceneModel.top_p !== undefined) {
+    body.top_p = sceneModel.top_p;
+  }
+  if (sceneModel.thinking) {
+    body.thinking = sceneModel.thinking;
+    if (sceneModel.thinking.type === 'disabled') {
+      delete body.reasoning_effort;
     }
   }
-
-  if (!config) {
-    config = await getFirstConfig(db);
+  if (sceneModel.reasoning_effort) {
+    body.reasoning_effort = sceneModel.reasoning_effort;
   }
-
-  const override = session.model?.trim();
-  if (override && config) {
-    const models = parseModels(config.models_json);
-    if (models.includes(override)) {
-      model = override;
-    }
+  const nextExtra = { ...extra };
+  if (Object.keys(body).length > 0) {
+    nextExtra.body = body;
+  } else {
+    delete nextExtra.body;
   }
-
-  if (!model && config) {
-    model = firstModel(config);
-  }
-
-  return { config, model };
+  return {
+    ...config,
+    temperature: sceneModel.temperature ?? config.temperature,
+    max_tokens: sceneModel.max_tokens ?? config.max_tokens,
+    extra_json: serializeExtra(nextExtra),
+  };
 }
 
 /** Reuse the book's empty session when possible, otherwise create a fresh one. */
@@ -144,7 +157,9 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
 
   const db = await getDb();
   const current = (await getSession(db, session.id)) ?? session;
-  const { config, model } = await resolveModelChoice(db, current);
+  const scene = current.scene_id ? await getScene(db, current.scene_id) : null;
+  const sceneModel = parseSceneModel(scene?.scene_model_json);
+  const { config, model } = await resolveModelChoice(db, current, sceneModel);
   if (!config) {
     throw new Error('请先在设置 · AI 配置里添加模型');
   }
@@ -156,9 +171,19 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     await setTitle(db, current.id, makeTitle(text));
   }
 
+  const outputTemplate = scene?.output_template_id
+    ? await getTemplate(db, scene.output_template_id)
+    : null;
+  const baseMeta = {
+    outputTemplateKey: outputTemplate?.builtin_key ?? null,
+    sceneId: current.scene_id,
+    categoryAnchorId: current.anchor_type === 'category' ? current.anchor_id : null,
+  };
+
   const contextJson = JSON.stringify({
     model,
     systemChars: system?.length ?? 0,
+    sceneConfigId: sceneModel.configId ?? null,
   });
   await createMessage(db, {
     sessionId: current.id,
@@ -172,6 +197,7 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     role: 'assistant',
     content: '',
     status: 'streaming',
+    metaJson: JSON.stringify(baseMeta),
   });
 
   const history = await listMessages(db, current.id);
@@ -233,7 +259,12 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     try {
       await updateContent(db, assistant.id, runtime.buffer);
       if (errorMessage) {
-        await setStatus(db, assistant.id, status, JSON.stringify({ error: errorMessage }));
+        await setStatus(
+          db,
+          assistant.id,
+          status,
+          JSON.stringify({ ...baseMeta, error: errorMessage }),
+        );
       } else {
         await setStatus(db, assistant.id, status);
       }
@@ -257,7 +288,7 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     );
   };
 
-  const requestConfig = { ...config, model };
+  const requestConfig = { ...applySceneModelOverrides(config, sceneModel), model };
 
   const startFallback = () => {
     chatOnce(requestConfig, messages)

@@ -1,5 +1,13 @@
 import type { ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
 export type PopoverItem = {
@@ -26,16 +34,29 @@ type Props = {
   top?: number;
   /** Distance from the bottom of the screen to the popover's bottom edge (open upward). */
   bottom?: number;
-  /** Distance from the right edge of the screen. */
+  /** Distance from the right edge of the screen (the caller's preferred anchor). */
   right?: number;
-  /** Preferred card width (px); clamped to the screen. Defaults to 200–300. */
+  /** Preferred max card width (px); the card shrinks to its content. */
   width?: number;
 };
 
+const MAX_WIDTH = 300;
+
+/** Approximate rendered width of a label in px (CJK ≈ 1em, ASCII ≈ 0.55em). */
+function estimateTextWidth(text: string): number {
+  let units = 0;
+  for (const ch of text) {
+    units += ch.charCodeAt(0) > 0xff ? 1 : 0.55;
+  }
+  return units * fontSize.sm;
+}
+
 /**
- * Small anchored floating menu (popover), not a bottom sheet. Renders a
- * transparent backdrop; the card floats near the given `top` or `bottom` edge.
- * Tapping outside closes it.
+ * Small anchored floating menu (popover), not a bottom sheet. The card width is
+ * estimated from its labels (clamped to `width` / the screen edges) so short
+ * menus don't leave a wide empty strip. Horizontal position follows `right`
+ * but is clamped to the screen, so a left-side anchor never pushes it
+ * off-screen. Tall menus scroll. Tapping outside closes it.
  */
 export function Popover({
   visible,
@@ -46,57 +67,93 @@ export function Popover({
   right = spacing.lg,
   width: preferredWidth,
 }: Props) {
-  const { width } = useWindowDimensions();
-  const maxWidth = width - right - spacing.lg;
+  const { width, height } = useWindowDimensions();
+
+  const maxWidth = Math.max(
+    120,
+    Math.min(preferredWidth ?? MAX_WIDTH, width - spacing.lg * 2),
+  );
+
+  const hasLeading = items.some(item => !item.header && (item.icon || item.color));
+  const hasCheck = items.some(item => !item.header && item.active);
+  const labelWidth = items.reduce(
+    (widest, item) =>
+      item.header
+        ? widest
+        : Math.max(widest, estimateTextWidth(item.label) + spacing.md * 2),
+    spacing.lg * 2,
+  );
+  const estimate =
+    labelWidth + (hasLeading ? 18 + spacing.sm : 0) + (hasCheck ? fontSize.sm : 0) + 8;
   const cardWidth = preferredWidth
     ? Math.min(preferredWidth, maxWidth)
-    : Math.max(200, Math.min(300, maxWidth));
+    : Math.min(maxWidth, Math.max(120, Math.ceil(estimate)));
+
+  const desiredLeft = width - right - cardWidth;
+  const left = Math.min(
+    Math.max(spacing.lg, desiredLeft),
+    Math.max(spacing.lg, width - spacing.lg - cardWidth),
+  );
+
+  const preferredHeight = height * 0.6;
+  const available =
+    bottom !== undefined
+      ? height - bottom - spacing.lg
+      : height - (top ?? 0) - spacing.lg;
+  const maxHeight = Math.max(120, Math.min(preferredHeight, available));
+
   const placement =
     bottom !== undefined
-      ? { bottom, right, width: cardWidth }
-      : { top: top ?? 0, right, width: cardWidth };
+      ? { bottom, left, width: cardWidth, maxHeight }
+      : { top: top ?? 0, left, width: cardWidth, maxHeight };
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <View style={[styles.card, placement]}>
-          {items.map(item =>
-            item.header ? (
-              <Text key={item.key} style={styles.header}>
-                {item.label}
-              </Text>
-            ) : (
-              <Pressable
-                key={item.key}
-                onPress={() => {
-                  if (item.disabled) {
-                    return;
-                  }
-                  onClose();
-                  item.onPress();
-                }}
-                style={({ pressed }) => [
-                  styles.item,
-                  pressed && !item.disabled && styles.itemPressed,
-                ]}>
-                {item.icon ? (
-                  <View style={styles.icon}>{item.icon}</View>
-                ) : item.color ? (
-                  <View style={[styles.dot, { backgroundColor: item.color }]} />
-                ) : null}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.label,
-                    item.active && styles.labelActive,
-                    item.disabled && styles.labelDisabled,
-                    item.color && !item.active ? { color: item.color } : null,
-                  ]}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.content}>
+            {items.map(item =>
+              item.header ? (
+                <Text key={item.key} style={styles.header}>
                   {item.label}
                 </Text>
-                {item.active ? <Text style={styles.check}>✓</Text> : null}
-              </Pressable>
-            ),
-          )}
+              ) : (
+                <Pressable
+                  key={item.key}
+                  onPress={() => {
+                    if (item.disabled) {
+                      return;
+                    }
+                    onClose();
+                    item.onPress();
+                  }}
+                  style={({ pressed }) => [
+                    styles.item,
+                    pressed && !item.disabled && styles.itemPressed,
+                  ]}>
+                  {item.icon ? (
+                    <View style={styles.icon}>{item.icon}</View>
+                  ) : item.color ? (
+                    <View style={[styles.dot, { backgroundColor: item.color }]} />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.label,
+                      item.active && styles.labelActive,
+                      item.disabled && styles.labelDisabled,
+                      item.color && !item.active ? { color: item.color } : null,
+                    ]}>
+                    {item.label}
+                  </Text>
+                  {item.active ? <Text style={styles.check}>✓</Text> : null}
+                </Pressable>
+              ),
+            )}
+          </ScrollView>
         </View>
       </Pressable>
     </Modal>
@@ -114,16 +171,21 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(148,163,184,0.45)',
-    paddingVertical: spacing.xs,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.5,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 8 },
     elevation: 12,
   },
+  content: {
+    alignItems: 'flex-start',
+    paddingVertical: spacing.xs,
+  },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
+    maxWidth: '100%',
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
@@ -151,7 +213,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: {
-    flex: 1,
+    flexShrink: 1,
     color: colors.text,
     fontSize: fontSize.sm,
     fontWeight: '600',

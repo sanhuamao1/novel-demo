@@ -1,9 +1,12 @@
 export type Sel = { start: number; end: number };
 export type Result = { text: string; selection: Sel };
 
-export type Ref = { id: string; name: string; start: number; end: number };
+export type RefKind = 'card' | 'template';
+
+export type Ref = { kind: RefKind; id: string; name: string; start: number; end: number };
 
 export type RefToken = {
+  kind: RefKind;
   token: string;
   id: string;
   name: string;
@@ -13,10 +16,14 @@ export type RefToken = {
 
 export type UnsupportedSyntax = { tables: boolean; images: boolean; html: boolean };
 
-const REF_SOURCE = String.raw`\[\[c:([A-Za-z0-9_-]{4,32})\|((?:\\[|\[\]]|[^\]\n\\]){0,240})\]\]`;
+const REF_SOURCE = String.raw`\[\[(c|t):([A-Za-z0-9_-]{4,32})\|((?:\\[|\[\]]|[^\]\n\\]){0,240})\]\]`;
 
 function refRe(): RegExp {
   return new RegExp(REF_SOURCE, 'g');
+}
+
+function kindOf(raw: string): RefKind {
+  return raw === 't' ? 'template' : 'card';
 }
 
 export function escapeName(name: string): string {
@@ -31,14 +38,23 @@ export function makeRef(id: string, name: string): string {
   return `[[c:${id}|${escapeName(name)}]]`;
 }
 
+export function makeTemplateRef(id: string, name: string): string {
+  return `[[t:${id}|${escapeName(name)}]]`;
+}
+
+export function makeAnyRef(kind: RefKind, id: string, name: string): string {
+  return kind === 'template' ? makeTemplateRef(id, name) : makeRef(id, name);
+}
+
 export function findRefs(md: string): Ref[] {
   const re = refRe();
   const out: Ref[] = [];
   let match: RegExpExecArray | null = re.exec(md);
   while (match !== null) {
     out.push({
-      id: match[1],
-      name: unescapeName(match[2]),
+      kind: kindOf(match[1]),
+      id: match[2],
+      name: unescapeName(match[3]),
       start: match.index,
       end: match.index + match[0].length,
     });
@@ -52,6 +68,13 @@ export function findRefs(md: string): Ref[] {
 
 export function insertRef(text: string, sel: Sel, id: string, name: string): Result {
   const token = makeRef(id, name);
+  const next = text.slice(0, sel.start) + token + text.slice(sel.end);
+  const pos = sel.start + token.length;
+  return { text: next, selection: { start: pos, end: pos } };
+}
+
+export function insertTemplateRef(text: string, sel: Sel, id: string, name: string): Result {
+  const token = makeTemplateRef(id, name);
   const next = text.slice(0, sel.start) + token + text.slice(sel.end);
   const pos = sel.start + token.length;
   return { text: next, selection: { start: pos, end: pos } };
@@ -72,8 +95,8 @@ export function rewriteName(
   let count = 0;
   let match: RegExpExecArray | null = re.exec(md);
   while (match !== null) {
-    if (match[1] === id) {
-      out += md.slice(last, match.index) + makeRef(id, newName);
+    if (match[2] === id) {
+      out += md.slice(last, match.index) + makeAnyRef(kindOf(match[1]), id, newName);
       count++;
     } else {
       out += md.slice(last, match.index) + match[0];
@@ -101,7 +124,7 @@ export function demoteRefs(
   let count = 0;
   let match: RegExpExecArray | null = re.exec(md);
   while (match !== null) {
-    if (match[1] === id) {
+    if (match[2] === id) {
       out += md.slice(last, match.index) + fallbackName;
       count++;
     } else {
@@ -129,7 +152,14 @@ export function maskRefs(md: string): { masked: string; map: RefToken[] } {
   const map: RefToken[] = [];
   refs.forEach((ref, index) => {
     const token = `\u241E${index}\u241E`;
-    map.push({ token, id: ref.id, name: ref.name, start: ref.start, end: ref.end });
+    map.push({
+      kind: ref.kind,
+      token,
+      id: ref.id,
+      name: ref.name,
+      start: ref.start,
+      end: ref.end,
+    });
     out += md.slice(last, ref.start) + token;
     last = ref.end;
   });
@@ -139,9 +169,9 @@ export function maskRefs(md: string): { masked: string; map: RefToken[] } {
 
 export function resolveRefNames(md: string, itemNameById: Map<string, string>): string {
   const re = refRe();
-  return md.replace(re, (match: string, id: string) => {
+  return md.replace(re, (match: string, rawKind: string, id: string) => {
     const name = itemNameById.get(id);
-    return name === undefined ? match : makeRef(id, name);
+    return name === undefined ? match : makeAnyRef(kindOf(rawKind), id, name);
   });
 }
 

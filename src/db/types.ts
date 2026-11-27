@@ -64,10 +64,12 @@ export type LoreItemRow = {
   updated_at: number;
 };
 
+export type TemplateKind = 'skeleton' | 'prompt' | 'output';
+
 export type MdTemplateRow = {
   id: string;
   name: string;
-  kind: 'skeleton' | 'prompt';
+  kind: TemplateKind;
   content: string;
   is_preset: number;
   builtin_key: string | null;
@@ -86,6 +88,8 @@ export type SceneRow = {
   system_prompt: string;
   switches: string;
   ai_config_id: string | null;
+  output_template_id: string | null;
+  scene_model_json: string;
   is_builtin: number;
   builtin_key: string | null;
   sort: number;

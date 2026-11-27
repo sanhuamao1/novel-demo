@@ -9,17 +9,18 @@ type Props = {
 };
 
 export function RefChip({ name, invalid, onPress, onRemove }: Props) {
+  const label = invalid ? '无效引用' : name;
   return (
     <Text style={[styles.chip, invalid ? styles.invalidChip : styles.validChip]}>
       <Text
         suppressHighlighting
         onPress={invalid ? undefined : onPress}
         style={invalid ? styles.invalidText : styles.validText}>
-        {invalid ? '无效引用' : name}
+        {`\u00a0${label}\u00a0`}
       </Text>
       {!invalid && onRemove ? (
         <Text suppressHighlighting onPress={onRemove} style={styles.remove}>
-          {' ✕'}
+          {'✕\u00a0'}
         </Text>
       ) : null}
     </Text>
@@ -28,9 +29,7 @@ export function RefChip({ name, invalid, onPress, onRemove }: Props) {
 
 const styles = StyleSheet.create({
   chip: {
-    borderRadius: 11,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    borderRadius: 12,
     lineHeight: 20,
     overflow: 'hidden',
     includeFontPadding: false,

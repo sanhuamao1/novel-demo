@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Markdown, { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
+import { tightenListMarkdown } from '../lib/mdNormalize';
 import type { RefToken } from '../lib/refs';
 import { maskRefs } from '../lib/refs';
 import { colors, fontSize, spacing } from '../theme/tokens';
@@ -15,6 +16,10 @@ type Props = {
   style?: StyleProp<ViewStyle>;
   /** Extra padding below the last line (e.g. bottom safe-area inset). */
   contentPaddingBottom?: number;
+  /** Make the rendered text selectable (default false). */
+  selectable?: boolean;
+  /** Partial style overrides merged on top of the shared dark theme. */
+  styleOverrides?: MarkedStyles;
 };
 
 const PLACEHOLDER_RE = /\u241E(\d+)\u241E/g;
@@ -46,22 +51,74 @@ function splitPlaceholders(text: string): Segment[] {
 type RefRendererOptions = {
   tokens: RefToken[];
   itemNameById: Map<string, string>;
+  selectable: boolean;
   onRefPress?: (id: string) => void;
   onRefRemove?: (ref: RefToken) => void;
 };
 
+const LIST_ROW_STYLE = { flexDirection: 'row' as const, alignItems: 'flex-start' as const };
+const LIST_MARKER_STYLE = {
+  color: colors.text,
+  fontSize: fontSize.md,
+  lineHeight: fontSize.md + 10,
+  includeFontPadding: false,
+  minWidth: 14,
+  marginRight: spacing.xs,
+};
+const listLayout = StyleSheet.create({
+  container: { marginVertical: 2 },
+  row: { marginVertical: 1 },
+  body: { flex: 1 },
+});
+
 class RefRenderer extends Renderer {
   private tokens: RefToken[];
   private itemNameById: Map<string, string>;
+  private isSelectable: boolean;
   private onRefPress?: (id: string) => void;
   private onRefRemove?: (ref: RefToken) => void;
 
   constructor(options: RefRendererOptions) {
-    super({ selectable: false });
+    super({ selectable: options.selectable });
     this.tokens = options.tokens;
     this.itemNameById = options.itemNameById;
+    this.isSelectable = options.selectable;
     this.onRefPress = options.onRefPress;
     this.onRefRemove = options.onRefRemove;
+  }
+
+  /**
+   * Custom list layout: one compact row per item (marker + body) with no extra
+   * vertical padding, so bullet lists render the same everywhere regardless of
+   * whether the source Markdown was tight or loose.
+   */
+  list(
+    ordered: boolean,
+    li: ReactNode[],
+    _listStyle?: ViewStyle,
+    _textStyle?: TextStyle,
+    startIndex = 1,
+  ): ReactNode {
+    return (
+      <View key={this.getKey()} style={listLayout.container}>
+        {li.map((item, index) => (
+          <View key={`${this.getKey()}-row-${index}`} style={[LIST_ROW_STYLE, listLayout.row]}>
+            <Text style={LIST_MARKER_STYLE}>
+              {ordered ? `${startIndex + index}.` : '•'}
+            </Text>
+            <View style={listLayout.body}>{item}</View>
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  listItem(children: ReactNode[]): ReactNode {
+    return (
+      <View key={this.getKey()} style={listLayout.body}>
+        {children}
+      </View>
+    );
   }
 
   private renderTokens(text: string, styles?: TextStyle): ReactNode {
@@ -119,7 +176,7 @@ class RefRenderer extends Renderer {
       }
     }
     return (
-      <Text key={this.getKey()} style={styles}>
+      <Text key={this.getKey()} style={styles} selectable={this.isSelectable}>
         {nodes}
       </Text>
     );
@@ -192,6 +249,22 @@ const MD_STYLES: MarkedStyles = {
     marginTop: spacing.md,
     marginBottom: spacing.xs,
   },
+  h4: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    lineHeight: 22,
+    fontWeight: '700',
+    marginTop: spacing.sm,
+    marginBottom: 2,
+  },
+  h5: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    lineHeight: 20,
+    fontWeight: '700',
+    marginTop: spacing.xs,
+    marginBottom: 2,
+  },
   strong: { color: colors.text, fontWeight: '700' },
   em: { color: colors.text, fontStyle: 'italic' },
   link: { color: colors.accent },
@@ -229,17 +302,24 @@ export function MarkdownView({
   onRefRemove,
   style,
   contentPaddingBottom,
+  selectable = false,
+  styleOverrides,
 }: Props) {
-  const masked = useMemo(() => maskRefs(value), [value]);
+  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
+  const styles = useMemo(
+    () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
+    [styleOverrides],
+  );
   const renderer = useMemo(
     () =>
       new RefRenderer({
         tokens: masked.map,
         itemNameById,
+        selectable,
         onRefPress,
         onRefRemove,
       }),
-    [masked.map, itemNameById, onRefPress, onRefRemove],
+    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
   );
   const flatListProps = useMemo(
     () => ({
@@ -257,7 +337,7 @@ export function MarkdownView({
       value={masked.masked}
       renderer={renderer}
       theme={THEME}
-      styles={MD_STYLES}
+      styles={styles}
       flatListProps={flatListProps}
     />
   );
@@ -273,22 +353,29 @@ export function MarkdownBlock({
   onRefPress,
   onRefRemove,
   style,
+  selectable = false,
+  styleOverrides,
 }: Props) {
-  const masked = useMemo(() => maskRefs(value), [value]);
+  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
+  const styles = useMemo(
+    () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
+    [styleOverrides],
+  );
   const renderer = useMemo(
     () =>
       new RefRenderer({
         tokens: masked.map,
         itemNameById,
+        selectable,
         onRefPress,
         onRefRemove,
       }),
-    [masked.map, itemNameById, onRefPress, onRefRemove],
+    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
   );
   const elements = useMarkdown(masked.masked, {
     renderer,
     theme: THEME,
-    styles: MD_STYLES,
+    styles,
   });
   return <View style={style}>{elements}</View>;
 }

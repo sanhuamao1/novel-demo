@@ -45,7 +45,12 @@ export function TemplateEditScreen() {
   const isNew = !templateId;
 
   const defaultName = useMemo(
-    () => (kind === 'prompt' ? '新建提示词片段' : '新建骨架'),
+    () =>
+      kind === 'prompt'
+        ? '新建提示词片段'
+        : kind === 'output'
+          ? '新建输出要求'
+          : '新建骨架',
     [kind],
   );
 

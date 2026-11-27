@@ -1,4 +1,4 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -11,27 +11,38 @@ export type ActionSheetItem = {
 
 type Props = {
   visible: boolean;
+  /** @deprecated The sheet no longer renders a title; tap the backdrop to dismiss. */
   title?: string;
   items: ActionSheetItem[];
   onClose: () => void;
 };
 
-/** Bottom action sheet used for long-press menus (shelf / chapters / cards). */
-export function ActionSheet({ visible, title, items, onClose }: Props) {
+/**
+ * Bottom action sheet. No title and no cancel button: tapping the backdrop
+ * closes it. The sheet hugs its content up to ~70% of the screen height.
+ */
+export function ActionSheet({ visible, items, onClose }: Props) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
-          style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}
+          style={[styles.sheet, { paddingBottom: insets.bottom + spacing.xs }]}
           onPress={() => {}}>
-          {title ? <Text style={styles.title}>{title}</Text> : null}
-          <ScrollView style={styles.scroll} bounces={false}>
+          <ScrollView
+            bounces={false}
+            style={{ maxHeight: height * 0.7 }}
+            contentContainerStyle={styles.list}>
             {items.map((item, index) => (
               <Pressable
                 key={`${item.label}-${index}`}
-                style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
+                style={({ pressed }) => [
+                  styles.item,
+                  index > 0 && styles.itemBorder,
+                  pressed && styles.itemPressed,
+                ]}
                 onPress={() => {
                   onClose();
                   if (!item.disabled) {
@@ -49,11 +60,6 @@ export function ActionSheet({ visible, title, items, onClose }: Props) {
               </Pressable>
             ))}
           </ScrollView>
-          <Pressable
-            style={({ pressed }) => [styles.cancel, pressed && styles.itemPressed]}
-            onPress={onClose}>
-            <Text style={styles.cancelLabel}>取消</Text>
-          </Pressable>
         </Pressable>
       </Pressable>
     </Modal>
@@ -70,20 +76,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    paddingTop: spacing.md,
-    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingHorizontal: spacing.md,
   },
-  title: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    textAlign: 'center',
-    marginBottom: spacing.sm,
-  },
-  scroll: {
-    maxHeight: '65%',
+  list: {
+    paddingBottom: spacing.xs,
   },
   item: {
     paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.sm,
+  },
+  itemBorder: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
@@ -102,17 +105,5 @@ const styles = StyleSheet.create({
   disabled: {
     color: colors.textMuted,
     opacity: 0.5,
-  },
-  cancel: {
-    marginTop: spacing.md,
-    paddingVertical: spacing.lg,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
-  },
-  cancelLabel: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    textAlign: 'center',
-    fontWeight: '700',
   },
 });

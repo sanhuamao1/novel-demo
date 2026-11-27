@@ -88,7 +88,7 @@ export function SettingsHomeScreen() {
       label: '场景',
       count: `${sceneCount}`,
       icon: 'scene',
-      onPress: () => comingSoon('场景管理'),
+      onPress: () => navigation.navigate('SceneList'),
     },
     {
       key: 'templates',
@@ -141,12 +141,6 @@ export function SettingsHomeScreen() {
       label: '关于',
       icon: 'info',
       onPress: () => comingSoon('关于'),
-    },
-    {
-      key: 'lab',
-      label: '实验台',
-      icon: 'lab',
-      onPress: () => navigation.navigate('Poc'),
     },
   ];
 

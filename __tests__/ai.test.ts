@@ -2,11 +2,7 @@
  * @format
  */
 
-import {
-  CARD_FORMAT_CONSTRAINT,
-  assembleSystem,
-  selectRelations,
-} from '../src/ai/contextBuilder';
+import { assembleSystem, selectRelations } from '../src/ai/contextBuilder';
 import { makeTitle, pickSessionToReuse } from '../src/ai/sessionUtils';
 import {
   firstModel,
@@ -43,82 +39,92 @@ function sessionRow(overrides: Partial<AiSessionRow> = {}): AiSessionRow {
 
 describe('assembleSystem', () => {
   it('returns null for the default (scene-less) dialogue', () => {
-    expect(assembleSystem({ scene: null, skeletons: [], cards: [] })).toBeNull();
+    expect(assembleSystem({ scene: null })).toBeNull();
   });
 
-  it('keeps only the prompt for menu scenes', () => {
+  it('replaces card and template refs with their names in the body', () => {
     const out = assembleSystem({
-      scene: { system_prompt: '你是润色助手', type: 'menu', output_kind: 'text' },
-      skeletons: ['## 模板正文'],
-      cards: [
-        { categoryName: '人物', title: '苏晚', content: '正文', relations: ['苏晚 - 李长风'] },
-      ],
+      scene: {
+        system_prompt: '参考 [[c:item1234|苏晚]] 与 [[t:preset_tpl_character|人物]]。',
+      },
     });
-    expect(out).toBe('你是润色助手');
-    expect(out).not.toContain('## 模板');
-    expect(out).not.toContain('## 上下文');
+    expect(out).toBe('参考 苏晚 与 人物。');
+    expect(out).not.toContain('## 关联内容');
     expect(out).not.toContain('## 输出要求');
   });
 
-  it('includes skeletons inside a fenced template section', () => {
+  it('renders related items in the given order with two-level labels', () => {
     const out = assembleSystem({
-      scene: { system_prompt: '生成卡片', type: 'card_gen', output_kind: 'text' },
-      skeletons: ['## 基础\n- 身份：', '## 外貌'],
-      cards: [],
-    });
-    expect(out).toContain('## 模板');
-    expect(out).toContain('```\n## 基础\n- 身份：\n\n## 外貌\n```');
-    expect(out).not.toContain('## 上下文');
-  });
-
-  it('groups cards by category and puts relations after the category cards', () => {
-    const out = assembleSystem({
-      scene: { system_prompt: '生成卡片', type: 'card_gen', output_kind: 'text' },
-      skeletons: [],
-      cards: [
+      scene: { system_prompt: '生成卡片' },
+      related: [
         {
+          kind: 'card',
           categoryName: '人物',
           title: '苏晚',
-          content: '### 苏晚',
-          relations: ['苏晚 - 李长风 | 师徒'],
+          content: '人物正文，见 [[c:char2|李长风]]。',
         },
-        {
-          categoryName: '人物',
-          title: '李长风',
-          content: '### 李长风',
-          relations: ['苏晚 - 李长风 | 师徒'],
-        },
-        {
-          categoryName: '地点',
-          title: '落雁城',
-          content: '### 落雁城',
-          relations: [],
-        },
+        { kind: 'template', name: '人物', content: '## 基础\n- 身份：' },
+        { kind: 'card', categoryName: '地点', title: '落雁城', content: '地点正文' },
       ],
     });
-    expect(out).toContain('## 上下文');
-    expect(out).toContain('## 人物');
-    expect(out).toContain('### 苏晚');
-    expect(out).toContain('### 李长风');
-    expect(out).toContain('### 人物 · 关系');
-    expect(out).toContain('苏晚 - 李长风 | 师徒');
-    expect(out).toContain('## 地点');
-    expect(out).not.toContain('### 地点 · 关系');
+
+    expect(out).not.toBeNull();
+    const text = out ?? '';
+    expect(text).toContain('## 关联内容');
+    expect(text).toContain('### 人物 · 苏晚');
+    expect(text).toContain('### 模板 · 人物');
+    expect(text).toContain('### 地点 · 落雁城');
+    expect(text).toContain('```\n人物正文，见 李长风。\n```');
+    expect(text).toContain('```\n## 基础\n- 身份：\n```');
+    expect(text).not.toContain('#### ');
+    expect(text).not.toContain('##### ');
+
+    const order = [
+      text.indexOf('### 人物 · 苏晚'),
+      text.indexOf('### 模板 · 人物'),
+      text.indexOf('### 地点 · 落雁城'),
+    ];
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order[0]).toBeLessThan(order[1]);
+    expect(order[1]).toBeLessThan(order[2]);
   });
 
-  it('appends the JSON constraint only for cards output', () => {
-    const textOut = assembleSystem({
-      scene: { system_prompt: '生成', type: 'card_gen', output_kind: 'text' },
-      skeletons: [],
-      cards: [],
+  it('keeps a heading when an item has empty content', () => {
+    const text =
+      assembleSystem({
+        scene: { system_prompt: '生成' },
+        related: [{ kind: 'template', name: '人物', content: '   ' }],
+      }) ?? '';
+    expect(text).toContain('### 模板 · 人物');
+    expect(text).not.toContain('```');
+  });
+
+  it('extends the fence when content contains backticks', () => {
+    const text =
+      assembleSystem({
+        scene: { system_prompt: '生成' },
+        related: [{ kind: 'card', categoryName: '人物', title: '甲', content: '```\ncode\n```' }],
+      }) ?? '';
+    expect(text).toContain('````\n```\ncode\n```\n````');
+  });
+
+  it('appends a single output requirement section from the bound template', () => {
+    const out =
+      assembleSystem({
+        scene: { system_prompt: '生成' },
+        output: '## 输出要求\n只输出正文。',
+      }) ?? '';
+    expect(out).toContain('## 输出要求\n只输出正文。');
+    expect(out.match(/## 输出要求/g)).toHaveLength(1);
+  });
+
+  it('omits empty related content and output sections', () => {
+    const out = assembleSystem({
+      scene: { system_prompt: '生成' },
+      related: [],
+      output: '   ',
     });
-    const cardsOut = assembleSystem({
-      scene: { system_prompt: '生成', type: 'card_gen', output_kind: 'cards' },
-      skeletons: [],
-      cards: [],
-    });
-    expect(textOut).not.toContain('## 输出要求');
-    expect(cardsOut).toContain(CARD_FORMAT_CONSTRAINT);
+    expect(out).toBe('生成');
   });
 });
 

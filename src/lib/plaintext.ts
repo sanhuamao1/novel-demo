@@ -3,9 +3,9 @@
  * Markdown/ref syntax without needing the M3 renderer.
  */
 
-const REF_RE = /\[\[c:[^\]|]+\|([^\]]+)\]\]/g;
+const REF_RE = /\[\[(?:c|t):[^\]|]+\|([^\]]+)\]\]/g;
 
-/** Replace `[[c:id|name]]` refs with the display name. */
+/** Replace `[[c:id|name]]` / `[[t:id|name]]` refs with the display name. */
 function resolveRefs(md: string): string {
   return md.replace(REF_RE, (_match, name: string) => name);
 }

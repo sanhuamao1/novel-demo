@@ -21,7 +21,7 @@ export type PresetCategory = {
 export type PresetTemplate = {
   key: string;
   name: string;
-  kind: 'skeleton' | 'prompt';
+  kind: 'skeleton' | 'prompt' | 'output';
   content: string;
 };
 
@@ -29,7 +29,8 @@ export type PresetGlobalScene = {
   key: string;
   name: string;
   type: 'menu' | 'card_gen' | 'book_idea' | 'chat';
-  outputKind: 'text' | 'cards';
+  /** `builtin_key` of the bound `kind='output'` template; null = none. */
+  outputTemplateKey: string | null;
   systemPrompt: string;
 };
 
@@ -37,12 +38,9 @@ export type PresetBookScene = {
   key: string;
   name: string;
   type: 'menu' | 'card_gen';
-  outputKind: 'text' | 'cards';
+  /** `builtin_key` of the bound `kind='output'` template; null = none. */
+  outputTemplateKey: string | null;
   systemPrompt: string;
-  /** `builtin_key` of the skeleton template this scene binds; null = none. */
-  skeletonKey: string | null;
-  /** `builtin_key` of the context card this scene binds; null = none. */
-  contextCardKey: string | null;
 };
 
 /** 8 preset categories (PRODUCT §3.1 / TECH §5.2). */
@@ -121,7 +119,7 @@ export const PROMPT_FRAGMENTS: PresetTemplate[] = [
     key: 'prompt_by_template',
     name: '按模板生成卡片',
     kind: 'prompt',
-    content: '请严格按照下方「## 模板」的结构生成卡片正文，不增删小节。',
+    content: '请严格按照「## 关联内容」中给出的结构生成卡片正文，不增删小节。',
   },
   {
     key: 'prompt_body_only',
@@ -143,72 +141,103 @@ export const PROMPT_FRAGMENTS: PresetTemplate[] = [
   },
 ];
 
-/** One global scene (book_id NULL). */
+/** 2 output-requirement templates (M7.5): `kind='output'`. */
+export const OUTPUT_TEMPLATES: PresetTemplate[] = [
+  {
+    key: 'output_cards',
+    name: '卡片',
+    kind: 'output',
+    content:
+      '只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：\n' +
+      '{"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}\n' +
+      '可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。\n' +
+      '正文格式：列表项之间不要空行（不要写成“松散列表”），列表项紧挨着写；小节标题与正文之间保留一个空行。',
+  },
+  {
+    key: 'output_text',
+    name: '纯文本',
+    kind: 'output',
+    content: '只输出正文，不要任何解释或前后缀。',
+  },
+];
+
+const SKELETON_REFS = SKELETONS.map(
+  skeleton => `[[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]]`,
+).join('、');
+
+/** Two global scenes (book_id NULL): polish (menu) + book idea. */
 export const GLOBAL_SCENES: PresetGlobalScene[] = [
+  {
+    key: 'polish',
+    name: '润色',
+    type: 'menu',
+    outputTemplateKey: 'output_text',
+    systemPrompt: '你是小说润色助手，在不改变原意的前提下润色文字，只输出润色后的正文。',
+  },
   {
     key: 'book_idea',
     name: '灵感起书',
     type: 'book_idea',
-    outputKind: 'cards',
+    outputTemplateKey: 'output_cards',
     systemPrompt:
       '你是网文创作助手。请通过多轮问答了解题材、主角、冲突、基调与篇幅，' +
-      '然后为整本书生成跨分类的卡片集（作品、世界观、人物、地点、组织、物品、大纲、事件）。',
+      '然后为整本书生成跨分类的卡片集（作品、世界观、人物、地点、组织、物品、大纲、事件）。' +
+      `\n各分类卡片正文参考以下骨架：${SKELETON_REFS}`,
   },
 ];
 
 const CARD_GEN_PROMPT = '请严格按提供的模板生成卡片，正文只含模板小节，不增删。';
 
+function cardGenPrompt(skeletonKey: string): string {
+  const skeleton = SKELETONS.find(item => item.key === skeletonKey);
+  if (!skeleton) {
+    return CARD_GEN_PROMPT;
+  }
+  return `${CARD_GEN_PROMPT}\n参考 [[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]] 的结构。`;
+}
+
 /**
- * 5 per-book scenes (TECH §11.5): polish + 4 card generators. Copied into a
- * book on creation; `skeletonKey`/`contextCardKey` drive template & card binds.
+ * 4 per-book card generators copied into a book on creation. The skeleton is
+ * referenced inside the prompt (`@`), no template/card binding rows are used.
  */
 export const BOOK_SCENES: PresetBookScene[] = [
-  {
-    key: 'polish',
-    name: '润色',
-    type: 'menu',
-    outputKind: 'text',
-    systemPrompt: '你是小说润色助手，在不改变原意的前提下润色文字，只输出润色后的正文。',
-    skeletonKey: null,
-    contextCardKey: null,
-  },
   {
     key: 'char_gen',
     name: '人物生成',
     type: 'card_gen',
-    outputKind: 'cards',
-    systemPrompt: CARD_GEN_PROMPT,
-    skeletonKey: 'character',
-    contextCardKey: 'work',
+    outputTemplateKey: 'output_cards',
+    systemPrompt: cardGenPrompt('character'),
   },
   {
     key: 'place_gen',
     name: '地点生成',
     type: 'card_gen',
-    outputKind: 'cards',
-    systemPrompt: CARD_GEN_PROMPT,
-    skeletonKey: 'place',
-    contextCardKey: 'work',
+    outputTemplateKey: 'output_cards',
+    systemPrompt: cardGenPrompt('place'),
   },
   {
     key: 'org_gen',
     name: '组织生成',
     type: 'card_gen',
-    outputKind: 'cards',
-    systemPrompt: CARD_GEN_PROMPT,
-    skeletonKey: 'org',
-    contextCardKey: 'work',
+    outputTemplateKey: 'output_cards',
+    systemPrompt: cardGenPrompt('org'),
   },
   {
     key: 'item_gen',
     name: '物品生成',
     type: 'card_gen',
-    outputKind: 'cards',
-    systemPrompt: CARD_GEN_PROMPT,
-    skeletonKey: 'item',
-    contextCardKey: 'work',
+    outputTemplateKey: 'output_cards',
+    systemPrompt: cardGenPrompt('item'),
   },
 ];
+
+/**
+ * Bump whenever the preset data (categories / templates / global scenes) or the
+ * row shapes they rely on change. On mismatch the app wipes user data and
+ * re-seeds so every install converges on the latest structure — no backfill.
+ * Keep `ai_configs` (API keys) intact.
+ */
+export const PRESET_VERSION = 4;
 
 /** Which category (`builtin_key`) gets which generator scene (`builtin_key`). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

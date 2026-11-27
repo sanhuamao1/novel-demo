@@ -9,6 +9,8 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type TextInputInstance,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -28,17 +30,17 @@ import {
   setUnread,
 } from '../../db/repos/aiSessions';
 import { listItemTitles } from '../../db/repos/items';
-import { listByType } from '../../db/repos/scenes';
+import { listAllScenes } from '../../db/repos/scenes';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
 import type { AiConfigRow, AiMessageRow, AiSessionRow, SceneRow } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import {
-  firstModel,
   getProvider,
   inferProviderByBaseUrl,
   parseExtra,
   parseModels,
 } from '../../lib/aiProviders';
+import { chooseModel, parseSceneModel } from '../../lib/sceneModel';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
   abort,
@@ -72,6 +74,8 @@ export function AiTabScreen() {
   const listRef = useRef<FlatList<AiMessageRow>>(null);
   const sceneChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   const modelChipRef = useRef<ComponentRef<typeof Pressable>>(null);
+  /** True while the viewport is pinned to the bottom (so new content auto-follows). */
+  const stickToBottomRef = useRef(true);
 
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
@@ -94,7 +98,7 @@ export function AiTabScreen() {
     const db = await getDb();
     const [nextConfigs, nextScenes, titles, last] = await Promise.all([
       listConfigs(db),
-      listByType(db, bookId, 'card_gen'),
+      listAllScenes(db, bookId),
       listItemTitles(db, bookId),
       getLastUsedModel(db),
     ]);
@@ -118,6 +122,8 @@ export function AiTabScreen() {
     await setUnread(db, target.id, 0);
     await loadMeta();
     setLoading(false);
+    stickToBottomRef.current = true;
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
   }, [bookId, loadMeta]);
 
   useFocusEffect(
@@ -152,6 +158,10 @@ export function AiTabScreen() {
         return next;
       });
       setStreaming(delta.status === 'streaming');
+      // Follow the growing reply only while the user is pinned to the bottom.
+      if (delta.status === 'streaming' && stickToBottomRef.current) {
+        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+      }
       if (delta.status !== 'streaming') {
         getDb()
           .then(db => getSession(db, sessionId))
@@ -168,25 +178,27 @@ export function AiTabScreen() {
     };
   }, [sessionId, focusTick]);
 
-  const currentConfig = useMemo(() => {
-    if (session?.ai_config_id) {
-      const bound = configs.find(config => config.id === session.ai_config_id);
-      if (bound) {
-        return bound;
-      }
-    }
-    if (lastUsed) {
-      const remembered = configs.find(config => config.id === lastUsed.configId);
-      if (remembered) {
-        return remembered;
-      }
-    }
-    return configs[0] ?? null;
-  }, [configs, session?.ai_config_id, lastUsed]);
-
   const activeScene = useMemo(
     () => (session?.scene_id ? scenes.find(scene => scene.id === session.scene_id) ?? null : null),
     [scenes, session?.scene_id],
+  );
+
+  const modelChoice = useMemo(
+    () =>
+      chooseModel({
+        configs,
+        sceneModel: activeScene ? parseSceneModel(activeScene.scene_model_json) : null,
+        session: session
+          ? { ai_config_id: session.ai_config_id, model: session.model }
+          : null,
+        lastUsed,
+      }),
+    [configs, activeScene, session, lastUsed],
+  );
+
+  const currentConfig = useMemo(
+    () => configs.find(config => config.id === modelChoice.configId) ?? null,
+    [configs, modelChoice.configId],
   );
 
   const sceneNameById = useMemo(
@@ -196,19 +208,7 @@ export function AiTabScreen() {
 
   const locked = useMemo(() => messages.some(message => message.role === 'user'), [messages]);
 
-  const currentModel = useMemo(() => {
-    if (session?.model?.trim()) {
-      return session.model.trim();
-    }
-    if (
-      lastUsed &&
-      currentConfig?.id === lastUsed.configId &&
-      parseModels(currentConfig.models_json).includes(lastUsed.model)
-    ) {
-      return lastUsed.model;
-    }
-    return currentConfig ? firstModel(currentConfig) : '';
-  }, [session?.model, currentConfig, lastUsed]);
+  const currentModel = modelChoice.model;
 
   const sceneLabel = session?.scene_id ? activeScene?.name ?? '场景' : '默认对话';
   const configLabel = currentModel || '未配置模型';
@@ -244,7 +244,10 @@ export function AiTabScreen() {
       if (row) {
         setSession(row);
       }
-      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+      requestAnimationFrame(() => {
+        stickToBottomRef.current = true;
+        listRef.current?.scrollToEnd({ animated: true });
+      });
     } catch (error) {
       Alert.alert('无法发送', error instanceof Error ? error.message : '请稍后重试。');
     }
@@ -288,7 +291,10 @@ export function AiTabScreen() {
       setMessages(rows);
       setStreaming(false);
       await setUnread(db, target.id, 0);
-      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+      requestAnimationFrame(() => {
+        stickToBottomRef.current = true;
+        listRef.current?.scrollToEnd({ animated: false });
+      });
     } catch (error) {
       console.log('[Moxia] select session failed', error);
     }
@@ -303,12 +309,30 @@ export function AiTabScreen() {
       try {
         const db = await getDb();
         await setScene(db, session.id, sceneId);
-        setSession({ ...session, scene_id: sceneId });
+        const scene = sceneId ? scenes.find(row => row.id === sceneId) ?? null : null;
+        const bound = scene ? parseSceneModel(scene.scene_model_json) : {};
+        if (scene && bound.configId) {
+          const choice = chooseModel({
+            configs,
+            sceneModel: bound,
+            session: { ai_config_id: bound.configId, model: null },
+            lastUsed,
+          });
+          await setModel(db, session.id, choice.configId, choice.model || null);
+          setSession({
+            ...session,
+            scene_id: sceneId,
+            ai_config_id: choice.configId,
+            model: choice.model || null,
+          });
+        } else {
+          setSession({ ...session, scene_id: sceneId });
+        }
       } catch (error) {
         console.log('[Moxia] set scene failed', error);
       }
     },
-    [session, locked],
+    [session, locked, scenes, configs, lastUsed],
   );
 
   const handleModelSelect = useCallback(
@@ -348,7 +372,7 @@ export function AiTabScreen() {
   const sceneItems: PopoverItem[] = [
     {
       key: 'default',
-      label: '默认对话（不配置）',
+      label: '默认对话',
       active: (session?.scene_id ?? null) === null,
       onPress: () => {
         handleSceneSelect(null).catch(error =>
@@ -366,12 +390,6 @@ export function AiTabScreen() {
         );
       },
     })),
-    {
-      key: 'custom',
-      label: '自定义场景（即将支持）',
-      disabled: true,
-      onPress: () => {},
-    },
   ];
 
   const modelItems: PopoverItem[] = useMemo(() => {
@@ -409,6 +427,15 @@ export function AiTabScreen() {
     }
     return items;
   }, [configs, currentConfig?.id, currentModel, handleModelSelect]);
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const distance = contentSize.height - contentOffset.y - layoutMeasurement.height;
+      stickToBottomRef.current = distance < 40;
+    },
+    [],
+  );
 
   const renderMessage = useCallback(
     ({ item }: { item: AiMessageRow }) => (
@@ -463,7 +490,8 @@ export function AiTabScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          onScroll={handleListScroll}
+          scrollEventThrottle={16}
         />
       )}
 

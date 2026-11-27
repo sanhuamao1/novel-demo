@@ -22,6 +22,7 @@ import {
   type TemplateKind,
   type TemplateWithUsage,
 } from '../../db/repos/templates';
+import { previewText } from '../../lib/plaintext';
 import { AiIcon, LoreIcon } from '../../nav/TabIcons';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -33,6 +34,7 @@ type Anchor = { x: number; y: number; w: number; h: number };
 const KIND_TABS: { key: TemplateKind; label: string }[] = [
   { key: 'skeleton', label: '骨架' },
   { key: 'prompt', label: '提示词' },
+  { key: 'output', label: '输出要求' },
 ];
 
 /** Small pill summarising one usage type as an icon + count (no emoji). */
@@ -109,6 +111,7 @@ export function TemplateListScreen() {
   const addItems: PopoverItem[] = [
     { key: 'skeleton', label: '骨架', onPress: () => handleCreate('skeleton') },
     { key: 'prompt', label: '提示词片段', onPress: () => handleCreate('prompt') },
+    { key: 'output', label: '输出要求', onPress: () => handleCreate('output') },
   ];
 
   const renderItem = ({ item }: { item: TemplateWithUsage }) => {
@@ -122,6 +125,11 @@ export function TemplateListScreen() {
         <Text style={styles.name} numberOfLines={1}>
           {item.name}
         </Text>
+        {item.kind === 'output' ? (
+          <Text style={styles.preview} numberOfLines={2}>
+            {previewText(item.content, 80)}
+          </Text>
+        ) : null}
         {hasUsage ? (
           <View style={styles.pills}>
             {item.categories.length > 0 ? (
@@ -172,7 +180,13 @@ export function TemplateListScreen() {
 
       {visible.length === 0 ? (
         <EmptyState
-          title={kind === 'skeleton' ? '还没有骨架模板' : '还没有提示词片段'}
+          title={
+            kind === 'skeleton'
+              ? '还没有骨架模板'
+              : kind === 'output'
+                ? '还没有输出要求模板'
+                : '还没有提示词片段'
+          }
           body="点击右上角 ＋ 新建。"
         />
       ) : (
@@ -288,6 +302,12 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '700',
+  },
+  preview: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    lineHeight: 18,
+    marginTop: spacing.xs,
   },
   pills: {
     flexDirection: 'row',

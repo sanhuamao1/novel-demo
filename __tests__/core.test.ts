@@ -24,12 +24,14 @@ describe('makeId', () => {
 });
 
 describe('seed counts', () => {
-  it('matches the v1 spec (8 categories / 9 skeletons / 4 prompts / 1 global scene)', () => {
+  it('matches the M7.5 spec (8 categories / 15 templates / 2 global scenes)', () => {
     expect(SEED_EXPECTED).toEqual({
       categories: 8,
       skeletons: 9,
       prompts: 4,
-      scenes: 1,
+      outputs: 2,
+      templates: 15,
+      scenes: 2,
     });
   });
 });

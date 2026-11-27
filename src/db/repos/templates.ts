@@ -1,9 +1,10 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
+import { findRefs } from '../../lib/refs';
 import { nextSort, now, queryAll, queryOne, run } from '../sql';
-import type { MdTemplateRow } from '../types';
+import type { MdTemplateRow, TemplateKind } from '../types';
 
-export type TemplateKind = 'skeleton' | 'prompt';
+export type { TemplateKind };
 
 /** A category or scene that references a template (for the usage pills). */
 export type TemplateBinding = {
@@ -53,12 +54,12 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
     name: string;
     icon: string;
     builtin_key: string | null;
-    template_id: string;
+    system_prompt: string;
+    output_template_id: string | null;
   }>(
     db,
-    `SELECT s.id, s.name, s.icon, s.builtin_key, st.template_id
-       FROM scenes s
-       JOIN scene_templates st ON st.scene_id = s.id`,
+    `SELECT id, name, icon, builtin_key, system_prompt, output_template_id
+       FROM scenes`,
   );
 
   const categoriesByTemplate = new Map<string, TemplateBinding[]>();
@@ -70,9 +71,20 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
 
   const scenesByTemplate = new Map<string, TemplateBinding[]>();
   for (const row of sceneRows) {
-    const list = scenesByTemplate.get(row.template_id) ?? [];
-    list.push({ id: row.id, name: row.name, icon: row.icon, builtin_key: row.builtin_key });
-    scenesByTemplate.set(row.template_id, list);
+    const bound = new Set<string>();
+    for (const ref of findRefs(row.system_prompt)) {
+      if (ref.kind === 'template') {
+        bound.add(ref.id);
+      }
+    }
+    if (row.output_template_id) {
+      bound.add(row.output_template_id);
+    }
+    for (const templateId of bound) {
+      const list = scenesByTemplate.get(templateId) ?? [];
+      list.push({ id: row.id, name: row.name, icon: row.icon, builtin_key: row.builtin_key });
+      scenesByTemplate.set(templateId, list);
+    }
   }
 
   return rows.map(row => {
@@ -97,7 +109,13 @@ export async function createTemplate(
 ): Promise<MdTemplateRow> {
   const id = makeId();
   const ts = now();
-  const name = input.name.trim() || (input.kind === 'skeleton' ? '新建骨架' : '新建提示词片段');
+  const name =
+    input.name.trim() ||
+    (input.kind === 'skeleton'
+      ? '新建骨架'
+      : input.kind === 'output'
+        ? '新建输出要求'
+        : '新建提示词片段');
   const content = input.content ?? '';
   const sort = await nextSort(db, 'md_templates', '1 = 1');
   await run(

@@ -15,8 +15,8 @@ import type { BookStatus } from './types';
  * Manual book creation (PRODUCT §4.2 / WIREFRAMES §3) in one transaction:
  *
  *   book → copy 8 preset categories → 2 document cards (work/world) →
- *   5 per-book scenes → bind category `scene_id` → bind scene skeleton
- *   templates + the "work" context card → set `currentBookId`.
+ *   4 per-book generator scenes (output template bound, skeleton via `@`) →
+ *   bind category `scene_id` → set `currentBookId`.
  *
  * If any step fails the whole thing rolls back, so the shelf never sees a
  * half-built book.
@@ -76,11 +76,9 @@ export async function createBookWithPresets(
     //    bound skeleton (作品/世界观).
     const workCategoryId = categoryIdByKey.get('work');
     const worldCategoryId = categoryIdByKey.get('world');
-    const itemIdByKey = new Map<string, string>();
 
     if (workCategoryId) {
       const workItemId = makeId();
-      itemIdByKey.set('work', workItemId);
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
@@ -90,7 +88,6 @@ export async function createBookWithPresets(
     }
     if (worldCategoryId) {
       const worldItemId = makeId();
-      itemIdByKey.set('world', worldItemId);
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
@@ -99,37 +96,35 @@ export async function createBookWithPresets(
       );
     }
 
-    // 3. Copy 5 per-book scenes; bind template & context card.
+    // 3. Copy 4 per-book generator scenes. The skeleton ref lives inside the
+    //    prompt (`[[t:..]]`), so no scene_templates/scene_cards rows are written.
     const sceneIdByKey = new Map<string, string>();
     for (let i = 0; i < BOOK_SCENES.length; i++) {
       const s = BOOK_SCENES[i];
       const sceneId = makeId();
       sceneIdByKey.set(s.key, sceneId);
+      const outputTemplateId = s.outputTemplateKey
+        ? presetTemplateId(s.outputTemplateKey)
+        : null;
       await tx.execute(
         `INSERT INTO scenes
            (id, book_id, name, icon, type, output_kind, system_prompt, switches,
-            ai_config_id, is_builtin, builtin_key, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, ?, '{}', NULL, 1, ?, ?, ?, ?)`,
-        [sceneId, bookId, s.name, s.type, s.outputKind, s.systemPrompt, s.key, i, ts, ts],
+            ai_config_id, output_template_id, scene_model_json, is_builtin, builtin_key,
+            sort, created_at, updated_at)
+         VALUES (?, ?, ?, '', ?, 'text', ?, '{}', NULL, ?, '{}', 1, ?, ?, ?, ?)`,
+        [
+          sceneId,
+          bookId,
+          s.name,
+          s.type,
+          s.systemPrompt,
+          outputTemplateId,
+          s.key,
+          i,
+          ts,
+          ts,
+        ],
       );
-
-      if (s.skeletonKey) {
-        const templateId = presetTemplateId(s.skeletonKey);
-        await tx.execute(
-          'INSERT INTO scene_templates (scene_id, template_id, sort) VALUES (?, ?, 0)',
-          [sceneId, templateId],
-        );
-      }
-
-      if (s.contextCardKey) {
-        const cardId = itemIdByKey.get(s.contextCardKey);
-        if (cardId) {
-          await tx.execute(
-            'INSERT INTO scene_cards (scene_id, item_id, sort) VALUES (?, ?, 0)',
-            [sceneId, cardId],
-          );
-        }
-      }
     }
 
     // 4. Bind each generator category to its scene.

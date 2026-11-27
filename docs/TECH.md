@@ -186,7 +186,7 @@ src/
     contextBuilder.ts        场景 → 请求体（提示词拼接）
     polishRuntime.ts         润色一次性流式（不落 ai_sessions）
   native/
-    selectionMenu.ts         原生选中菜单桥接（含降级）
+    selectionMenu.ts         原生选中菜单桥接（M8 重建；M0 PoC 版本已删除）
 ```
 
 ---
@@ -239,7 +239,7 @@ CREATE INDEX idx_snap_chapter ON chapter_snapshots(chapter_id, created_at DESC);
 CREATE INDEX idx_snap_hash ON chapter_snapshots(chapter_id, content_hash);
 
 -- Markdown 模板：三类（M7.5 起）
--- kind='skeleton' 正文骨架（场景提示词里用 [[t:id|名]] @ 引用，拼进「## 关联内容 · 模板」）
+-- kind='skeleton' 正文骨架（场景提示词里用 [[t:id|名]] @ 引用，拼进「## 关联内容」的 `### 模板 · 名称` 块）
 -- kind='prompt'   提示词片段（在提示词编辑器插入，纯文本）
 -- kind='output'   输出要求（场景 output_template_id 绑定，拼进「## 输出要求」段）
 CREATE TABLE md_templates (
@@ -281,7 +281,7 @@ CREATE TABLE scenes (
   switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留（v1 不实现）
   ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 旧字段，保留不读
   output_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL,  -- M7.5：绑 kind='output' 模板
-  scene_model_json TEXT NOT NULL DEFAULT '{}', -- M7.5：{ configId, temperature, max_tokens, top_p, thinking, reasoning_effort }
+  scene_model_json TEXT NOT NULL DEFAULT '{}', -- M7.5：{ configId, model, temperature, max_tokens, top_p, thinking, reasoning_effort }
   is_builtin INTEGER NOT NULL DEFAULT 0,
   builtin_key TEXT,                            -- polish|char_gen|place_gen|org_gen|item_gen|book_idea
   sort REAL NOT NULL DEFAULT 0,
@@ -408,7 +408,7 @@ CREATE TABLE app_settings (
 
 | 名称 | 内容示例 |
 |---|---|
-| 按模板生成卡片 | `请严格按照「## 关联内容」中模板的结构生成卡片正文，不增删小节。` |
+| 按模板生成卡片 | `请严格按照「## 关联内容」中给出的结构生成卡片正文，不增删小节。` |
 | 只输出正文 | `只输出最终结果，不要任何解释、前言或后记。` |
 | 与既有设定一致 | `保持与下方已提供设定卡片的名称、关系、口吻一致，不得自相矛盾。` |
 | 一次多张 | `根据用户方向判断需要生成几张卡片，可以一次返回多张。` |
@@ -460,7 +460,7 @@ type SceneSwitches = {
 
 // scenes.output_kind —— M7.5 起已废弃（保留列不读），改为 output_template_id
 // scenes.output_template_id → md_templates.kind='output'（'output_cards' / 'output_text'）
-// scenes.scene_model_json { configId, temperature, max_tokens, top_p, thinking, reasoning_effort }
+// scenes.scene_model_json { configId, model, temperature, max_tokens, top_p, thinking, reasoning_effort }
 
 // ai_configs.models_json —— 一行 = 一个厂商，模型是可选的数组
 // type ModelsJson = string[];  // 例如 ["deepseek-flash","deepseek-v4-pro"]
@@ -720,7 +720,7 @@ export function relationsOfItem(list: Relation[], title: string): { dir: 'out' |
 | kind | 绑定方 | 用途 | 注入方式 |
 |---|---|---|---|
 | `skeleton` | 分类（`lore_categories.card_template_id`，单份） | 新建卡片时预填正文 | 取模板正文作为 `content_md` 初值 |
-| `skeleton` | 场景（提示词内 `[[t:id\|名]]`，可多份） | AI 生成时约束正文结构 | 拼进 system 的 `## 关联内容 · 模板` |
+| `skeleton` | 场景（提示词内 `[[t:id\|名]]`，可多份） | AI 生成时约束正文结构 | 拼进 system 的 `## 关联内容`（条目 `### 模板 · 名称` + 代码块） |
 | `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在提示词编辑器插入到光标处 |
 | `output` | 场景（`scenes.output_template_id`，单枚） | 决定 `## 输出要求` 段与卡片解析 | App 固定加 `## 输出要求` 标题 + 模板正文 |
 
@@ -906,20 +906,18 @@ assembleSystem(scene):
 
   ① 正文 = system_prompt，其中 [[c:..]] / [[t:..]] → 名称
 
-  ② 收集正文中的关联（首次出现顺序、去重）
+  ② 收集正文中的关联（首次出现顺序、去重，卡片与模板混合排序）
      → 卡片 refs、模板 refs
 
-  ③ 有任一关联时追加：
+  ③ 有任一关联时追加（条目按正文首次出现顺序，一条一块）：
      ## 关联内容
-     ### 设定                        // 有卡片才出现
-     #### <分类名>                   // 分类 sort ASC
-     ##### <卡片标题>                // 卡片 sort ASC
+
+     ### <分类名> · <卡片标题>
      ```
      <卡片正文（refs 已转纯名）>
      ```
 
-     ### 模板                        // 有模板才出现
-     #### <模板名>                   // 正文首次出现顺序
+     ### 模板 · <模板名>
      ```
      <模板内容>
      ```
@@ -931,7 +929,9 @@ assembleSystem(scene):
   ⑤ 段间空行分隔
 ```
 
-- 重复 `@` 同一项只输出一次；空分类不输出。
+- 每条关联只有**一个** `###` 标签：卡片为 `分类 · 标题`，模板为 `模板 · 名称`。
+- 正文放在反引号代码块里（自动加长围栏，正文含 ``` 也不会破坏结构）。
+- 重复 `@` 同一项只输出一次；已删除的卡片/模板跳过。
 - 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
 - `type` 不再影响拼装：润色、卡片生成、灵感起书都是同一套算法，差异只来自各自的提示词与输出模板。
 
@@ -984,6 +984,7 @@ async function send(session, input) {
   只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
   {"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
   可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。
+  正文格式：列表项之间不要空行（不要写成“松散列表”），列表项紧挨着写；小节标题与正文之间保留一个空行。
   ```
 - **`output_text`（名称「纯文本」）**：
   ```
@@ -1146,7 +1147,13 @@ emit('chapter:changed', { chapterId })
 
 ## 12. 原生选中菜单
 
-目标：长按/选中文字后，系统菜单里直接出现场景名（当前仅「润色」）。
+> **状态：M0 的 PoC 实现已在清理中移除**（`SelectionActionModule.kt` / `SelectionActionPackage.kt` / `src/native/selectionMenu.ts` / PoC 实验台均已删除）。本节保留为 M8 重新实现时的设计规范。重写时注意三处历史缺陷：
+> 1. 原 `findReactEditText` 只返回**第一个** `ReactEditText`（章节编辑器里会挂到标题框，正文不生效）——需遍历全部输入框；
+> 2. `install()` 每次都包一层 `customSelectionActionModeCallback`，重复调用会**重复添加菜单项**——需幂等；
+> 3. 无法卸载——离开页面需能还原 callback，避免污染其它编辑页。
+> 另外菜单场景查询必须包含**全局场景**（`book_id = ? OR book_id IS NULL`），否则全局「润色」查不到。
+
+目标：长按/选中文字后，系统菜单里直接出现场景名（`scenes.type='menu'`）。
 
 ### 12.1 Kotlin（约 60 行）
 

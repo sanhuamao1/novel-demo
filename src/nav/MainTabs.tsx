@@ -6,7 +6,6 @@ import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
 import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
 import { VersionDiffScreen } from '../features/chapters/VersionDiffScreen';
 import { VersionListScreen } from '../features/chapters/VersionListScreen';
-import { PocScreen } from '../features/dev/PocScreen';
 import { CategoryEditScreen } from '../features/lore/CategoryEditScreen';
 import { CategoryListScreen } from '../features/lore/CategoryListScreen';
 import { ItemEditScreen } from '../features/lore/ItemEditScreen';
@@ -14,6 +13,8 @@ import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
+import { SceneEditScreen } from '../features/settings/SceneEditScreen';
+import { SceneListScreen } from '../features/settings/SceneListScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
 import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
 import { TemplateListScreen } from '../features/templates/TemplateListScreen';
@@ -75,18 +76,10 @@ function SettingsStackScreen() {
       <SettingsStack.Screen name="SettingsHome" component={SettingsHomeScreen} />
       <SettingsStack.Screen name="TemplateList" component={TemplateListScreen} />
       <SettingsStack.Screen name="TemplateEdit" component={TemplateEditScreen} />
+      <SettingsStack.Screen name="SceneList" component={SceneListScreen} />
+      <SettingsStack.Screen name="SceneEdit" component={SceneEditScreen} />
       <SettingsStack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <SettingsStack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
-      <SettingsStack.Screen
-        name="Poc"
-        component={PocScreen}
-        options={{
-          headerShown: true,
-          title: 'PoC 实验台',
-          headerStyle: { backgroundColor: colors.surface },
-          headerTintColor: colors.text,
-        }}
-      />
     </SettingsStack.Navigator>
   );
 }

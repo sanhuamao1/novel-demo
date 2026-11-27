@@ -1,5 +1,7 @@
 import { open, type DB } from '@op-engineering/op-sqlite';
 import { migrate } from './migrations';
+import { PRESET_VERSION } from './presets';
+import { SETTING_PRESETS_VERSION } from './repos/settings';
 import { seed, SEED_EXPECTED } from './seed';
 
 const DB_NAME = 'moxia.sqlite';
@@ -30,15 +32,63 @@ async function logBootStats(instance: DB): Promise<void> {
   console.log(
     `[Moxia] user_version=${version} ` +
       `categories=${counts.lore_categories}/${SEED_EXPECTED.categories} ` +
-      `skeletons+prompts=${counts.md_templates}/${SEED_EXPECTED.skeletons + SEED_EXPECTED.prompts} ` +
+      `templates=${counts.md_templates}/${SEED_EXPECTED.templates} ` +
       `scenes=${counts.scenes}/${SEED_EXPECTED.scenes}`,
   );
   console.log('[Moxia] table counts', counts);
 }
 
 /**
+ * Development-stage policy: the latest preset structure is the only source of
+ * truth. When `PRESET_VERSION` changes, wipe all book/scene/template data and
+ * re-seed instead of backfilling. AI provider configs (API keys) are kept.
+ */
+async function syncPresetData(instance: DB): Promise<void> {
+  const row = (
+    await instance.execute('SELECT value FROM app_settings WHERE key = ?', [
+      SETTING_PRESETS_VERSION,
+    ])
+  ).rows[0] as { value?: string } | undefined;
+  const current = row?.value ? Number(row.value) : null;
+  if (current === PRESET_VERSION) {
+    return;
+  }
+
+  console.log(
+    `[Moxia] preset structure ${current ?? 'none'} -> ${PRESET_VERSION}: clearing user data`,
+  );
+  await instance.execute('PRAGMA foreign_keys = OFF');
+  try {
+    await instance.transaction(async tx => {
+      for (const table of [
+        'ai_messages',
+        'ai_sessions',
+        'chapter_snapshots',
+        'chapters',
+        'lore_items',
+        'lore_categories',
+        'scenes',
+        'md_templates',
+        'books',
+      ]) {
+        await tx.execute(`DELETE FROM ${table}`);
+      }
+      await tx.execute(
+        `INSERT INTO app_settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [SETTING_PRESETS_VERSION, String(PRESET_VERSION)],
+      );
+      await tx.execute("DELETE FROM app_settings WHERE key = 'currentBookId'");
+    });
+  } finally {
+    await instance.execute('PRAGMA foreign_keys = ON');
+  }
+}
+
+/**
  * Single shared DB connection. Opens once, applies PRAGMAs, runs pending
- * migrations and seeds preset data on every cold start (idempotent).
+ * migrations, resets stale preset data and seeds presets on every cold start
+ * (seeding itself is idempotent).
  */
 export function getDb(): Promise<DB> {
   if (db) {
@@ -50,6 +100,7 @@ export function getDb(): Promise<DB> {
     await instance.execute('PRAGMA journal_mode = WAL');
     await instance.execute('PRAGMA foreign_keys = ON');
     await migrate(instance);
+    await syncPresetData(instance);
     await seed(instance);
     await logBootStats(instance);
     db = instance;

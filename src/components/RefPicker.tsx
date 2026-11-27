@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -13,23 +13,40 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDb } from '../db/db';
 import { listLoreCategories } from '../db/repos/categories';
 import { listByCategory, searchByBook } from '../db/repos/items';
-import type { CategoryRow, LoreItemRow } from '../db/types';
+import { listByKind } from '../db/repos/templates';
+import type { CategoryRow, LoreItemRow, MdTemplateRow } from '../db/types';
 import { previewText } from '../lib/plaintext';
+import type { RefKind } from '../lib/refs';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { SearchInput } from './SearchInput';
+
+export type RefPickerSelection = { kind: RefKind; id: string; title: string };
 
 type Props = {
   visible: boolean;
   bookId: string;
-  onSelect: (item: { id: string; title: string }) => void;
+  /** Sources to offer; defaults to cards only. */
+  sources?: RefKind[];
+  onSelect: (item: RefPickerSelection) => void;
   onClose: () => void;
 };
 
-export function RefPicker({ visible, bookId, onSelect, onClose }: Props) {
+export function RefPicker({
+  visible,
+  bookId,
+  sources = ['card'],
+  onSelect,
+  onClose,
+}: Props) {
   const insets = useSafeAreaInsets();
+  const allowCards = sources.includes('card');
+  const allowTemplates = sources.includes('template');
+
+  const [source, setSource] = useState<RefKind>(allowCards ? 'card' : 'template');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
+  const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -40,10 +57,11 @@ export function RefPicker({ visible, bookId, onSelect, onClose }: Props) {
     setQuery('');
     setItems([]);
     setCategoryId(null);
-  }, [visible]);
+    setSource(allowCards ? 'card' : 'template');
+  }, [visible, allowCards]);
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || !allowCards) {
       return;
     }
     let active = true;
@@ -61,10 +79,28 @@ export function RefPicker({ visible, bookId, onSelect, onClose }: Props) {
     return () => {
       active = false;
     };
-  }, [visible, bookId]);
+  }, [visible, bookId, allowCards]);
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || !allowTemplates) {
+      setTemplates([]);
+      return;
+    }
+    let active = true;
+    (async () => {
+      const db = await getDb();
+      const rows = await listByKind(db, 'skeleton');
+      if (active) {
+        setTemplates(rows);
+      }
+    })().catch(error => console.log('[Moxia] load ref templates failed', error));
+    return () => {
+      active = false;
+    };
+  }, [visible, allowTemplates]);
+
+  useEffect(() => {
+    if (!visible || !allowCards || source !== 'card') {
       return;
     }
     const term = query.trim();
@@ -93,17 +129,35 @@ export function RefPicker({ visible, bookId, onSelect, onClose }: Props) {
     return () => {
       active = false;
     };
-  }, [visible, bookId, categoryId, query]);
+  }, [visible, bookId, categoryId, query, allowCards, source]);
 
   const handleSelect = useCallback(
     (item: LoreItemRow) => {
-      onSelect({ id: item.id, title: item.title });
+      onSelect({ kind: 'card', id: item.id, title: item.title });
+      onClose();
+    },
+    [onSelect, onClose],
+  );
+
+  const handleSelectTemplate = useCallback(
+    (template: MdTemplateRow) => {
+      onSelect({ kind: 'template', id: template.id, title: template.name });
       onClose();
     },
     [onSelect, onClose],
   );
 
   const searching = query.trim().length > 0;
+
+  const visibleTemplates = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) {
+      return templates;
+    }
+    return templates.filter(template => template.name.toLowerCase().includes(term));
+  }, [templates, query]);
+
+  const showSourceToggle = allowCards && allowTemplates;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -119,59 +173,114 @@ export function RefPicker({ visible, bookId, onSelect, onClose }: Props) {
           </Pressable>
         </View>
 
-        <SearchInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="搜索全书卡片标题或正文"
-          style={styles.search}
-        />
-
-        {searching ? null : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.tabsScroll}
-            contentContainerStyle={styles.tabs}>
-            {categories.map(category => {
-              const active = category.id === categoryId;
+        {showSourceToggle ? (
+          <View style={styles.sources}>
+            {(['card', 'template'] as RefKind[]).map(kind => {
+              const active = source === kind;
               return (
                 <Pressable
-                  key={category.id}
-                  onPress={() => setCategoryId(category.id)}
+                  key={kind}
+                  onPress={() => {
+                    setSource(kind);
+                    setQuery('');
+                  }}
                   style={[styles.tab, active && styles.tabActive]}>
                   <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                    {category.name}
+                    {kind === 'card' ? '卡片' : '模板'}
                   </Text>
                 </Pressable>
               );
             })}
-          </ScrollView>
-        )}
-
-        {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator color={colors.accent} />
           </View>
-        ) : items.length === 0 ? (
+        ) : null}
+
+        <SearchInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={source === 'card' ? '搜索全书卡片标题或正文' : '搜索骨架模板名称'}
+          style={styles.search}
+        />
+
+        {source === 'card' ? (
+          <>
+            {searching ? null : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.tabsScroll}
+                contentContainerStyle={styles.tabs}>
+                {categories.map(category => {
+                  const active = category.id === categoryId;
+                  return (
+                    <Pressable
+                      key={category.id}
+                      onPress={() => setCategoryId(category.id)}
+                      style={[styles.tab, active && styles.tabActive]}>
+                      <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                        {category.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {loading ? (
+              <View style={styles.center}>
+                <ActivityIndicator color={colors.accent} />
+              </View>
+            ) : items.length === 0 ? (
+              <View style={styles.center}>
+                <Text style={styles.empty}>
+                  {searching ? '没有匹配的卡片' : '该分类还没有卡片'}
+                </Text>
+              </View>
+            ) : (
+              <FlatList
+                data={items}
+                keyExtractor={item => item.id}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.list}
+                renderItem={({ item }) => {
+                  const preview = previewText(item.content_md, 50);
+                  return (
+                    <Pressable
+                      onPress={() => handleSelect(item)}
+                      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      {preview ? (
+                        <Text style={styles.rowPreview} numberOfLines={1}>
+                          {preview}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  );
+                }}
+              />
+            )}
+          </>
+        ) : visibleTemplates.length === 0 ? (
           <View style={styles.center}>
             <Text style={styles.empty}>
-              {searching ? '没有匹配的卡片' : '该分类还没有卡片'}
+              {searching ? '没有匹配的模板' : '还没有骨架模板'}
             </Text>
           </View>
         ) : (
           <FlatList
-            data={items}
-            keyExtractor={item => item.id}
+            data={visibleTemplates}
+            keyExtractor={template => template.id}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.list}
             renderItem={({ item }) => {
-              const preview = previewText(item.content_md, 50);
+              const preview = previewText(item.content, 50);
               return (
                 <Pressable
-                  onPress={() => handleSelect(item)}
+                  onPress={() => handleSelectTemplate(item)}
                   style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
                   <Text style={styles.rowTitle} numberOfLines={1}>
-                    {item.title}
+                    {item.name}
                   </Text>
                   {preview ? (
                     <Text style={styles.rowPreview} numberOfLines={1}>
@@ -208,6 +317,12 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: fontSize.lg,
     fontWeight: '700',
+  },
+  sources: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
   },
   search: {
     marginHorizontal: spacing.lg,

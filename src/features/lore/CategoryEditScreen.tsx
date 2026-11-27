@@ -27,9 +27,8 @@ import {
   getCategory,
   updateCategory,
 } from '../../db/repos/categories';
-import { listBookScenes } from '../../db/repos/scenes';
 import { listByKind } from '../../db/repos/templates';
-import type { CategoryRow, CategoryView, MdTemplateRow, SceneRow } from '../../db/types';
+import type { CategoryRow, CategoryView, MdTemplateRow } from '../../db/types';
 import { iconFor } from '../../lib/categoryIcon';
 import type { LoreStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -69,7 +68,6 @@ export function CategoryEditScreen() {
   const categoryId = route.params?.categoryId;
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
-  const [scenes, setScenes] = useState<SceneRow[]>([]);
   const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
   const [cardCount, setCardCount] = useState(0);
   const [loading, setLoading] = useState(Boolean(categoryId));
@@ -82,11 +80,9 @@ export function CategoryEditScreen() {
   const [relForward, setRelForward] = useState(false);
   const [relBoth, setRelBoth] = useState(false);
   const [relDesc, setRelDesc] = useState(false);
-  const [sceneId, setSceneId] = useState<string | null>(null);
   const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  const [sceneSheetOpen, setSceneSheetOpen] = useState(false);
   const [templateSheetOpen, setTemplateSheetOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -96,11 +92,7 @@ export function CategoryEditScreen() {
       return;
     }
     const db = await getDb();
-    const [sceneRows, templateRows] = await Promise.all([
-      listBookScenes(db, bookId),
-      listByKind(db, 'skeleton'),
-    ]);
-    setScenes(sceneRows);
+    const templateRows = await listByKind(db, 'skeleton');
     setTemplates(templateRows);
 
     if (categoryId) {
@@ -114,7 +106,6 @@ export function CategoryEditScreen() {
         setRelForward(cat.rel_forward === 1);
         setRelBoth(cat.rel_both === 1);
         setRelDesc(cat.rel_desc === 1);
-        setSceneId(cat.scene_id);
         setCardTemplateId(cat.card_template_id);
       }
       const counts = await countCardsByCategory(db, bookId);
@@ -132,20 +123,6 @@ export function CategoryEditScreen() {
 
   const isPreset = (category?.is_preset ?? 0) === 1;
   const isDocument = view === 'document';
-  const sceneName = useMemo(() => {
-    if (!sceneId) {
-      return '无';
-    }
-    return scenes.find(s => s.id === sceneId)?.name ?? '无';
-  }, [sceneId, scenes]);
-
-  const sceneItems: ActionSheetItem[] = [
-    { label: '无', onPress: () => setSceneId(null) },
-    ...scenes.map(scene => ({
-      label: scene.name,
-      onPress: () => setSceneId(scene.id),
-    })),
-  ];
 
   const templateName = useMemo(() => {
     if (!cardTemplateId) {
@@ -193,7 +170,6 @@ export function CategoryEditScreen() {
           rel_forward: relationsOn && relForward ? 1 : 0,
           rel_both: relationsOn && relBoth ? 1 : 0,
           rel_desc: relationsOn && relDesc ? 1 : 0,
-          scene_id: sceneId,
           card_template_id: cardTemplateId,
         });
       } else {
@@ -226,7 +202,6 @@ export function CategoryEditScreen() {
     relForward,
     relBoth,
     relDesc,
-    sceneId,
     cardTemplateId,
     navigation,
   ]);
@@ -346,15 +321,6 @@ export function CategoryEditScreen() {
           <Text style={styles.pickerValue}>{templateName}</Text>
           <Text style={styles.pickerChevron}>▾</Text>
         </Pressable>
-        <Text style={styles.hint}>
-          只影响新建卡片的初始正文，与下方 AI 生成场景无关。
-        </Text>
-
-        <Text style={styles.label}>生成场景</Text>
-        <Pressable onPress={() => setSceneSheetOpen(true)} style={styles.pickerRow}>
-          <Text style={styles.pickerValue}>{sceneName}</Text>
-          <Text style={styles.pickerChevron}>▾</Text>
-        </Pressable>
 
         {category && !isPreset ? (
           <Pressable
@@ -370,13 +336,6 @@ export function CategoryEditScreen() {
         value={icon}
         onSelect={setIcon}
         onClose={() => setIconPickerOpen(false)}
-      />
-
-      <ActionSheet
-        visible={sceneSheetOpen}
-        title="生成场景"
-        items={sceneItems}
-        onClose={() => setSceneSheetOpen(false)}
       />
 
       <ActionSheet

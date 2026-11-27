@@ -11,7 +11,6 @@ export type SettingIconName =
   | 'import'
   | 'delete'
   | 'info'
-  | 'lab'
   | 'test';
 
 type Props = {
@@ -115,14 +114,6 @@ function render(name: SettingIconName, p: typeof BASE & { stroke: string }) {
           <Circle {...p} cx="12" cy="12" r="9" />
           <Line {...p} x1="12" y1="11" x2="12" y2="16" />
           <Circle cx="12" cy="8" r="1" fill={p.stroke} />
-        </>
-      );
-    case 'lab':
-      return (
-        <>
-          <Line {...p} x1="9" y1="3" x2="15" y2="3" />
-          <Path {...p} d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3" />
-          <Line {...p} x1="7" y1="14" x2="17" y2="14" />
         </>
       );
     case 'test':

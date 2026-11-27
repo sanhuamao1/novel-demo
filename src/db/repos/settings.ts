@@ -3,6 +3,8 @@ import { queryOne, run } from '../sql';
 
 export const SETTING_CURRENT_BOOK = 'currentBookId';
 export const SETTING_AI_LAST_MODEL = 'aiLastModel';
+/** The `PRESET_VERSION` the current data was seeded with (see db/db.ts). */
+export const SETTING_PRESETS_VERSION = 'presetsVersion';
 
 /** Key/value app settings (repos keep SQL out of the UI layer). */
 export async function getSetting(db: DB, key: string): Promise<string | null> {

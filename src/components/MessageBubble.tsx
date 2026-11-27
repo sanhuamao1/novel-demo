@@ -1,7 +1,11 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { parseCardsPayload } from '../lib/cards';
+import { readMessageMeta } from '../lib/messageMeta';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { CardReply } from './CardReply';
+import { CopyButton } from './CopyButton';
 import { MarkdownBlock } from './MarkdownView';
 
 type Props = {
@@ -12,15 +16,6 @@ type Props = {
   itemNameById: Map<string, string>;
 };
 
-function readError(metaJson: string): string | null {
-  try {
-    const parsed = JSON.parse(metaJson) as { error?: unknown };
-    return typeof parsed?.error === 'string' && parsed.error ? parsed.error : null;
-  } catch {
-    return null;
-  }
-}
-
 export const MessageBubble = memo(function MessageBubbleView({
   role,
   content,
@@ -29,34 +24,55 @@ export const MessageBubble = memo(function MessageBubbleView({
   itemNameById,
 }: Props) {
   const isUser = role === 'user';
-  const errorDetail = status === 'error' && metaJson ? readError(metaJson) : null;
+  const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
+  const isCards = meta.outputTemplateKey === 'output_cards';
+  const streaming = status === 'streaming';
+  const parsedCards = useMemo(
+    () => (isCards && !streaming && content.trim() ? parseCardsPayload(content) : null),
+    [isCards, streaming, content],
+  );
 
   if (isUser) {
     return (
       <View style={[styles.row, styles.rowUser]}>
         <View style={[styles.bubble, styles.userBubble]}>
-          <Text style={styles.userText}>{content}</Text>
+          <Text style={styles.userText} selectable>
+            {content}
+          </Text>
         </View>
       </View>
     );
   }
 
+  const cards =
+    parsedCards && parsedCards.ok && parsedCards.cards.length > 0 ? parsedCards.cards : null;
+
   return (
     <View style={[styles.row, styles.rowAssistant]}>
-      <View style={[styles.bubble, styles.assistantBubble]}>
-        {content.trim() ? (
-          <MarkdownBlock value={content} itemNameById={itemNameById} />
-        ) : status === 'streaming' ? (
+      <View style={[styles.bubble, styles.assistantBubble, cards && styles.cardsBubble]}>
+        {cards ? (
+          <CardReply cards={cards} itemNameById={itemNameById} />
+        ) : isCards && streaming ? (
+          <Text style={styles.placeholder}>正在生成卡片…</Text>
+        ) : content.trim() ? (
+          <MarkdownBlock value={content} itemNameById={itemNameById} selectable />
+        ) : streaming ? (
           <Text style={styles.placeholder}>正在生成…</Text>
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}
-        {status === 'streaming' ? <Text style={styles.cursor}>▍</Text> : null}
+        {streaming ? <Text style={styles.cursor}>▍</Text> : null}
         {status === 'aborted' ? <Text style={styles.status}>已中止</Text> : null}
         {status === 'error' ? (
           <Text style={[styles.status, styles.statusError]}>
-            {errorDetail ? `生成失败：${errorDetail}` : '生成失败'}
+            {meta.error ? `生成失败：${meta.error}` : '生成失败'}
           </Text>
+        ) : null}
+        {/* Plain-text replies (including card-parse fallbacks) can be copied. */}
+        {!streaming && !cards && content.trim() ? (
+          <View style={styles.actions}>
+            <CopyButton text={content} />
+          </View>
         ) : null}
       </View>
     </View>
@@ -88,6 +104,10 @@ const styles = StyleSheet.create({
   assistantBubble: {
     backgroundColor: colors.surface,
   },
+  cardsBubble: {
+    flexGrow: 1,
+    maxWidth: '90%',
+  },
   userText: {
     color: colors.text,
     fontSize: fontSize.md,
@@ -109,5 +129,10 @@ const styles = StyleSheet.create({
   },
   statusError: {
     color: colors.danger,
+  },
+  actions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: spacing.xs,
   },
 });

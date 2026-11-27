@@ -8,7 +8,7 @@ type Props = {
   name: string;
   content: string;
   itemNameById: Map<string, string>;
-  onOpenItem: () => void;
+  onOpenItem?: () => void;
   onClose: () => void;
 };
 
@@ -55,16 +55,18 @@ export function RefPopover({
             <Text style={styles.title} numberOfLines={1}>
               {name}
             </Text>
-            <Pressable
-              onPress={() => {
-                onClose();
-                onOpenItem();
-              }}
-              hitSlop={8}
-              accessibilityLabel="打开编辑"
-              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
-              <EditIcon color={colors.accent} />
-            </Pressable>
+            {onOpenItem ? (
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  onOpenItem();
+                }}
+                hitSlop={8}
+                accessibilityLabel="打开编辑"
+                style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
+                <EditIcon color={colors.accent} />
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={onClose}
               hitSlop={8}

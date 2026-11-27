@@ -29,6 +29,8 @@
 
 **不做的取舍**（v1 边界，见 PRODUCT §10）：自定义场景新建入口、续写/补写故事场景、章节上下文开关、大纲卷层级/时间线、富文本、Agent。
 
+**数据结构以最新为准（开发阶段强约束）**：不做数据回填/兼容。预设分类、模板、场景或其行结构变化时，递增 `db/presets.ts` 的 `PRESET_VERSION`；`getDb()` 在迁移后检测到版本不一致即清空除 `ai_configs`（保留 API Key）外的业务表并重新 `seed()`。迁移只做 DDL，旧数据不迁移。必要时也可用 BootGate「清空数据」强制重建。
+
 ---
 
 ## 2. 阶段划分
@@ -328,39 +330,40 @@ npx react-native run-android
 
 ---
 
-## 10.5. M7.5 · 场景管理（M8 前置）
+## 10.5. M7.5 · 场景管理（M8 前置）✅（已完成，见 `docs/M7.5.md`）
 
 > 详细实施：`docs/M7.5.md`。M8 几乎全部基于场景，故先单独把「场景」做成一等对象；**验收全部在 AI Tab 面板实测**，通过后再进 M8。
 
 ### 10.5.1 提示词拼接改造
 
-- [ ] `lib/refs.ts` 扩展：双类型 `[[c:id|名]]`（卡片）/ `[[t:id|名]]`（骨架模板）解析/mask/改名/降级
-- [ ] `ai/contextBuilder.ts` 重写：正文（refs→名称）+ `## 关联内容`（设定按分类分组 / 模板）+ `## 输出要求`（绑输出模板）
-- [ ] 取消 `scene_templates`/`scene_cards` 与关系文本自动拼接（改为 `@` 关联）
-- [ ] 单测：关联去重与顺序、分类分组、输出要求拼接
+- [x] `lib/refs.ts` 扩展：双类型 `[[c:id|名]]`（卡片）/ `[[t:id|名]]`（骨架模板）解析/mask/改名/降级
+- [x] `ai/contextBuilder.ts` 重写：正文（refs→名称）+ `## 关联内容`（每条 `### 分类 · 标题` / `### 模板 · 名称` + 代码块，按正文首次出现）+ `## 输出要求`（绑输出模板）
+- [x] 取消 `scene_templates`/`scene_cards` 与关系文本自动拼接（改为 `@` 关联）
+- [x] 单测：关联去重与顺序、分类分组、输出要求拼接
 
 ### 10.5.2 数据层
 
-- [ ] 迁移 v5：`scenes +output_template_id`（→`md_templates.kind='output'`）、`+scene_model_json`
-- [ ] `md_templates.kind` 增 `'output'`；种子新增「卡片」「纯文本」两条（模板总数 15）
-- [ ] 润色转**全局**（删本书 polish、`GLOBAL_SCENES` 增 polish）；生成场景提示词内置 `@` 骨架；建书不再写 `scene_templates/scene_cards`、不复制 polish
-- [ ] `db/repos/scenes.ts`：`listAllScenes` / `listUsageCounts` / `createScene` / `updateScene`（内置只写 prompt）/ `deleteScene` / 用途写入（菜单/卡片/灵感起书）
-- [ ] 纯函数 `canEditSceneField`（内置只读）+ 单测；分类页删除「生成场景」
+- [x] 迁移 v5：`scenes +output_template_id`（→`md_templates.kind='output'`）、`+scene_model_json`
+- [x] `md_templates.kind` 增 `'output'`；种子新增「卡片」「纯文本」两条（模板总数 15）
+- [x] 润色转**全局**（删本书 polish、`GLOBAL_SCENES` 增 polish）；生成场景提示词内置 `@` 骨架；建书不再写 `scene_templates/scene_cards`、不复制 polish
+- [x] `db/repos/scenes.ts`：`listAllScenes` / `listUsageCounts` / `createScene` / `updateScene`（内置只写 prompt 与场景级模型）/ `deleteScene` / 用途写入（菜单/卡片/灵感起书）
+- [x] 纯函数 `canEditSceneField`（内置只读）+ 单测；分类页删除「生成场景」
+- [x] `PRESET_VERSION` + `syncPresetData`：版本变化时清空业务数据（保留 `ai_configs`）并重建，不做回填
 
 ### 10.5.3 UI
 
-- [ ] `SceneListScreen` 双 Tab：**场景**（卡片列表，内置锁图标、用量>0 才显示、可新建自定义）/ **配置**（菜单多选 + 分类→场景 + 灵感起书单选）
-- [ ] `SceneEditScreen` 双 Tab：**基础信息**（名称/归属/输出类型/模型+高级参数，内置只读）/ **系统提示词**（上方只读关联 chip、下方编辑/预览，`@` 插卡片与骨架模板）
-- [ ] 模板页第三个 Tab「输出要求」（`kind='output'`，名字「卡片」「纯文本」）
-- [ ] 场景级模型 `scene_model_json` 接入运行时（有值覆盖厂商级）
-- [ ] 设置宫格「场景」跳转 `SceneList`；导航注册两屏
+- [x] `SceneListScreen` 双 Tab：**场景**（卡片列表，内置锁图标、用量>0 才显示、可新建自定义）/ **配置**（菜单多选 + 分类→场景 + 灵感起书单选）
+- [x] `SceneEditScreen` 双 Tab：**基础信息**（名称/归属/输出类型/模型+高级参数，内置只读）/ **系统提示词**（上方只读关联 chip、下方编辑/预览，`@` 插卡片与骨架模板）
+- [x] 模板页第三个 Tab「输出要求」（`kind='output'`，名字「卡片」「纯文本」）
+- [x] 场景级模型 `scene_model_json` 接入运行时（绑定具体模型 `configId` + `model`，参数有值覆盖厂商级；未绑定保留会话模型）
+- [x] 设置宫格「场景」跳转 `SceneList`；导航注册两屏
 
 ### 10.5.4 决策
 
 - `type` 只表示用途，不参与拼装；同一场景本期只归一个用途（配菜单会移除其分类绑定）。
-- 内置场景名称/归属/输出类型/模型只读，仅提示词可编辑，不可删；自定义可编辑可删。
+- 内置场景名称/归属/输出类型只读；系统提示词与场景级模型（含高级参数）可编辑；不可删。自定义可编辑可删。
 - 卡片解析（M8）看输出模板 `builtin_key`（`output_cards`），不看文案。
-- 开发阶段清库重建（不做数据回填）。
+- 开发阶段清库重建（不做数据回填）：`PRESET_VERSION` 变化时自动清空业务数据（保留 `ai_configs`）并重新 seed。
 
 **验收（AI Tab 实测）**：改「润色」提示词（含 `@`）→ 新会话请求 system 与预览一致（关联转名 + `## 关联内容` + `## 输出要求`）；改输出模板「卡片」→ 生成场景 `## 输出要求` 随之变；场景级 `top_p` 覆盖厂商默认；已冻结会话不受影响。全部通过后再进 M8。
 
@@ -372,8 +375,9 @@ npx react-native run-android
 
 - [ ] `PolishPopover` + `ai/polishRuntime.ts`：上原文/下结果/输入框，覆盖式生成，中止，采纳 = 快照 + 替换选区 + 关闭，不落库
 - [ ] 原生选中菜单接入（或降级浮动条）：只列 `type='menu'` 场景
-- [ ] `cards` 解析（`lib/cards.ts`）：JSON 容错 + `categoryId` 按 `builtin_key`/id 解析 + 兜底锚点分类
-- [ ] 卡片回复渲染：卡片列表 + 点开详情 + 逐张/全选采纳 + 同名冲突（覆盖/另存/跳过）
+- [x] `cards` 解析（`lib/cards.ts`）：只认 `{items:[...]}`，JSON 容错 + 字段别名
+- [x] 卡片回复渲染（展示部分）：`MessageBubble` 读 `meta_json.outputTemplateKey='output_cards'` → `CardReply`（标题可折叠、默认全展开、正文 Markdown/chip）；流式期间显示「正在生成卡片…」；非卡片助手气泡带复制图标
+- [ ] 卡片回复采纳：逐张/全选 + 同名冲突（覆盖/另存/跳过）+ `categoryId` 按 `builtin_key`/id 解析
 - [ ] 「作品」卡片采纳时同步 `books.title` 与状态
 - [ ] 章节摘要：编辑器底部手动生成/重生成/清空，写 `chapters.summary`
 
