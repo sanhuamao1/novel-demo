@@ -238,9 +238,10 @@ CREATE TABLE chapter_snapshots (
 CREATE INDEX idx_snap_chapter ON chapter_snapshots(chapter_id, created_at DESC);
 CREATE INDEX idx_snap_hash ON chapter_snapshots(chapter_id, content_hash);
 
--- Markdown 模板：两类
--- kind='skeleton' 正文骨架（被场景绑定，App 追加到 system 的「## 模板」段）
--- kind='prompt'   提示词片段（在系统提示词编辑器里选择插入，纯文本）
+-- Markdown 模板：三类（M7.5 起）
+-- kind='skeleton' 正文骨架（场景提示词里用 [[t:id|名]] @ 引用，拼进「## 关联内容 · 模板」）
+-- kind='prompt'   提示词片段（在提示词编辑器插入，纯文本）
+-- kind='output'   输出要求（场景 output_template_id 绑定，拼进「## 输出要求」段）
 CREATE TABLE md_templates (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -274,11 +275,13 @@ CREATE TABLE scenes (
   book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 全局场景
   name TEXT NOT NULL,
   icon TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL DEFAULT 'chat',           -- menu|card_gen|book_idea|chat
-  output_kind TEXT NOT NULL DEFAULT 'text',    -- text|cards（App 按此注入固定格式约束）
-  system_prompt TEXT NOT NULL DEFAULT '',      -- Markdown：指令，含「如何使用模板」
-  switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留：关联本章/前N章摘要/大纲，v1 不实现
-  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
+  type TEXT NOT NULL DEFAULT 'chat',           -- 仅用途：menu|card_gen|book_idea|chat（不参与拼装）
+  output_kind TEXT NOT NULL DEFAULT 'text',    -- 旧字段，保留不读（M7.5 起用 output_template_id）
+  system_prompt TEXT NOT NULL DEFAULT '',      -- Markdown 指令；内含 [[c:id|名]] / [[t:id|名]] 关联
+  switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留（v1 不实现）
+  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 旧字段，保留不读
+  output_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL,  -- M7.5：绑 kind='output' 模板
+  scene_model_json TEXT NOT NULL DEFAULT '{}', -- M7.5：{ configId, temperature, max_tokens, top_p, thinking, reasoning_effort }
   is_builtin INTEGER NOT NULL DEFAULT 0,
   builtin_key TEXT,                            -- polish|char_gen|place_gen|org_gen|item_gen|book_idea
   sort REAL NOT NULL DEFAULT 0,
@@ -405,7 +408,7 @@ CREATE TABLE app_settings (
 
 | 名称 | 内容示例 |
 |---|---|
-| 按模板生成卡片 | `请严格按照下方「## 模板」的结构生成卡片正文，不增删小节。` |
+| 按模板生成卡片 | `请严格按照「## 关联内容」中模板的结构生成卡片正文，不增删小节。` |
 | 只输出正文 | `只输出最终结果，不要任何解释、前言或后记。` |
 | 与既有设定一致 | `保持与下方已提供设定卡片的名称、关系、口吻一致，不得自相矛盾。` |
 | 一次多张 | `根据用户方向判断需要生成几张卡片，可以一次返回多张。` |
@@ -455,9 +458,9 @@ type SceneSwitches = {
   includeOutline: boolean;     // 关联大纲
 };
 
-// scenes.output_kind
-// 'text'   普通文本（润色）；App 不注入结构化格式约束
-// 'cards'  卡片（卡片生成 / 灵感起书）；App 注入固定 JSON 格式约束
+// scenes.output_kind —— M7.5 起已废弃（保留列不读），改为 output_template_id
+// scenes.output_template_id → md_templates.kind='output'（'output_cards' / 'output_text'）
+// scenes.scene_model_json { configId, temperature, max_tokens, top_p, thinking, reasoning_effort }
 
 // ai_configs.models_json —— 一行 = 一个厂商，模型是可选的数组
 // type ModelsJson = string[];  // 例如 ["deepseek-flash","deepseek-v4-pro"]
@@ -712,24 +715,18 @@ export function relationsOfItem(list: Relation[], title: string): { dir: 'out' |
 
 ### 9.7 Markdown 模板应用
 
-**两类模板**
+**三类模板**
 
 | kind | 绑定方 | 用途 | 注入方式 |
 |---|---|---|---|
 | `skeleton` | 分类（`lore_categories.card_template_id`，单份） | 新建卡片时预填正文 | 取模板正文作为 `content_md` 初值 |
-| `skeleton` | 场景（`scene_templates`，可多份） | AI 生成时约束正文结构 | App 自动追加到 system 的 `## 模板` 段 |
-| `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在系统提示词编辑器用工具栏「模板」按钮插入到光标处 |
+| `skeleton` | 场景（提示词内 `[[t:id\|名]]`，可多份） | AI 生成时约束正文结构 | 拼进 system 的 `## 关联内容 · 模板` |
+| `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在提示词编辑器插入到光标处 |
+| `output` | 场景（`scenes.output_template_id`，单枚） | 决定 `## 输出要求` 段与卡片解析 | App 固定加 `## 输出要求` 标题 + 模板正文 |
 
-> 分类预填模板与场景骨架是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（`scene_templates`）。不要用场景反推预填。
+> 分类预填模板与场景骨架仍是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（提示词 `@`）。M7.5 起**不再使用 `scene_templates` 表**。
 
 ```ts
-// 场景绑定的骨架模板 → system 的「## 模板」段
-function appendSkeletons(systemPrompt: string, skeletons: string[]): string {
-  if (!skeletons.length) return systemPrompt;
-  const body = skeletons.map(s => '```\\n' + s.trim() + '\\n```').join('\\n');
-  return `${systemPrompt}\\n\\n## 模板\\n${body}`;
-}
-
 // 新建卡片：直接取分类身上 card_template_id 指向的骨架正文
 function initialContentFor(category: lore_categories, template: md_templates | null): string {
   return (template?.content ?? '').trim();
@@ -738,7 +735,7 @@ function initialContentFor(category: lore_categories, template: md_templates | n
 
 - 新建卡片时取 `lore_categories.card_template_id` → `md_templates.content` 预填 `content_md`；未绑定则为空（见 `repos/items.ts#prefillTemplateForCategory`）。
 - 模板管理页纯源码编辑（带 Markdown 工具栏，无 `@`），保存前只做「不支持语法」提示，不阻断。
-- 模板管理页按「骨架 / 提示词」两个 Tab 分组，卡片两列网格；骨架卡片用胶囊（图标 + 数量）只读汇总「被多少分类用作预填 / 被多少场景绑定」。
+- 模板管理页按「骨架 / 提示词 / 输出要求」三个 Tab 分组；输出要求 Tab 即场景「输出类型」下拉的来源。
 
 ### 9.8 Markdown 工具栏（`lib/mdInsert.ts`）
 
@@ -883,7 +880,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 
 ### 11.2 提示词拼接（`ai/contextBuilder.ts`）
 
-最终 system 提示词由「场景系统提示词 + 骨架模板段 + 绑定卡片段 + 关系文本（+ 预留开关）」拼成，格式约束由 `output_kind` 决定是否注入。
+> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（绑定的输出模板）」。`type` / `output_kind` / `scene_templates` / `scene_cards` 均**不参与**拼装。
 
 **默认对话（`scene_id IS NULL`）**
 
@@ -891,66 +888,63 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 system = 无（messages 里不含 system 角色，只有 user / assistant 历史）
 ```
 
-**通用拼装骨架**
+**关联语法**
+
+| 类型 | 语法 | 说明 |
+|---|---|---|
+| 卡片 | `[[c:<id>\|<名称>]]` | 沿用 `lib/refs.ts` |
+| 模板（骨架） | `[[t:<id>\|<名称>]]` | 仅 `md_templates.kind='skeleton'` 可被 `@` |
+
+- 编辑/预览态显示为 chip；发给 AI 时 `[[...]]` **只留名称**。
+- 卡片正文内的 `[[c:]]` 同样转纯名（不展开被引正文）。
+
+**通用拼装算法**
 
 ```
-system = scene.system_prompt
-       + [场景绑定了骨架模板时]
-            "## 模板\n```\n(skeleton 全文，多份依次拼接)\n```"
-       + [场景绑定了卡片时]
-            "## 上下文"
-            每张卡片：## 分类名 / ### 卡片标题 / (正文全文)
-            该分类相关关系文本：### 分类名 · 关系 / (相关行)
-       + [output_kind='cards'] App 固定的 JSON 格式约束（见 §11.4）
-       + [预留开关命中时] 章节正文 / 前 N 章摘要 / 大纲卡片
-user   = 选区（润色）/ 初始方向（卡片生成）/ 用户输入（其他）
+assembleSystem(scene):
+  scene 为空 → null
+
+  ① 正文 = system_prompt，其中 [[c:..]] / [[t:..]] → 名称
+
+  ② 收集正文中的关联（首次出现顺序、去重）
+     → 卡片 refs、模板 refs
+
+  ③ 有任一关联时追加：
+     ## 关联内容
+     ### 设定                        // 有卡片才出现
+     #### <分类名>                   // 分类 sort ASC
+     ##### <卡片标题>                // 卡片 sort ASC
+     ```
+     <卡片正文（refs 已转纯名）>
+     ```
+
+     ### 模板                        // 有模板才出现
+     #### <模板名>                   // 正文首次出现顺序
+     ```
+     <模板内容>
+     ```
+
+  ④ 输出模板内容非空时追加：
+     ## 输出要求
+     <output_template_id 对应模板正文>
+
+  ⑤ 段间空行分隔
 ```
 
-**润色（`type='menu'`，`output_kind='text'`）**
+- 重复 `@` 同一项只输出一次；空分类不输出。
+- 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
+- `type` 不再影响拼装：润色、卡片生成、灵感起书都是同一套算法，差异只来自各自的提示词与输出模板。
 
-```
-system = scene.system_prompt        // 不绑模板、不绑卡片、不带关系
-user   = 选区文本
-```
+**输出要求（替代旧 `output_kind`）**
 
-- 由 `ai/polishRuntime.ts` 一次性流式执行，**不落 ai_sessions / ai_messages**。
-
-**卡片生成（`type='card_gen'`，`output_kind='cards'`）**
-
-```
-system = scene.system_prompt
-       + "## 模板" + 场景绑定的 skeleton（如该分类的人物骨架）
-       + "## 上下文" + 场景绑定的卡片（默认「作品」卡片正文 + 相关关系）
-       + App 固定 JSON 格式约束
-user   = 初始方向
-```
-
-**灵感起书（`type='book_idea'`，`output_kind='cards'`）**
-
-```
-system = scene.system_prompt
-       + "## 模板" + 全部 9 份 skeleton（人物/地点/组织/物品/世界观/作品/大纲/事件/通用）
-       + App 固定 JSON 格式约束（要求 categoryId 用分类的 builtin_key）
-user   = 多轮对话的用户输入
-```
-
-**卡片与关系收集规则**
-
-- 场景绑定的卡片来自 `scene_cards`；卡片生成默认绑「作品」那一条。
-- 卡片按分类分组输出：分类名 `##`、卡片标题 `###`、正文原样；空分类不输出。
-- 行内关联处理：卡片正文里的 `[[c:id|名]]` 拼进提示词时**只还原为名称**（不展开正文）。
-- 关系文本：仅当场景绑定了卡片时附带，取相关分类 `relations_text`，**任一端是已绑定卡片名称**的行即带上；位置在该分类卡片之后（`### 分类名 · 关系`）。
-
-**预留开关（`scenes.switches`，v1 不实现）**
-
-- `includeChapter` / `includeChapterSummary` / `includeOutline` 命中时，分别在 system 末尾追加章节正文 / 前 N 章摘要 / 大纲卡片。字段先存在，逻辑留空。
+- 场景通过 `output_template_id` 绑定 `md_templates.kind='output'` 的模板；拼接时固定加 `## 输出要求` 标题，内容取模板正文；模板为空则整段省略。
+- 卡片回复解析（M8）看输出模板 `builtin_key`（`output_cards` / `output_text`），**不看文案**。
 
 **预算与冻结**
 
-- 首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`（默认对话为 NULL），**之后每轮直接复用该快照**，不再重新采集。
-- 每轮把 `context_json`（含各部分字符数、`model`、`systemChars`）记在 user 消息上，供「换一组」复现与审计。
-- 因内容已冻结：修改场景提示词或绑定卡片正文**不影响已锁定会话**；要换只能新建会话。
-
+- 首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`（默认对话为 NULL），之后每轮复用快照。
+- 每轮把 `context_json`（含 `model`、`systemChars`）记在 user 消息上。
+- 已冻结会话不受后续修改场景提示词/输出模板影响；要换只能新建会话。
 ### 11.3 会话运行时（`ai/conversationStore.ts`）
 
 ```ts
@@ -982,14 +976,21 @@ async function send(session, input) {
 
 ### 11.4 结构化输出协议
 
-`output_kind='cards'` 时，App 在 system 末尾追加固定格式约束（用户不可改）：
+`## 输出要求` 段的内容来自场景绑定的**输出模板**（`scenes.output_template_id` → `md_templates.kind='output'`），用户可在模板页编辑。内置两条：
 
-```
-## 输出要求
-只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
-{"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
-可返回一张或多张卡片；每张卡片的正文严格遵循对应分类在「## 模板」中给出的结构。
-```
+- **`output_cards`（名称「卡片」）**：
+  ```
+  ## 输出要求
+  只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
+  {"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
+  可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。
+  ```
+- **`output_text`（名称「纯文本」）**：
+  ```
+  只输出正文，不要任何解释或前后缀。
+  ```
+
+> 拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文；模板为空则整段省略。是否按卡片解析回复看模板 `builtin_key === 'output_cards'`（**不看文案**，用户可改文案而不影响解析）。
 
 AI 返回：
 
@@ -1014,22 +1015,25 @@ AI 返回：
 - 「作品」卡片采纳时同时更新 `books.title`（书名）与状态。
 - 若卡片缺少 `categoryId` 或指向不存在的分类 → 回退到会话锚点分类；仍无则标红要求先选分类。
 
-### 11.5 场景与内置场景（v1 共 6 个）
+### 11.5 场景与内置场景（M7.5 后）
 
-| builtin_key | 名称 | type | 归属 | 绑骨架模板 | 绑卡片 | output_kind |
-|---|---|---|---|---|---|---|
-| `polish` | 润色 | menu | 本书 | — | — | text |
-| `char_gen` | 人物生成 | card_gen | 本书 | 人物 | 作品 | cards |
-| `place_gen` | 地点生成 | card_gen | 本书 | 地点 | 作品 | cards |
-| `org_gen` | 组织生成 | card_gen | 本书 | 组织 | 作品 | cards |
-| `item_gen` | 物品生成 | card_gen | 本书 | 物品 | 作品 | cards |
-| `book_idea` | 灵感起书 | book_idea | 全局 | 全部 9 份 | — | cards |
+| builtin_key | 名称 | type（用途） | 归属 | 输出模板 | 提示词 `@` 关联 |
+|---|---|---|---|---|---|
+| `polish` | 润色 | menu | **全局** | 纯文本 | 无（示例可 `@` 作品） |
+| `char_gen` | 人物生成 | card_gen | 本书 | 卡片 | `@` 人物骨架 |
+| `place_gen` | 地点生成 | card_gen | 本书 | 卡片 | `@` 地点骨架 |
+| `org_gen` | 组织生成 | card_gen | 本书 | 卡片 | `@` 组织骨架 |
+| `item_gen` | 物品生成 | card_gen | 本书 | 卡片 | `@` 物品骨架 |
+| `book_idea` | 灵感起书 | book_idea | 全局 | 卡片 | `@` 9 份骨架 |
 
-- 建书时复制 5 个本书场景（润色 + 4 个分类生成）；全局场景只有一份（`book_id IS NULL`）。
-- 4 个分类场景的系统提示词**初始文案相同**（「请严格按提供的模板生成卡片，正文只含模板小节，不增删」），用户可各自修改。
-- 大纲、事件不配场景，只在灵感起书时产出卡片；作品、世界观为文档型，不配生成场景。
-- 「自定义场景」后续开放；v1 UI 中不可新建。
-- 内置场景仅系统提示词可编辑；type / output_kind 只读；不可删。
+- **润色为全局场景**（`book_id IS NULL`），所有书共用；建书时**不再复制**润色。
+- 建书时复制 4 个本书生成场景；全局场景（润色、灵感起书）各一份。
+- `type` **只表示用途**，不参与拼装；由场景管理「配置」Tab 写入。
+- 「自定义场景」M7.5 起**可新建**（`type` 初始 `chat`，未配置用途前仅普通对话可用）；内置不可删。
+- 内置场景：名称/归属/输出类型/模型只读，**仅系统提示词可编辑**。
+- 骨架/卡片不再通过 `scene_templates/scene_cards` 绑定，改为提示词内 `@` 关联。
+
+**场景管理（M7.5）**：设置 →「场景」→ `SceneListScreen`（Tab 场景：全部场景卡片，内置锁图标、用量>0 才显示；Tab 配置：菜单/卡片/灵感起书用途分配）→ `SceneEditScreen`（Tab 基础信息：名称/归属/输出类型/模型+高级参数；Tab 系统提示词：上方只读关联 chip、下方编辑/预览）。预览直接复用 `ai/contextBuilder.buildSystem`。场景级模型经 `scene_model_json` 覆盖厂商级（`ai_config_id` 旧列不再使用）。改提示词/输出模板后，AI Tab 用该场景**新建**会话才生效；已冻结会话读 `system_snapshot` 不受影响。
 
 **润色的触发**
 
@@ -1041,14 +1045,14 @@ AI 返回：
 2. 会话管理器 `openSession()`：找本书 `turn_count = 0` 的空会话，有则复用（保留其 `scene_id`），无则新建（`scene_id = NULL`、`title = '未命名会话'`、`system_snapshot = NULL`）。
 3. 从分类页进入时预置 `scene_id` 为该分类的生成场景；用户可在输入行上方的场景 chip 改（未锁定前）。
 4. 输入方向文本 → 发送；发送时如首条消息则冻结 `system_snapshot` 并定标题。
-5. 采集冻结 system（场景提示词 + 骨架模板 + 上下文卡片 + 关系 + `cards` 格式约束）→ 生成 `cards`。
+5. 采集冻结 system（提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`）→ 生成回复。
 
 **场景锁定与内容冻结**
 
 - 锁定条件：`turn_count > 0`。首条消息发送后，输入行上方的场景 chip 变为只读，点击无任何提示（需更换请新建会话）。
-- 内容冻结：首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`；后续每轮**只读快照**，不再重新采集。因此之后修改场景提示词或绑定卡片正文，**不影响进行中的会话**。
+- 内容冻结：首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`；后续每轮**只读快照**，不再重新采集。因此之后修改场景提示词或输出模板，**不影响进行中的会话**。
 - `scene_id IS NULL`（默认对话）：`system_snapshot` 为 NULL，请求 messages 中**不含 system**，只有 user/assistant 历史。
-- 模型 `ai_config_id` 可中途切换，不影响 system 快照，每轮 `context_json.model` 记录实际值。
+- 模型可中途切换（场景级 `scene_model_json.configId` 或会话级覆盖），不影响 system 快照，每轮 `context_json.model` 记录实际值。
 
 ### 11.6 采纳
 
