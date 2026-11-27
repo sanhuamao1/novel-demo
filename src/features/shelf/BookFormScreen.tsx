@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BackButton } from '../../components/BackButton';
-import { Button } from '../../components/Button';
+import { CheckIcon } from '../../components/CopyIcon';
 import { Screen } from '../../components/Screen';
 import { TextField } from '../../components/TextField';
+import { useToast } from '../../components/Toast';
+import { AiIcon } from '../../nav/TabIcons';
 import { getDb } from '../../db/db';
 import { createBookWithPresets } from '../../db/createBook';
 import type { BookStatus } from '../../db/types';
@@ -19,6 +21,7 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'BookForm'>;
 export function BookFormScreen() {
   const navigation = useNavigation<Nav>();
   const { selectBook } = useCurrentBook();
+  const toast = useToast();
 
   const [title, setTitle] = useState('');
   const [status, setStatus] = useState<BookStatus>('writing');
@@ -39,10 +42,10 @@ export function BookFormScreen() {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.log('[Moxia] create book failed', message);
-      Alert.alert('创建失败', message);
+      toast.error(message);
       setSubmitting(false);
     }
-  }, [canSubmit, title, status, selectBook, navigation]);
+  }, [canSubmit, title, status, selectBook, navigation, toast]);
 
   return (
     <Screen withBottomInset>
@@ -50,9 +53,23 @@ export function BookFormScreen() {
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title}>新建作品</Text>
         <Pressable
-          onPress={() => Alert.alert('即将开放', 'AI 帮我起书将在后续版本提供。')}
-          hitSlop={12}>
-          <Text style={styles.ai}>AI</Text>
+          onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="AI 起书">
+          <AiIcon color={colors.accent} size={18} />
+        </Pressable>
+        <View style={styles.headerSpacer} />
+        <Pressable
+          onPress={() => {
+            handleCreate().catch(error => console.log('[Moxia] create book failed', error));
+          }}
+          disabled={!canSubmit}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="创建并进入"
+          style={({ pressed }) => [pressed && styles.confirmPressed]}>
+          <CheckIcon color={canSubmit ? colors.accent : colors.textMuted} size={24} />
         </Pressable>
       </View>
 
@@ -82,11 +99,6 @@ export function BookFormScreen() {
           );
         })}
       </View>
-
-      <Text style={styles.hint}>作者、类型、一句话点题、简介，创建后可在「设定 · 作品」里写。</Text>
-
-      <View style={styles.spacer} />
-      <Button label="创建并进入" onPress={handleCreate} disabled={!canSubmit} />
     </Screen>
   );
 }
@@ -95,17 +107,18 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingVertical: spacing.md,
+  },
+  headerSpacer: {
+    flex: 1,
+  },
+  confirmPressed: {
+    opacity: 0.6,
   },
   title: {
     color: colors.text,
     fontSize: fontSize.lg,
-    fontWeight: '700',
-  },
-  ai: {
-    color: colors.accent,
-    fontSize: fontSize.md,
     fontWeight: '700',
   },
   label: {
@@ -136,14 +149,5 @@ const styles = StyleSheet.create({
   },
   pillTextActive: {
     color: colors.onAccent,
-  },
-  hint: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    lineHeight: 18,
-    marginTop: spacing.xl,
-  },
-  spacer: {
-    flex: 1,
   },
 });

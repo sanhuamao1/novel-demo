@@ -14,6 +14,7 @@ import type { TextInputInstance, TextInputSelectionChangeEvent } from 'react-nat
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
@@ -44,7 +45,7 @@ import {
   toggleUnordered,
   type Result,
 } from '../../lib/mdInsert';
-import type { LoreStackParamList } from '../../nav/types';
+import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'ItemEdit'>;
@@ -299,6 +300,19 @@ export function ItemEditScreen() {
       });
   }, [clearTimer, enqueueSave, navigation]);
 
+  /** Jump to the AI Tab with this category's generator scene preselected. */
+  const handleOpenAi = useCallback(() => {
+    clearTimer();
+    enqueueSave()
+      .catch(error => console.log('[Moxia] save before AI failed', error))
+      .finally(() => {
+        const sceneId = categoryRef.current?.scene_id ?? null;
+        navigation
+          .getParent<BottomTabNavigationProp<TabParamList>>()
+          ?.navigate('Ai', sceneId ? { sceneId } : undefined);
+      });
+  }, [clearTimer, enqueueSave, navigation]);
+
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
       if (allowLeaveRef.current) {
@@ -514,6 +528,14 @@ export function ItemEditScreen() {
           <Text style={styles.modeText}>{mode === 'source' ? '预览' : '源码'}</Text>
         </Pressable>
         <Pressable
+          onPress={handleOpenAi}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="用 AI 生成"
+          style={({ pressed }) => [styles.aiButton, pressed && styles.saveButtonPressed]}>
+          <Text style={styles.aiText}>AI</Text>
+        </Pressable>
+        <Pressable
           onPress={handleSaveAndExit}
           hitSlop={10}
           accessibilityRole="button"
@@ -634,6 +656,17 @@ const styles = StyleSheet.create({
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  aiButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: 'rgba(56,189,248,0.16)',
+  },
+  aiText: {
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
   },
   saveButtonPressed: {
     opacity: 0.6,

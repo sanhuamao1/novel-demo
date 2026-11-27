@@ -28,7 +28,7 @@ export type PresetTemplate = {
 export type PresetGlobalScene = {
   key: string;
   name: string;
-  type: 'menu' | 'card_gen' | 'book_idea' | 'chat';
+  type: 'menu' | 'card_gen' | 'book_idea' | 'summary' | 'chat';
   /** `builtin_key` of the bound `kind='output'` template; null = none. */
   outputTemplateKey: string | null;
   systemPrompt: string;
@@ -37,7 +37,7 @@ export type PresetGlobalScene = {
 export type PresetBookScene = {
   key: string;
   name: string;
-  type: 'menu' | 'card_gen';
+  type: 'menu' | 'card_gen' | 'summary';
   /** `builtin_key` of the bound `kind='output'` template; null = none. */
   outputTemplateKey: string | null;
   systemPrompt: string;
@@ -165,7 +165,11 @@ const SKELETON_REFS = SKELETONS.map(
   skeleton => `[[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]]`,
 ).join('、');
 
-/** Two global scenes (book_id NULL): polish (menu) + book idea. */
+/** Default system prompt for the built-in「生成摘要」scene (chapter summary). */
+export const SUMMARY_SCENE_PROMPT =
+  '你是小说编辑，用 1–2 句话概括本章关键情节与人物状态，只输出摘要正文。';
+
+/** Three global scenes (book_id NULL): polish (menu) + book idea + summary. */
 export const GLOBAL_SCENES: PresetGlobalScene[] = [
   {
     key: 'polish',
@@ -183,6 +187,13 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
       '你是网文创作助手。请通过多轮问答了解题材、主角、冲突、基调与篇幅，' +
       '然后为整本书生成跨分类的卡片集（作品、世界观、人物、地点、组织、物品、大纲、事件）。' +
       `\n各分类卡片正文参考以下骨架：${SKELETON_REFS}`,
+  },
+  {
+    key: 'summary',
+    name: '生成摘要',
+    type: 'summary',
+    outputTemplateKey: 'output_text',
+    systemPrompt: SUMMARY_SCENE_PROMPT,
   },
 ];
 
@@ -237,7 +248,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * re-seeds so every install converges on the latest structure — no backfill.
  * Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 4;
+export const PRESET_VERSION = 5;
 
 /** Which category (`builtin_key`) gets which generator scene (`builtin_key`). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

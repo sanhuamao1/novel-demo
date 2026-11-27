@@ -2,10 +2,12 @@ import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { parseCardsPayload } from '../lib/cards';
 import { readMessageMeta } from '../lib/messageMeta';
+import type { CategoryLite } from '../lib/adoptCards';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
-import { CardReply } from './CardReply';
+import { CardReply, type AdoptEntry } from './CardReply';
 import { CopyButton } from './CopyButton';
+import { GeneratingIndicator } from './GeneratingIndicator';
 import { MarkdownBlock } from './MarkdownView';
 
 type Props = {
@@ -14,6 +16,9 @@ type Props = {
   status: AiMessageStatus;
   metaJson?: string;
   itemNameById: Map<string, string>;
+  categories?: CategoryLite[];
+  adopted?: boolean;
+  onAdopt?: (entries: AdoptEntry[]) => void;
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -22,6 +27,9 @@ export const MessageBubble = memo(function MessageBubbleView({
   status,
   metaJson,
   itemNameById,
+  categories,
+  adopted,
+  onAdopt,
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
@@ -51,13 +59,20 @@ export const MessageBubble = memo(function MessageBubbleView({
     <View style={[styles.row, styles.rowAssistant]}>
       <View style={[styles.bubble, styles.assistantBubble, cards && styles.cardsBubble]}>
         {cards ? (
-          <CardReply cards={cards} itemNameById={itemNameById} />
+          <CardReply
+            cards={cards}
+            itemNameById={itemNameById}
+            categories={categories ?? []}
+            anchorCategoryId={meta.categoryAnchorId}
+            adopted={adopted}
+            onAdopt={onAdopt}
+          />
         ) : isCards && streaming ? (
-          <Text style={styles.placeholder}>正在生成卡片…</Text>
+          <GeneratingIndicator label="正在生成卡片" />
         ) : content.trim() ? (
           <MarkdownBlock value={content} itemNameById={itemNameById} selectable />
         ) : streaming ? (
-          <Text style={styles.placeholder}>正在生成…</Text>
+          <GeneratingIndicator label="正在生成" />
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}

@@ -44,6 +44,21 @@ export async function listAllScenes(db: DB, bookId: string): Promise<SceneRow[]>
   );
 }
 
+/**
+ * Menu scenes shown in the editor's native selection menu. Must include global
+ * scenes (`book_id IS NULL`, e.g. the built-in polish scene) alongside the
+ * book's own menu scenes.
+ */
+export async function listMenuScenes(db: DB, bookId: string): Promise<SceneRow[]> {
+  return queryAll<SceneRow>(
+    db,
+    `SELECT * FROM scenes
+      WHERE type = 'menu' AND (book_id = ? OR book_id IS NULL)
+      ORDER BY sort ASC, created_at ASC`,
+    [bookId],
+  );
+}
+
 export async function getScene(db: DB, id: string): Promise<SceneRow | null> {
   return queryOne<SceneRow>(db, 'SELECT * FROM scenes WHERE id = ?', [id]);
 }

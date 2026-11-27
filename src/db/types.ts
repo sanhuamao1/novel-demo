@@ -83,7 +83,7 @@ export type SceneRow = {
   book_id: string | null;
   name: string;
   icon: string;
-  type: 'menu' | 'card_gen' | 'book_idea' | 'chat';
+  type: 'menu' | 'card_gen' | 'book_idea' | 'summary' | 'chat';
   output_kind: 'text' | 'cards';
   system_prompt: string;
   switches: string;

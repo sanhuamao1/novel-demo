@@ -1,28 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   AppState,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
   type AppStateStatus,
   type TextInputInstance,
+  type TextInputSelectionChangeEvent,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { generateSummary } from '../../ai/summaryRuntime';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
 import { MenuIcon } from '../../components/MenuIcon';
 import { PromptDialog } from '../../components/PromptDialog';
+import { GeneratingIndicator } from '../../components/GeneratingIndicator';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { touchBook } from '../../db/repos/books';
-import { getChapter, updateChapterContent, updateChapterStatus, updateChapterTitle } from '../../db/repos/chapters';
+import {
+  getChapter,
+  updateChapterContent,
+  updateChapterStatus,
+  updateChapterSummary,
+  updateChapterTitle,
+} from '../../db/repos/chapters';
+import { listMenuScenes } from '../../db/repos/scenes';
 import { createFromChapter } from '../../db/repos/versions';
-import type { ChapterStatus } from '../../db/types';
+import type { ChapterStatus, SceneRow } from '../../db/types';
+import { relativeTime } from '../../lib/time';
+import { EditorAiBar, type AiAction } from './EditorAiBar';
+import { PolishPopover } from './PolishPopover';
 import {
   CHAPTER_STATUS_COLOR,
   CHAPTER_STATUS_LABEL,
@@ -45,6 +59,7 @@ export function ChapterEditorScreen() {
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
   const { chapterId } = route.params;
 
   const [title, setTitle] = useState('');
@@ -53,10 +68,24 @@ export function ChapterEditorScreen() {
   const [wordCount, setWordCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [savingVersion, setSavingVersion] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summaryAt, setSummaryAt] = useState<number | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryGenerating, setSummaryGenerating] = useState(false);
+  const [menuScenes, setMenuScenes] = useState<SceneRow[]>([]);
+  const [polish, setPolish] = useState<{
+    sceneId: string;
+    selection: string;
+    start: number;
+    end: number;
+  } | null>(null);
 
   const editorRef = useRef<TextInputInstance>(null);
   const pendingCursorRef = useRef<number | null>(null);
   const textRef = useRef('');
+  /** Last non-empty selection, kept so tapping the AI bar after the input
+   *  collapses the selection still has a target to act on. */
+  const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const lastSavedRef = useRef('');
   const titleRef = useRef('');
   const savedTitleRef = useRef('');
@@ -122,6 +151,9 @@ export function ChapterEditorScreen() {
     setTitle(chapter.title);
     setStatus(chapter.status);
     setWordCount(chapter.word_count);
+    setSummary(chapter.summary);
+    setSummaryAt(chapter.summary_at);
+    setSummaryOpen(false);
     titleRef.current = chapter.title;
     savedTitleRef.current = chapter.title;
 
@@ -177,6 +209,38 @@ export function ChapterEditorScreen() {
     return () => subscription.remove();
   }, [persistTitle, persist]);
 
+  // Load this book's menu scenes (plus globals such as 「润色」); they become the
+  // actions in the fixed AI bar below the header.
+  useFocusEffect(
+    useCallback(() => {
+      if (!bookId) {
+        setMenuScenes([]);
+        return;
+      }
+      let active = true;
+      getDb()
+        .then(db => listMenuScenes(db, bookId))
+        .then(scenes => {
+          if (active) {
+            setMenuScenes(scenes);
+          }
+        })
+        .catch(error => console.log('[Moxia] load menu scenes failed', error));
+      return () => {
+        active = false;
+      };
+    }, [bookId]),
+  );
+
+  const handleSelectionChange = useCallback((event: TextInputSelectionChangeEvent) => {
+    const { start, end } = event.nativeEvent.selection;
+    // Keep the last real selection; a collapsed caret must not erase it, since
+    // tapping an AI-bar button can dismiss the native selection first.
+    if (start !== end) {
+      selectionRef.current = { start, end };
+    }
+  }, []);
+
   const scheduleAutosave = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
@@ -192,6 +256,8 @@ export function ChapterEditorScreen() {
       const next = indented ? indented.text : value;
 
       textRef.current = next;
+      // Any edit invalidates a cached selection.
+      selectionRef.current = null;
       setText(next);
       setWordCount(countWords(next));
       if (indented) {
@@ -239,18 +305,122 @@ export function ChapterEditorScreen() {
         await persist();
         const db = await getDb();
         await createFromChapter(db, chapterId, 'manual', note);
-        Alert.alert('已存为版本');
+        toast.success('已存为版本');
       } catch (error) {
         console.log('[Moxia] save version failed', error);
+        toast.error('存为版本失败，请稍后重试。');
       }
     },
-    [persistTitle, persist, chapterId],
+    [persistTitle, persist, chapterId, toast],
   );
 
   const handleChangeTitle = useCallback((value: string) => {
     titleRef.current = value;
     setTitle(value);
   }, []);
+
+  const handleAiAction = useCallback(
+    (sceneId: string) => {
+      const range = selectionRef.current;
+      if (!range) {
+        toast.info('请先选中要处理的文字');
+        return;
+      }
+      const selectedText = textRef.current.slice(range.start, range.end);
+      if (!selectedText.trim()) {
+        toast.info('请先选中要处理的文字');
+        return;
+      }
+      setPolish({ sceneId, selection: selectedText, start: range.start, end: range.end });
+    },
+    [toast],
+  );
+
+  const handlePolishAdopt = useCallback(
+    async (replacement: string) => {
+      if (!polish) {
+        throw new Error('选区已失效');
+      }
+      // Snapshot the persisted body first so the adopted version is revertible.
+      await persistTitle();
+      await persist();
+
+      const current = textRef.current;
+      let start = polish.start;
+      let end = polish.end;
+      if (current.slice(start, end) !== polish.selection) {
+        const found = current.indexOf(polish.selection);
+        if (found === -1) {
+          throw new Error('原文已修改，请重新选择后再润色');
+        }
+        start = found;
+        end = found + polish.selection.length;
+      }
+
+      const db = await getDb();
+      await createFromChapter(db, chapterId, 'ai_adopt');
+
+      const next = current.slice(0, start) + replacement + current.slice(end);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      textRef.current = next;
+      lastSavedRef.current = next;
+      selectionRef.current = null;
+      setText(next);
+      setWordCount(countWords(next));
+      await updateChapterContent(db, chapterId, next, countWords(next));
+      if (bookId) {
+        await touchBook(db, bookId);
+      }
+      setPolish(null);
+    },
+    [polish, persistTitle, persist, chapterId, bookId],
+  );
+
+  const handleGenerateSummary = useCallback(async () => {
+    if (summaryGenerating) {
+      return;
+    }
+    await persistTitle();
+    await persist();
+    const content = textRef.current;
+    if (!content.trim()) {
+      toast.info('正文为空，无法生成摘要');
+      return;
+    }
+    setSummaryGenerating(true);
+    try {
+      const summaryText = await generateSummary({
+        chapterTitle: titleRef.current.trim() || '未命名章节',
+        content,
+      });
+      if (!summaryText) {
+        throw new Error('AI 未返回摘要');
+      }
+      const db = await getDb();
+      await updateChapterSummary(db, chapterId, summaryText);
+      setSummary(summaryText);
+      setSummaryAt(Date.now());
+      setSummaryOpen(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
+    } finally {
+      setSummaryGenerating(false);
+    }
+  }, [summaryGenerating, persistTitle, persist, chapterId, toast]);
+
+  const handleClearSummary = useCallback(async () => {
+    try {
+      const db = await getDb();
+      await updateChapterSummary(db, chapterId, null);
+      setSummary(null);
+      setSummaryAt(null);
+    } catch (error) {
+      console.log('[Moxia] clear summary failed', error);
+    }
+  }, [chapterId]);
 
   const handleStatus = useCallback(
     async (next: ChapterStatus) => {
@@ -278,7 +448,20 @@ export function ChapterEditorScreen() {
         openHistory().catch(error => console.log('[Moxia] open history failed', error));
       },
     },
-    { label: 'AI（待开发）', disabled: true, onPress: () => {} },
+  ];
+
+  const aiActions: AiAction[] = [
+    ...menuScenes.map(scene => ({
+      key: scene.id,
+      label: scene.name,
+      onPress: () => handleAiAction(scene.id),
+    })),
+    {
+      key: 'summary',
+      label: '摘要',
+      active: summaryOpen,
+      onPress: () => setSummaryOpen(current => !current),
+    },
   ];
 
   return (
@@ -316,11 +499,52 @@ export function ChapterEditorScreen() {
         </Pressable>
       </View>
 
+      {aiActions.length > 0 ? <EditorAiBar actions={aiActions} /> : null}
+
+      {summaryOpen ? (
+        <View style={styles.summaryPanel}>
+          <View style={styles.summaryHeaderRow}>
+            <Text style={styles.summaryLabel}>摘要</Text>
+            <Text style={styles.summaryHint}>
+              {summary ? (summaryAt ? relativeTime(summaryAt) : '') : '未生成'}
+            </Text>
+          </View>
+          {summary ? (
+            <ScrollView style={styles.summaryScroll} nestedScrollEnabled>
+              <Text style={styles.summaryText} selectable>
+                {summary}
+              </Text>
+            </ScrollView>
+          ) : summaryGenerating ? (
+            <GeneratingIndicator label="正在生成摘要" />
+          ) : (
+            <Text style={styles.summaryPlaceholder}>还没有摘要，点下方按钮生成。</Text>
+          )}
+          <View style={styles.summaryActions}>
+            {summary ? (
+              <Pressable onPress={handleClearSummary} hitSlop={6}>
+                <Text style={[styles.summaryAction, styles.summaryDanger]}>清空</Text>
+              </Pressable>
+            ) : null}
+            <Pressable onPress={handleGenerateSummary} disabled={summaryGenerating} hitSlop={6}>
+              <Text
+                style={[
+                  styles.summaryAction,
+                  summaryGenerating && styles.summaryActionDisabled,
+                ]}>
+                {summaryGenerating ? '生成中…' : summary ? '重新生成' : '生成摘要'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
       <TextInput
         ref={editorRef}
         style={styles.editor}
         value={text}
         onChangeText={handleChangeText}
+        onSelectionChange={handleSelectionChange}
         onBlur={persist}
         placeholder="开始写作…"
         placeholderTextColor={colors.textMuted}
@@ -331,10 +555,15 @@ export function ChapterEditorScreen() {
         scrollEnabled
       />
 
-      <View style={[styles.summaryBar, { paddingBottom: insets.bottom + spacing.md }]}>
-        <Text style={styles.summaryLabel}>摘要</Text>
-        <Text style={styles.summaryHint}>未生成 · 后续版本开放</Text>
-      </View>
+      <PolishPopover
+        visible={polish !== null}
+        bookId={bookId ?? ''}
+        chapterId={chapterId}
+        sceneId={polish?.sceneId ?? null}
+        selection={polish?.selection ?? ''}
+        onClose={() => setPolish(null)}
+        onAdopt={handlePolishAdopt}
+      />
 
       <ActionSheet
         visible={menuOpen}
@@ -412,14 +641,19 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     lineHeight: 26,
   },
-  summaryBar: {
+  summaryPanel: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
+  },
+  summaryHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
   },
   summaryLabel: {
     color: colors.text,
@@ -429,5 +663,33 @@ const styles = StyleSheet.create({
   summaryHint: {
     color: colors.textMuted,
     fontSize: fontSize.xs,
+  },
+  summaryScroll: {
+    maxHeight: 160,
+  },
+  summaryPlaceholder: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+  },
+  summaryText: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    lineHeight: 20,
+  },
+  summaryActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.lg,
+  },
+  summaryAction: {
+    color: colors.accent,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  summaryActionDisabled: {
+    opacity: 0.5,
+  },
+  summaryDanger: {
+    color: colors.danger,
   },
 });

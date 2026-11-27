@@ -7,7 +7,6 @@ import {
   type ComponentRef,
 } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -18,6 +17,7 @@ import {
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { CategorySwitcher } from '../../components/CategorySwitcher';
@@ -25,6 +25,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
+import { useToast } from '../../components/Toast';
 import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
@@ -55,7 +56,7 @@ import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
 import { parseRelations, serializeRelations } from '../../lib/relations';
-import type { LoreStackParamList } from '../../nav/types';
+import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import { DocumentEditor } from './DocumentEditor';
@@ -73,6 +74,7 @@ export function CategoryListScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
@@ -303,13 +305,12 @@ export function CategoryListScreen() {
       setRenaming(null);
       await load();
       if (result.refCount > 0 || result.relationCount > 0) {
-        Alert.alert(
-          '已更新关联',
+        toast.success(
           `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
         );
       }
     },
-    [renaming, load],
+    [renaming, load, toast],
   );
 
   const handleDelete = useCallback(async () => {
@@ -324,9 +325,9 @@ export function CategoryListScreen() {
     setDeleting(null);
     await load();
     if (result.affected > 0) {
-      Alert.alert('已删除', `${result.affected} 处引用已转为纯文本名称。`);
+      toast.success(`已删除，${result.affected} 处引用已转为纯文本名称。`);
     }
-  }, [deleting, load]);
+  }, [deleting, load, toast]);
 
   const handleRelationChange = useCallback(
     (text: string) => {
@@ -405,8 +406,16 @@ export function CategoryListScreen() {
     },
     {
       key: 'ai',
-      label: 'AI 生成（即将开放）',
-      onPress: () => Alert.alert('即将开放', 'AI 生成卡片将在后续版本提供。'),
+      label: category?.scene_id ? 'AI 生成' : 'AI 生成（未配置场景）',
+      disabled: !category?.scene_id,
+      onPress: () => {
+        if (!category?.scene_id) {
+          return;
+        }
+        navigation
+          .getParent<BottomTabNavigationProp<TabParamList>>()
+          ?.navigate('Ai', { sceneId: category.scene_id });
+      },
     },
   ];
 
@@ -562,8 +571,6 @@ export function CategoryListScreen() {
             <EmptyState
               title={items.length === 0 ? '还没有卡片' : '没有匹配的卡片'}
               body={items.length === 0 ? '点击右上角 ＋ 新建一张卡片。' : '换个关键词试试。'}
-              primaryLabel={items.length === 0 ? '新建卡片' : undefined}
-              onPrimary={items.length === 0 ? handleAdd : undefined}
             />
           ) : (
             <FlatList

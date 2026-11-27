@@ -1,0 +1,161 @@
+Invalid Java installation found at 'C:\Users\11358\.jdks\corretto-11.0.23' (IntelliJ) auto-detected. It will be re-checked in the next build. This might have performance impact if it keeps failing. Run the 'javaToolchains' task for more details.
+> Task :gradle-plugin:settings-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:shared:compileJava NO-SOURCE
+> Task :gradle-plugin:shared:processResources NO-SOURCE
+> Task :gradle-plugin:shared:classes UP-TO-DATE
+> Task :gradle-plugin:shared:jar UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:settings-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:jar UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:react-native-gradle-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:react-native-gradle-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:jar UP-TO-DATE
+
+> Configure project :app
+WARNING: The option setting 'android.builtInKotlin=false' is deprecated.
+The current default is 'true'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+WARNING: The option setting 'android.newDsl=false' is deprecated.
+The current default is 'true'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+WARNING: API 'applicationVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling applicationVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+WARNING: API 'testVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling testVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+WARNING: API 'unitTestVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling unitTestVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+
+> Configure project :op-engineering_op-sqlite
+WARNING: API 'libraryVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling libraryVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+
+> Task :app:generateAutolinkingNewArchitectureFiles UP-TO-DATE
+> Task :app:generateAutolinkingPackageList UP-TO-DATE
+> Task :app:generateCodegenSchemaFromJavaScript SKIPPED
+> Task :app:generateCodegenArtifactsFromSchema SKIPPED
+> Task :app:generateReactNativeEntryPoint UP-TO-DATE
+> Task :op-engineering_op-sqlite:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :op-engineering_op-sqlite:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :op-engineering_op-sqlite:prepareHeaders UP-TO-DATE
+> Task :op-engineering_op-sqlite:preBuild UP-TO-DATE
+> Task :react-native-documents_picker:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-documents_picker:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-documents_picker:preBuild UP-TO-DATE
+> Task :react-native-file-access:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-file-access:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-file-access:preBuild UP-TO-DATE
+> Task :react-native-gesture-handler:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-gesture-handler:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-gesture-handler:preBuild UP-TO-DATE
+> Task :react-native-reanimated:assertMinimalReactNativeVersionTask
+> Task :react-native-reanimated:assertWorkletsVersionTask
+> Task :react-native-reanimated:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-reanimated:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-reanimated:prepareReanimatedHeadersForPrefabs UP-TO-DATE
+> Task :react-native-reanimated:preBuild
+> Task :react-native-safe-area-context:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-safe-area-context:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-safe-area-context:preBuild UP-TO-DATE
+> Task :react-native-screens:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-screens:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-screens:preBuild UP-TO-DATE
+> Task :react-native-share:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-share:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-share:preBuild UP-TO-DATE
+> Task :react-native-svg:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-svg:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-svg:preBuild UP-TO-DATE
+> Task :react-native-worklets:assertMinimalReactNativeVersionTask
+> Task :react-native-worklets:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-worklets:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-worklets:prepareWorkletsHeadersForPrefabs UP-TO-DATE
+> Task :react-native-worklets:preBuild
+> Task :app:preBuild
+> Task :app:preReleaseBuild
+> Task :op-engineering_op-sqlite:preReleaseBuild UP-TO-DATE
+> Task :op-engineering_op-sqlite:configureCMakeRelWithDebInfo[arm64-v8a]
+> Task :op-engineering_op-sqlite:configureCMakeRelWithDebInfo[armeabi-v7a]
+> Task :op-engineering_op-sqlite:configureCMakeRelWithDebInfo[x86]
+> Task :op-engineering_op-sqlite:configureCMakeRelWithDebInfo[x86_64]
+> Task :op-engineering_op-sqlite:generateJsonModelRelease
+> Task :op-engineering_op-sqlite:prefabReleaseConfigurePackage UP-TO-DATE
+> Task :react-native-reanimated:preReleaseBuild
+> Task :react-native-worklets:preReleaseBuild
+> Task :react-native-worklets:configureCMakeRelWithDebInfo[arm64-v8a]
+
+> Task :react-native-worklets:buildCMakeRelWithDebInfo[arm64-v8a][worklets]
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.arm64-v8a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\arm64-v8a\libreactnative.so' failed. Doing a slower copy instead.
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.arm64-v8a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\arm64-v8a\libreactnative.so' failed. Doing a slower copy instead.
+
+> Task :react-native-worklets:configureCMakeRelWithDebInfo[armeabi-v7a]
+
+> Task :react-native-worklets:buildCMakeRelWithDebInfo[armeabi-v7a][worklets]
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.armeabi-v7a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\armeabi-v7a\libreactnative.so' failed. Doing a slower copy instead.
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.armeabi-v7a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\armeabi-v7a\libreactnative.so' failed. Doing a slower copy instead.
+
+> Task :react-native-worklets:configureCMakeRelWithDebInfo[x86]
+
+> Task :react-native-worklets:buildCMakeRelWithDebInfo[x86][worklets]
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.x86\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\x86\libreactnative.so' failed. Doing a slower copy instead.
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.x86\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\x86\libreactnative.so' failed. Doing a slower copy instead.
+
+> Task :react-native-worklets:configureCMakeRelWithDebInfo[x86_64]
+
+> Task :react-native-worklets:buildCMakeRelWithDebInfo[x86_64][worklets]
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.x86_64\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\x86_64\libreactnative.so' failed. Doing a slower copy instead.
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.x86_64\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-worklets\android\build\intermediates\cxx\RelWithDebInfo\5eqs3zt4\obj\x86_64\libreactnative.so' failed. Doing a slower copy instead.
+
+> Task :react-native-worklets:externalNativeBuildRelease
+> Task :react-native-worklets:generateJsonModelRelease
+> Task :react-native-worklets:prefabReleaseConfigurePackage
+> Task :react-native-reanimated:configureCMakeRelWithDebInfo[arm64-v8a]
+> Task :react-native-reanimated:configureCMakeRelWithDebInfo[armeabi-v7a]
+> Task :react-native-reanimated:configureCMakeRelWithDebInfo[x86]
+> Task :react-native-reanimated:configureCMakeRelWithDebInfo[x86_64]
+> Task :react-native-reanimated:generateJsonModelRelease
+> Task :react-native-reanimated:prefabReleaseConfigurePackage UP-TO-DATE
+> Task :app:configureCMakeRelWithDebInfo[arm64-v8a]
+> Task :op-engineering_op-sqlite:buildCMakeRelWithDebInfo[arm64-v8a]
+> Task :op-engineering_op-sqlite:buildCMakeRelWithDebInfo[armeabi-v7a]
+> Task :op-engineering_op-sqlite:buildCMakeRelWithDebInfo[x86]
+> Task :op-engineering_op-sqlite:buildCMakeRelWithDebInfo[x86_64]
+> Task :op-engineering_op-sqlite:externalNativeBuildRelease
+> Task :op-engineering_op-sqlite:prefabReleasePackage UP-TO-DATE
+> Task :react-native-worklets:prefabReleasePackage UP-TO-DATE
+
+> Task :react-native-reanimated:buildCMakeRelWithDebInfo[arm64-v8a][reanimated]
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.arm64-v8a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-reanimated\android\build\intermediates\cxx\RelWithDebInfo\4x6hi3u4\obj\arm64-v8a\libreactnative.so' failed. Doing a slower copy instead.
+C/C++: Hard link from 'D:\gradle-home\caches\9.4.1\transforms\7e0f1a573794f8bc9f29ec7be0990376\transformed\react-android-0.88.1-release\prefab\modules\reactnative\libs\android.arm64-v8a\libreactnative.so' to 'E:\react-native-app\node_modules\react-native-reanimated\android\build\intermediates\cxx\RelWithDebInfo\4x6hi3u4\obj\arm64-v8a\libreactnative.so' failed. Doing a slower copy instead.

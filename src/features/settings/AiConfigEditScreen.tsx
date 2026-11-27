@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,13 +9,15 @@ import {
   View,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { RouteProp } from '@react-navigation/native';
+import type { NavigationAction, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
+import { ChoiceDialog } from '../../components/ChoiceDialog';
 import { SaveIcon } from '../../components/SaveIcon';
 import { TextField } from '../../components/TextField';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   createConfig,
@@ -130,12 +131,14 @@ export function AiConfigEditScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
+  const toast = useToast();
   const configId = route.params?.configId;
   const isNew = !configId;
 
   const [config, setConfig] = useState<AiConfigRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
   const [usedProviders, setUsedProviders] = useState<Set<ProviderKey>>(new Set());
   const [showKey, setShowKey] = useState(false);
@@ -277,10 +280,10 @@ export function AiConfigEditScreen() {
       allowLeaveRef.current = true;
       navigation.goBack();
     } catch (error) {
-      Alert.alert('保存失败', error instanceof Error ? error.message : '请稍后重试。');
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
       setSaving(false);
     }
-  }, [saving, persist, navigation]);
+  }, [saving, persist, navigation, toast]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -288,26 +291,31 @@ export function AiConfigEditScreen() {
         return;
       }
       event.preventDefault();
-      Alert.alert('放弃修改？', '当前有未保存的更改。', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '直接放弃',
-          style: 'destructive',
-          onPress: () => {
-            allowLeaveRef.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-        {
-          text: '保存并返回',
-          onPress: () => {
-            save().catch(error => console.log('[Moxia] save AI config failed', error));
-          },
-        },
-      ]);
+      setPendingLeave(event.data.action);
     });
     return sub;
-  }, [navigation, isDirty, save]);
+  }, [navigation, isDirty]);
+
+  const leave = useCallback(
+    async (saveFirst: boolean) => {
+      const action = pendingLeave;
+      setPendingLeave(null);
+      if (!action) {
+        return;
+      }
+      if (saveFirst) {
+        try {
+          await persist();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。');
+          return;
+        }
+      }
+      allowLeaveRef.current = true;
+      navigation.dispatch(action);
+    },
+    [pendingLeave, persist, navigation, toast],
+  );
 
   const requestConfig = useCallback(() => {
     const current = formRef.current;
@@ -353,14 +361,14 @@ export function AiConfigEditScreen() {
   const handleRefreshModels = useCallback(async () => {
     const current = formRef.current;
     if (!normalizeBaseUrl(current.baseUrl)) {
-      Alert.alert('无法刷新', '请先填写 Base URL。');
+      toast.info('请先填写 Base URL。');
       return;
     }
     setRefreshing(true);
     try {
       const ids = await listModels(requestConfig());
       if (ids.length === 0) {
-        Alert.alert('没有可用模型', '接口未返回模型，可手动添加。');
+        toast.info('接口未返回模型，可手动添加。');
         return;
       }
       const merged = nonEmptyModels([...current.models, ...ids]);
@@ -371,11 +379,11 @@ export function AiConfigEditScreen() {
       formRef.current = next;
       setForm(next);
     } catch (error) {
-      Alert.alert('拉取失败', error instanceof Error ? error.message : '可手动添加模型。');
+      toast.error(error instanceof Error ? error.message : '可手动添加模型。');
     } finally {
       setRefreshing(false);
     }
-  }, [requestConfig]);
+  }, [requestConfig, toast]);
 
   const handleSelectProvider = useCallback((key: ProviderKey) => {
     setProviderSheet(false);
@@ -670,6 +678,34 @@ export function AiConfigEditScreen() {
         title="选择厂商"
         items={providerItems}
         onClose={() => setProviderSheet(false)}
+      />
+
+      <ChoiceDialog
+        visible={pendingLeave !== null}
+        title="尚未保存"
+        message="当前有未保存的更改。"
+        onCancel={() => setPendingLeave(null)}
+        actions={[
+          { label: '取消', onPress: () => setPendingLeave(null) },
+          {
+            label: '直接返回',
+            variant: 'danger',
+            onPress: () => {
+              leave(false).catch(error =>
+                console.log('[Moxia] leave AI config failed', error),
+              );
+            },
+          },
+          {
+            label: '保存并返回',
+            variant: 'primary',
+            onPress: () => {
+              leave(true).catch(error =>
+                console.log('[Moxia] leave AI config failed', error),
+              );
+            },
+          },
+        ]}
       />
     </View>
   );

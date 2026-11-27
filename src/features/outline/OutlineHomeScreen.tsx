@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   ScrollView,
@@ -19,6 +18,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { PromptDialog } from '../../components/PromptDialog';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   countCardsByCategory,
@@ -44,6 +44,7 @@ export function OutlineHomeScreen() {
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -179,13 +180,12 @@ export function OutlineHomeScreen() {
       setRenaming(null);
       await loadItems(activeCategoryId);
       if (result.refCount > 0 || result.relationCount > 0) {
-        Alert.alert(
-          '已更新关联',
+        toast.success(
           `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
         );
       }
     },
-    [renaming, activeCategoryId, loadItems],
+    [renaming, activeCategoryId, loadItems, toast],
   );
 
   const handleDelete = useCallback(async () => {
@@ -201,9 +201,9 @@ export function OutlineHomeScreen() {
     await loadItems(activeCategoryId);
     await loadCategories();
     if (result.affected > 0) {
-      Alert.alert('已删除', `${result.affected} 处引用已转为纯文本名称。`);
+      toast.success(`已删除，${result.affected} 处引用已转为纯文本名称。`);
     }
-  }, [deleting, activeCategoryId, loadCategories, loadItems]);
+  }, [deleting, activeCategoryId, loadCategories, loadItems, toast]);
 
   const menuItems: ActionSheetItem[] = menuItem
     ? [
@@ -345,15 +345,6 @@ export function OutlineHomeScreen() {
         <EmptyState
           title={items.length === 0 ? '还没有卡片' : '没有匹配的卡片'}
           body={items.length === 0 ? '点击右上角 ＋ 新建一张卡片。' : '换个关键词试试。'}
-          primaryLabel={items.length === 0 ? '新建卡片' : undefined}
-          onPrimary={
-            items.length === 0
-              ? () =>
-                  handleAdd().catch(error =>
-                    console.log('[Moxia] add outline item failed', error),
-                  )
-              : undefined
-          }
         />
       ) : (
         <FlatList

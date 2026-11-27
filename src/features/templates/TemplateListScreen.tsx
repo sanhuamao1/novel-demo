@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -15,6 +14,7 @@ import { BackButton } from '../../components/BackButton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   deleteTemplate,
@@ -51,6 +51,7 @@ export function TemplateListScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
   const { width } = useWindowDimensions();
+  const toast = useToast();
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [templates, setTemplates] = useState<TemplateWithUsage[]>([]);
@@ -94,19 +95,22 @@ export function TemplateListScreen() {
     const ok = await deleteTemplate(db, deleting.id);
     setDeleting(null);
     if (!ok) {
-      Alert.alert('无法删除', '预设模板不可删除，可在下次启动被重建。');
+      toast.info('预设模板不可删除，可在设置里重建。');
       return;
     }
     await load();
-  }, [deleting, load]);
+  }, [deleting, load, toast]);
 
-  const requestDelete = useCallback((template: TemplateWithUsage) => {
-    if (template.is_preset === 1) {
-      Alert.alert('无法删除', '预设模板不可删除，只可编辑内容与名称。');
-      return;
-    }
-    setDeleting(template);
-  }, []);
+  const requestDelete = useCallback(
+    (template: TemplateWithUsage) => {
+      if (template.is_preset === 1) {
+        toast.info('预设模板不可删除，只可编辑内容与名称。');
+        return;
+      }
+      setDeleting(template);
+    },
+    [toast],
+  );
 
   const addItems: PopoverItem[] = [
     { key: 'skeleton', label: '骨架', onPress: () => handleCreate('skeleton') },

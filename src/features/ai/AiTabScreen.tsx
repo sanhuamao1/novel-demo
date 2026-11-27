@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -13,11 +16,15 @@ import {
   type NativeSyntheticEvent,
   type TextInputInstance,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
+import { SendIcon } from '../../components/SendIcon';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
@@ -29,10 +36,17 @@ import {
   setScene,
   setUnread,
 } from '../../db/repos/aiSessions';
-import { listItemTitles } from '../../db/repos/items';
+import { listCategories } from '../../db/repos/categories';
+import { listByCategory, listItemTitles } from '../../db/repos/items';
 import { listAllScenes } from '../../db/repos/scenes';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
-import type { AiConfigRow, AiMessageRow, AiSessionRow, SceneRow } from '../../db/types';
+import type {
+  AiConfigRow,
+  AiMessageRow,
+  AiSessionRow,
+  CategoryRow,
+  SceneRow,
+} from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import {
   getProvider,
@@ -40,7 +54,10 @@ import {
   parseExtra,
   parseModels,
 } from '../../lib/aiProviders';
+import { adoptCards, type ConflictPolicy } from '../../lib/adoptCards';
+import type { AdoptEntry } from '../../components/CardReply';
 import { chooseModel, parseSceneModel } from '../../lib/sceneModel';
+import type { TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
   abort,
@@ -69,18 +86,30 @@ type Anchor = { x: number; y: number; w: number; h: number };
 export function AiTabScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const navigation = useNavigation<BottomTabNavigationProp<TabParamList, 'Ai'>>();
+  const route = useRoute<RouteProp<TabParamList, 'Ai'>>();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
   const inputRef = useRef<TextInputInstance | null>(null);
   const listRef = useRef<FlatList<AiMessageRow>>(null);
   const sceneChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   const modelChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   /** True while the viewport is pinned to the bottom (so new content auto-follows). */
   const stickToBottomRef = useRef(true);
+  const conflictResolveRef = useRef<((policy: ConflictPolicy) => void) | null>(null);
+  const batchPolicyRef = useRef<ConflictPolicy | null>(null);
 
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [scenes, setScenes] = useState<SceneRow[]>([]);
+  const [categories, setCategories] = useState<CategoryRow[]>([]);
+  const [adoptedMessageIds, setAdoptedMessageIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [conflict, setConflict] = useState<{ title: string; categoryName: string } | null>(
+    null,
+  );
   const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -96,14 +125,16 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const [nextConfigs, nextScenes, titles, last] = await Promise.all([
+    const [nextConfigs, nextScenes, nextCategories, titles, last] = await Promise.all([
       listConfigs(db),
       listAllScenes(db, bookId),
+      listCategories(db, bookId),
       listItemTitles(db, bookId),
       getLastUsedModel(db),
     ]);
     setConfigs(nextConfigs);
     setScenes(nextScenes);
+    setCategories(nextCategories);
     setItemNameById(new Map(titles.map(item => [item.id, item.title])));
     setLastUsed(last);
   }, [bookId]);
@@ -114,7 +145,17 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const target = await pickInitialSession(bookId);
+    const presetSceneId = route.params?.sceneId ?? null;
+    let target: AiSessionRow;
+    if (presetSceneId) {
+      target = await openSession(bookId, presetSceneId);
+      if (target.scene_id !== presetSceneId && target.turn_count === 0) {
+        await setScene(db, target.id, presetSceneId);
+        target = { ...target, scene_id: presetSceneId };
+      }
+    } else {
+      target = await pickInitialSession(bookId);
+    }
     const rows = await listMessages(db, target.id);
     setSession(target);
     setMessages(rows);
@@ -124,7 +165,10 @@ export function AiTabScreen() {
     setLoading(false);
     stickToBottomRef.current = true;
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
-  }, [bookId, loadMeta]);
+    if (presetSceneId) {
+      navigation.setParams({ sceneId: undefined });
+    }
+  }, [bookId, loadMeta, route.params?.sceneId, navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -141,6 +185,18 @@ export function AiTabScreen() {
   );
 
   const sessionId = session?.id ?? null;
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const showSub = Keyboard.addListener(showEvent, () => {
+      if (stickToBottomRef.current) {
+        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+      }
+    });
+    return () => {
+      showSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!sessionId) {
@@ -249,9 +305,9 @@ export function AiTabScreen() {
         listRef.current?.scrollToEnd({ animated: true });
       });
     } catch (error) {
-      Alert.alert('无法发送', error instanceof Error ? error.message : '请稍后重试。');
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
     }
-  }, [session, bookId, input, streaming]);
+  }, [session, bookId, input, streaming, toast]);
 
   const handleStop = useCallback(() => {
     if (session) {
@@ -274,9 +330,9 @@ export function AiTabScreen() {
       await setUnread(db, target.id, 0);
       requestAnimationFrame(() => inputRef.current?.focus());
     } catch (error) {
-      Alert.alert('无法新建会话', error instanceof Error ? error.message : '请稍后重试。');
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
     }
-  }, [bookId]);
+  }, [bookId, toast]);
 
   const handleActiveDeleted = useCallback(() => {
     handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
@@ -363,11 +419,11 @@ export function AiTabScreen() {
 
   const openModelPopover = useCallback(() => {
     if (configs.length === 0) {
-      Alert.alert('未配置 AI', '请先在设置 · AI 配置里添加模型。');
+      toast.info('请先在设置 · AI 配置里添加模型。');
       return;
     }
     modelChipRef.current?.measureInWindow((x, y, w, h) => setModelAnchor({ x, y, w, h }));
-  }, [configs.length]);
+  }, [configs.length, toast]);
 
   const sceneItems: PopoverItem[] = [
     {
@@ -380,16 +436,18 @@ export function AiTabScreen() {
         );
       },
     },
-    ...scenes.map(scene => ({
-      key: scene.id,
-      label: scene.name,
-      active: session?.scene_id === scene.id,
-      onPress: () => {
-        handleSceneSelect(scene.id).catch(error =>
-          console.log('[Moxia] scene select failed', error),
-        );
-      },
-    })),
+    ...scenes
+      .filter(scene => scene.type !== 'summary')
+      .map(scene => ({
+        key: scene.id,
+        label: scene.name,
+        active: session?.scene_id === scene.id,
+        onPress: () => {
+          handleSceneSelect(scene.id).catch(error =>
+            console.log('[Moxia] scene select failed', error),
+          );
+        },
+      })),
   ];
 
   const modelItems: PopoverItem[] = useMemo(() => {
@@ -428,6 +486,85 @@ export function AiTabScreen() {
     return items;
   }, [configs, currentConfig?.id, currentModel, handleModelSelect]);
 
+  const askConflict = useCallback((title: string, categoryName: string) => {
+    return new Promise<ConflictPolicy>(resolve => {
+      conflictResolveRef.current = resolve;
+      setConflict({ title, categoryName });
+    });
+  }, []);
+
+  const finishConflict = useCallback((policy: ConflictPolicy, applyAll: boolean) => {
+    if (applyAll) {
+      batchPolicyRef.current = policy;
+    }
+    setConflict(null);
+    const resolve = conflictResolveRef.current;
+    conflictResolveRef.current = null;
+    resolve?.(policy);
+  }, []);
+
+  const handleAdoptCards = useCallback(
+    async (messageId: string, entries: AdoptEntry[]) => {
+      if (!bookId) {
+        return;
+      }
+      try {
+        const db = await getDb();
+        batchPolicyRef.current = null;
+        const items: {
+          categoryId: string;
+          title: string;
+          contentMd: string;
+          policy?: ConflictPolicy;
+        }[] = [];
+        let empty = 0;
+        const planned = new Map<string, Set<string>>();
+
+        for (const entry of entries) {
+          const contentMd = entry.card.contentMd.trim();
+          const category = categories.find(row => row.id === entry.categoryId);
+          if (!contentMd || !category) {
+            empty += 1;
+            continue;
+          }
+          const title = entry.card.title.trim() || '未命名';
+          let policy: ConflictPolicy | undefined;
+          if (category.view === 'card') {
+            const rows = await listByCategory(db, category.id);
+            const taken = new Set(rows.map(row => row.title.trim()));
+            const pending = planned.get(category.id);
+            if (pending) {
+              for (const value of pending) {
+                taken.add(value);
+              }
+            }
+            if (taken.has(title)) {
+              policy = batchPolicyRef.current ?? (await askConflict(title, category.name));
+            }
+            const queued = planned.get(category.id) ?? new Set<string>();
+            queued.add(title);
+            planned.set(category.id, queued);
+          }
+          items.push({ categoryId: entry.categoryId, title, contentMd, policy });
+        }
+
+        const result = await adoptCards(db, { bookId, items });
+        setAdoptedMessageIds(previous => {
+          const next = new Set(previous);
+          next.add(messageId);
+          return next;
+        });
+        await loadMeta();
+        toast.success(
+          `采纳完成：新建 ${result.created} · 覆盖 ${result.overwritten} · 跳过 ${result.skipped + empty}`,
+        );
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '请稍后重试。');
+      }
+    },
+    [bookId, categories, askConflict, loadMeta, toast],
+  );
+
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -445,9 +582,16 @@ export function AiTabScreen() {
         status={item.status}
         metaJson={item.meta_json}
         itemNameById={itemNameById}
+        categories={categories}
+        adopted={adoptedMessageIds.has(item.id)}
+        onAdopt={entries => {
+          handleAdoptCards(item.id, entries).catch(error =>
+            console.log('[Moxia] adopt cards failed', error),
+          );
+        }}
       />
     ),
-    [itemNameById],
+    [itemNameById, categories, adoptedMessageIds, handleAdoptCards],
   );
 
   return (
@@ -471,76 +615,79 @@ export function AiTabScreen() {
         </Pressable>
       </View>
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.accent} />
-        </View>
-      ) : messages.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.emptyTitle}>选一个场景或直接开始对话</Text>
-          <Text style={styles.emptyBody}>发送首条消息后会锁定场景并冻结上下文。</Text>
-        </View>
-      ) : (
-        <FlatList
-          ref={listRef}
-          style={styles.list}
-          data={messages}
-          keyExtractor={item => item.id}
-          renderItem={renderMessage}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          onScroll={handleListScroll}
-          scrollEventThrottle={16}
-        />
-      )}
-
-      <View style={styles.chips}>
-        <Pressable
-          ref={sceneChipRef}
-          onPress={openScenePopover}
-          style={[styles.chip, locked && styles.chipLocked]}>
-          <Text style={styles.chipLabel}>场景</Text>
-          <Text style={styles.chipText} numberOfLines={1}>
-            {sceneLabel}
-          </Text>
-        </Pressable>
-        <Pressable ref={modelChipRef} onPress={openModelPopover} style={styles.chip}>
-          <Text style={styles.chipLabel}>模型</Text>
-          <Text style={styles.chipText} numberOfLines={1}>
-            {configLabel}
-          </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.inputBar}>
-        <TextInput
-          ref={inputRef}
-          style={styles.input}
-          value={input}
-          onChangeText={setInput}
-          placeholder={session?.scene_id ? '描述你想生成的内容…' : '输入消息…'}
-          placeholderTextColor={colors.textMuted}
-          selectionColor={colors.accent}
-          multiline
-          textAlignVertical="top"
-          autoCorrect={false}
-        />
-        {streaming ? (
-          <Pressable onPress={handleStop} style={[styles.sendButton, styles.stopButton]}>
-            <Text style={[styles.sendLabel, styles.stopLabel]}>停止</Text>
-          </Pressable>
+      <KeyboardAvoidingView style={styles.content} behavior="padding">
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={colors.accent} />
+          </View>
+        ) : messages.length === 0 ? (
+          <View style={styles.center}>
+            <Text style={styles.emptyBody}>发送首条消息后会锁定场景并冻结上下文。</Text>
+          </View>
         ) : (
-          <Pressable
-            onPress={() => {
-              handleSend().catch(error => console.log('[Moxia] send failed', error));
-            }}
-            disabled={!input.trim()}
-            style={[styles.sendButton, !input.trim() && styles.sendDisabled]}>
-            <Text style={styles.sendLabel}>发送</Text>
-          </Pressable>
+          <FlatList
+            ref={listRef}
+            style={styles.list}
+            data={messages}
+            keyExtractor={item => item.id}
+            renderItem={renderMessage}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.listContent}
+            onScroll={handleListScroll}
+            scrollEventThrottle={16}
+          />
         )}
-      </View>
+
+        <View style={styles.chips}>
+          <Pressable
+            ref={sceneChipRef}
+            onPress={openScenePopover}
+            style={[styles.chip, locked && styles.chipLocked]}>
+            <Text style={styles.chipLabel}>场景</Text>
+            <Text style={styles.chipText} numberOfLines={1}>
+              {sceneLabel}
+            </Text>
+          </Pressable>
+          <Pressable ref={modelChipRef} onPress={openModelPopover} style={styles.chip}>
+            <Text style={styles.chipLabel}>模型</Text>
+            <Text style={styles.chipText} numberOfLines={1}>
+              {configLabel}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.inputBar}>
+          <TextInput
+            ref={inputRef}
+            style={styles.input}
+            value={input}
+            onChangeText={setInput}
+            placeholder={session?.scene_id ? '描述你想生成的内容…' : '输入消息…'}
+            placeholderTextColor={colors.textMuted}
+            selectionColor={colors.accent}
+            multiline
+            textAlignVertical="top"
+            autoCorrect={false}
+          />
+          {streaming ? (
+            <Pressable onPress={handleStop} style={[styles.sendButton, styles.stopButton]}>
+              <Text style={[styles.sendLabel, styles.stopLabel]}>停止</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => {
+                handleSend().catch(error => console.log('[Moxia] send failed', error));
+              }}
+              disabled={!input.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="发送"
+              style={[styles.sendButton, styles.sendIconButton, !input.trim() && styles.sendDisabled]}>
+              <SendIcon color={colors.onAccent} size={20} />
+            </Pressable>
+          )}
+        </View>
+      </KeyboardAvoidingView>
 
       <Popover
         visible={sceneAnchor !== null}
@@ -582,6 +729,36 @@ export function AiTabScreen() {
         onActiveDeleted={handleActiveDeleted}
         onClose={() => setSwitcher(false)}
       />
+
+      <Modal
+        visible={conflict !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => finishConflict('skip', false)}>
+        <Pressable
+          style={styles.conflictBackdrop}
+          onPress={() => finishConflict('skip', false)}>
+          <Pressable style={styles.conflictSheet} onPress={() => {}}>
+            <Text style={styles.conflictTitle}>「{conflict?.title ?? ''}」已存在</Text>
+            <Text style={styles.conflictBody}>分类：{conflict?.categoryName ?? ''}</Text>
+            {[
+              { label: '覆盖', policy: 'overwrite' as ConflictPolicy, all: false },
+              { label: '另存为新卡片', policy: 'copy' as ConflictPolicy, all: false },
+              { label: '跳过', policy: 'skip' as ConflictPolicy, all: false },
+              { label: '全部覆盖', policy: 'overwrite' as ConflictPolicy, all: true },
+              { label: '全部另存为新卡片', policy: 'copy' as ConflictPolicy, all: true },
+              { label: '全部跳过', policy: 'skip' as ConflictPolicy, all: true },
+            ].map(option => (
+              <Pressable
+                key={option.label}
+                onPress={() => finishConflict(option.policy, option.all)}
+                style={({ pressed }) => [styles.conflictOption, pressed && styles.conflictPressed]}>
+                <Text style={styles.conflictOptionText}>{option.label}</Text>
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -597,6 +774,9 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
+  },
+  content: {
+    flex: 1,
   },
   titleWrap: {
     flex: 1,
@@ -665,18 +845,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
   },
-  emptyTitle: {
-    color: colors.text,
-    fontSize: fontSize.lg,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
   emptyBody: {
     color: colors.textMuted,
     fontSize: fontSize.sm,
     lineHeight: 20,
     textAlign: 'center',
-    marginTop: spacing.sm,
   },
   listContent: {
     paddingHorizontal: spacing.lg,
@@ -715,6 +888,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.accent,
   },
+  sendIconButton: {
+    width: 42,
+    paddingHorizontal: 0,
+    borderRadius: radius.md,
+  },
   stopButton: {
     backgroundColor: colors.surfaceAlt,
   },
@@ -728,5 +906,43 @@ const styles = StyleSheet.create({
   },
   stopLabel: {
     color: colors.text,
+  },
+  conflictBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  conflictSheet: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.sm,
+  },
+  conflictTitle: {
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+  },
+  conflictBody: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  conflictOption: {
+    paddingVertical: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    alignItems: 'center',
+  },
+  conflictPressed: {
+    opacity: 0.6,
+  },
+  conflictOptionText: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '600',
   },
 });

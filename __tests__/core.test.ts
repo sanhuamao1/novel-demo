@@ -31,7 +31,7 @@ describe('seed counts', () => {
       prompts: 4,
       outputs: 2,
       templates: 15,
-      scenes: 2,
+      scenes: 3,
     });
   });
 });

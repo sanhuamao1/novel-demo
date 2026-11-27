@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +18,7 @@ import { CategoryIcon } from '../../components/CategoryIcon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { IconPicker } from '../../components/IconPicker';
 import { TextField } from '../../components/TextField';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   countCardsByCategory,
@@ -65,6 +65,7 @@ export function CategoryEditScreen() {
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
   const categoryId = route.params?.categoryId;
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
@@ -142,7 +143,7 @@ export function CategoryEditScreen() {
   const handleSave = useCallback(async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      Alert.alert('请填写名称', '分类名称不能为空。');
+      toast.info('分类名称不能为空。');
       return;
     }
     if (!bookId || saving) {
@@ -151,7 +152,7 @@ export function CategoryEditScreen() {
 
     // Guard card → document conversion with more than one card.
     if (category && category.view === 'card' && view === 'document' && cardCount > 1) {
-      Alert.alert('无法切换视图', `该分类已有 ${cardCount} 张卡片，不能改为单篇文档。`);
+      toast.info(`该分类已有 ${cardCount} 张卡片，不能改为单篇文档。`);
       return;
     }
 
@@ -184,7 +185,7 @@ export function CategoryEditScreen() {
       navigation.goBack();
     } catch (error) {
       console.log('[Moxia] save category failed', error);
-      Alert.alert('保存失败', '请稍后重试。');
+      toast.error('保存失败，请稍后重试。');
     } finally {
       setSaving(false);
     }
@@ -204,6 +205,7 @@ export function CategoryEditScreen() {
     relDesc,
     cardTemplateId,
     navigation,
+    toast,
   ]);
 
   const handleDelete = useCallback(async () => {

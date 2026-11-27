@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import {
-  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookTitle } from '../../components/BookTitle';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { listCategories } from '../../db/repos/categories';
@@ -44,6 +44,7 @@ export function SettingsHomeScreen() {
   const navigation = useNavigation<Nav>();
   const rootNavigation = useNavigation<RootNav>();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
 
   const [sceneCount, setSceneCount] = useState(0);
   const [templateCount, setTemplateCount] = useState(0);
@@ -70,9 +71,12 @@ export function SettingsHomeScreen() {
     }, [load]),
   );
 
-  const comingSoon = useCallback((title: string) => {
-    Alert.alert('即将开放', `${title}将在后续版本提供。`);
-  }, []);
+  const comingSoon = useCallback(
+    (title: string) => {
+      toast.info(`${title} 将在后续版本提供。`);
+    },
+    [toast],
+  );
 
   const itemWidth = (width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
 

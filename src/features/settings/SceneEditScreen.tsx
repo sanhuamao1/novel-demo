@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -15,11 +14,12 @@ import {
   type TextInputSelectionChangeEvent,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { RouteProp } from '@react-navigation/native';
+import type { NavigationAction, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
+import { ChoiceDialog } from '../../components/ChoiceDialog';
 import { MarkdownBlock } from '../../components/MarkdownView';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
 import { Popover, type PopoverItem } from '../../components/Popover';
@@ -28,6 +28,7 @@ import { RefPicker, type RefPickerSelection } from '../../components/RefPicker';
 import { RefPopover } from '../../components/RefPopover';
 import { SaveIcon } from '../../components/SaveIcon';
 import { TextField } from '../../components/TextField';
+import { useToast } from '../../components/Toast';
 import { buildSystemFromPrompt } from '../../ai/contextBuilder';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
@@ -99,12 +100,14 @@ export function SceneEditScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
   const sceneId = route.params?.sceneId;
   const isNew = !sceneId;
 
   const [scene, setScene] = useState<SceneRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
   const [tab, setTab] = useState<TabKey>('basic');
   const [mode, setMode] = useState<Mode>('source');
 
@@ -323,10 +326,10 @@ export function SceneEditScreen() {
       allowLeaveRef.current = true;
       navigation.goBack();
     } catch (error) {
-      Alert.alert('保存失败', error instanceof Error ? error.message : '请稍后重试。');
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
       setSaving(false);
     }
-  }, [saving, persist, navigation]);
+  }, [saving, persist, navigation, toast]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -334,26 +337,31 @@ export function SceneEditScreen() {
         return;
       }
       event.preventDefault();
-      Alert.alert('放弃修改？', '当前场景有未保存的更改。', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '直接放弃',
-          style: 'destructive',
-          onPress: () => {
-            allowLeaveRef.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-        {
-          text: '保存并返回',
-          onPress: () => {
-            save().catch(error => console.log('[Moxia] save scene failed', error));
-          },
-        },
-      ]);
+      setPendingLeave(event.data.action);
     });
     return sub;
-  }, [navigation, isDirty, save]);
+  }, [navigation, isDirty]);
+
+  const leave = useCallback(
+    async (saveFirst: boolean) => {
+      const action = pendingLeave;
+      setPendingLeave(null);
+      if (!action) {
+        return;
+      }
+      if (saveFirst) {
+        try {
+          await persist();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。');
+          return;
+        }
+      }
+      allowLeaveRef.current = true;
+      navigation.dispatch(action);
+    },
+    [pendingLeave, persist, navigation, toast],
+  );
 
   const refs = useMemo(() => findRefs(systemPrompt), [systemPrompt]);
   const uniqueRefs = useMemo(() => {
@@ -910,6 +918,30 @@ export function SceneEditScreen() {
         content={popover?.content ?? ''}
         itemNameById={nameById}
         onClose={() => setPopover(null)}
+      />
+
+      <ChoiceDialog
+        visible={pendingLeave !== null}
+        title="尚未保存"
+        message="当前场景有未保存的更改。"
+        onCancel={() => setPendingLeave(null)}
+        actions={[
+          { label: '取消', onPress: () => setPendingLeave(null) },
+          {
+            label: '直接返回',
+            variant: 'danger',
+            onPress: () => {
+              leave(false).catch(error => console.log('[Moxia] leave scene failed', error));
+            },
+          },
+          {
+            label: '保存并返回',
+            variant: 'primary',
+            onPress: () => {
+              leave(true).catch(error => console.log('[Moxia] leave scene failed', error));
+            },
+          },
+        ]}
       />
     </View>
   );

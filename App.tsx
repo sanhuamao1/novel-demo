@@ -9,6 +9,7 @@ import { StatusBar, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BootGate } from './src/components/BootGate';
+import { ToastProvider } from './src/components/Toast';
 import { RootNavigator } from './src/nav/RootNavigator';
 import { CurrentBookProvider } from './src/state/CurrentBookContext';
 import { colors } from './src/theme/tokens';
@@ -32,9 +33,11 @@ function App() {
         <StatusBar barStyle="light-content" />
         <BootGate>
           <CurrentBookProvider>
-            <NavigationContainer theme={navigationTheme}>
-              <RootNavigator />
-            </NavigationContainer>
+            <ToastProvider>
+              <NavigationContainer theme={navigationTheme}>
+                <RootNavigator />
+              </NavigationContainer>
+            </ToastProvider>
           </CurrentBookProvider>
         </BootGate>
       </SafeAreaProvider>

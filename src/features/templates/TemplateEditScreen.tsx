@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
@@ -11,11 +10,13 @@ import {
 } from 'react-native';
 import type { TextInputInstance, TextInputSelectionChangeEvent } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { RouteProp } from '@react-navigation/native';
+import type { NavigationAction, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
+import { ChoiceDialog } from '../../components/ChoiceDialog';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   createTemplate,
@@ -41,6 +42,7 @@ export function TemplateEditScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { templateId, kind } = route.params;
   const isNew = !templateId;
 
@@ -59,6 +61,7 @@ export function TemplateEditScreen() {
   const [content, setContent] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
 
   const nameRef = useRef(defaultName);
   const contentRef = useRef('');
@@ -135,10 +138,10 @@ export function TemplateEditScreen() {
       navigation.goBack();
     } catch (error) {
       console.log('[Moxia] save template failed', error);
-      Alert.alert('保存失败', '请稍后重试。');
+      toast.error('保存失败，请稍后重试。');
       setSaving(false);
     }
-  }, [saving, persist, navigation]);
+  }, [saving, persist, navigation, toast]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -146,28 +149,32 @@ export function TemplateEditScreen() {
         return;
       }
       event.preventDefault();
-      Alert.alert('放弃修改？', '当前模板有未保存的更改。', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '直接放弃',
-          style: 'destructive',
-          onPress: () => {
-            allowLeaveRef.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-        {
-          text: '保存并返回',
-          onPress: async () => {
-            await persist();
-            allowLeaveRef.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-      ]);
+      setPendingLeave(event.data.action);
     });
     return sub;
-  }, [navigation, isDirty, persist]);
+  }, [navigation, isDirty]);
+
+  const leave = useCallback(
+    async (saveFirst: boolean) => {
+      const action = pendingLeave;
+      setPendingLeave(null);
+      if (!action) {
+        return;
+      }
+      if (saveFirst) {
+        try {
+          await persist();
+        } catch (error) {
+          console.log('[Moxia] save template before leave failed', error);
+          toast.error('保存失败，请稍后重试。');
+          return;
+        }
+      }
+      allowLeaveRef.current = true;
+      navigation.dispatch(action);
+    },
+    [pendingLeave, persist, navigation, toast],
+  );
 
   const handleChangeName = useCallback((value: string) => {
     nameRef.current = value;
@@ -298,6 +305,34 @@ export function TemplateEditScreen() {
           onOrdered={handleOrdered}
         />
       </KeyboardAvoidingView>
+
+      <ChoiceDialog
+        visible={pendingLeave !== null}
+        title="尚未保存"
+        message="当前模板有未保存的更改。"
+        onCancel={() => setPendingLeave(null)}
+        actions={[
+          { label: '取消', onPress: () => setPendingLeave(null) },
+          {
+            label: '直接返回',
+            variant: 'danger',
+            onPress: () => {
+              leave(false).catch(error =>
+                console.log('[Moxia] leave template failed', error),
+              );
+            },
+          },
+          {
+            label: '保存并返回',
+            variant: 'primary',
+            onPress: () => {
+              leave(true).catch(error =>
+                console.log('[Moxia] leave template failed', error),
+              );
+            },
+          },
+        ]}
+      />
     </View>
   );
 }

@@ -32,6 +32,7 @@ const TYPE_LABEL: Record<SceneRow['type'], string> = {
   menu: '菜单',
   card_gen: '卡片',
   book_idea: '灵感起书',
+  summary: '摘要',
   chat: '',
 };
 
@@ -123,6 +124,16 @@ export function SceneListScreen() {
     [scenes],
   );
   const globalScenes = useMemo(() => scenes.filter(scene => scene.book_id === null), [scenes]);
+  /** Scenes that can be toggled as menu (AI-bar) actions: menu + plain chat. */
+  const menuSelectable = useMemo(
+    () => scenes.filter(scene => scene.type === 'menu' || scene.type === 'chat'),
+    [scenes],
+  );
+  /** Generator scenes selectable for a category (exclude summary/book idea). */
+  const cardGeneratorScenes = useMemo(
+    () => scenes.filter(scene => scene.type !== 'summary' && scene.type !== 'book_idea'),
+    [scenes],
+  );
 
   const run = useCallback(
     (action: () => Promise<void>) => {
@@ -189,7 +200,7 @@ export function SceneListScreen() {
 
   const categoryItems: ActionSheetItem[] = [
     { label: '未设置', onPress: () => chooseCategoryScene(null) },
-    ...scenes.map(scene => ({
+    ...cardGeneratorScenes.map(scene => ({
       label: scene.name,
       onPress: () => chooseCategoryScene(scene.id),
     })),
@@ -197,10 +208,12 @@ export function SceneListScreen() {
 
   const bookIdeaItems: ActionSheetItem[] = [
     { label: '未设置', onPress: () => chooseBookIdea(null) },
-    ...globalScenes.map(scene => ({
-      label: scene.name,
-      onPress: () => chooseBookIdea(scene.id),
-    })),
+    ...globalScenes
+      .filter(scene => scene.type !== 'summary')
+      .map(scene => ({
+        label: scene.name,
+        onPress: () => chooseBookIdea(scene.id),
+      })),
   ];
 
   if (!bookId) {
@@ -296,8 +309,8 @@ export function SceneListScreen() {
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
           showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionTitle}>菜单（选中文字时出现）</Text>
-          {scenes.map(scene => {
+          <Text style={styles.sectionTitle}>AI 行（选中文字时出现）</Text>
+          {menuSelectable.map(scene => {
             const checked = menuIds.includes(scene.id);
             return (
               <Pressable

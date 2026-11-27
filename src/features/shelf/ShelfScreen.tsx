@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -9,13 +8,16 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Svg, { Line } from 'react-native-svg';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { EmptyState } from '../../components/EmptyState';
+import { ChevronIcon } from '../../components/CopyIcon';
 import { PromptDialog } from '../../components/PromptDialog';
+import { useToast } from '../../components/Toast';
+import { AiIcon } from '../../nav/TabIcons';
 import { getDb } from '../../db/db';
 import { deleteBook, listBooks, renameBook } from '../../db/repos/books';
 import type { BookWithStats } from '../../db/types';
@@ -28,6 +30,16 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<RootStackParamList, 'Shelf'>;
 
 const COVER_COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#ef4444'];
+
+/** Simple plus glyph for the empty-shelf "手动新建" card. */
+function PlusGlyph({ color, size = 20 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
 
 function coverColor(seed: string): string {
   let sum = 0;
@@ -42,6 +54,7 @@ export function ShelfScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId: currentBookId, selectBook } = useCurrentBook();
+  const toast = useToast();
 
   const [books, setBooks] = useState<BookWithStats[]>([]);
   const [loading, setLoading] = useState(true);
@@ -111,7 +124,7 @@ export function ShelfScreen() {
         { label: '重命名', onPress: () => setRenaming(menuBook) },
         {
           label: '导出本书',
-          onPress: () => Alert.alert('即将开放', '导出功能将在后续版本提供。'),
+          onPress: () => toast.info('导出功能将在后续版本提供。'),
         },
         { label: '删除', onPress: () => setDeleting(menuBook), destructive: true },
       ]
@@ -136,27 +149,30 @@ export function ShelfScreen() {
     </Pressable>
   );
 
-  const footer = (
-    <View style={[styles.footerRow, { width: cardWidth * 2 + spacing.md }]}>
-      <Pressable
-        onPress={() => Alert.alert('即将开放', 'AI 帮我起书将在后续版本提供。')}
-        style={({ pressed }) => [styles.endCard, styles.endCardDisabled, pressed && styles.cardPressed]}>
-        <Text style={styles.endCardGlyph}>✦</Text>
-        <Text style={styles.endCardTitleMuted}>AI 帮我起书</Text>
-      </Pressable>
-      <Pressable
-        onPress={() => navigation.navigate('BookForm')}
-        style={({ pressed }) => [styles.endCard, pressed && styles.cardPressed]}>
-        <Text style={styles.endCardGlyph}>＋</Text>
-        <Text style={styles.endCardTitle}>新建作品</Text>
-      </Pressable>
-    </View>
-  );
-
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.lg }]}>
       <View style={styles.header}>
         <Text style={styles.title}>书架</Text>
+        {books.length > 0 ? (
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="AI 起书"
+              style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+              <AiIcon color={colors.accent} size={20} />
+            </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('BookForm')}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="新建作品"
+              style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+              <PlusGlyph color={colors.accent} size={20} />
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       {loading ? (
@@ -164,14 +180,33 @@ export function ShelfScreen() {
           <ActivityIndicator size="large" color={colors.accent} />
         </View>
       ) : books.length === 0 ? (
-        <EmptyState
-          title="还没有作品，从第一本开始"
-          body="手动新建一本书，或让 AI 帮你一起构思。"
-          primaryLabel="手动新建"
-          onPrimary={() => navigation.navigate('BookForm')}
-          secondaryLabel="AI 帮我起书"
-          onSecondary={() => Alert.alert('即将开放', 'AI 帮我起书将在后续版本提供。')}
-        />
+        <View style={styles.emptyActions}>
+          <Pressable
+            onPress={() => navigation.navigate('BookForm')}
+            style={({ pressed }) => [styles.emptyCard, pressed && styles.cardPressed]}>
+            <View style={[styles.emptyIconWrap, styles.emptyIconPrimary]}>
+              <PlusGlyph color={colors.onAccent} size={20} />
+            </View>
+            <View style={styles.emptyCardText}>
+              <Text style={styles.emptyCardTitle}>手动新建</Text>
+              <Text style={styles.emptyCardSub}>从空白开始写一本书</Text>
+            </View>
+            <ChevronIcon color={colors.textMuted} size={18} open={false} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
+            style={({ pressed }) => [styles.emptyCard, pressed && styles.cardPressed]}>
+            <View style={[styles.emptyIconWrap, styles.emptyIconSecondary]}>
+              <AiIcon color={colors.accent} size={18} />
+            </View>
+            <View style={styles.emptyCardText}>
+              <Text style={styles.emptyCardTitle}>AI 起书</Text>
+              <Text style={styles.emptyCardSub}>对话构思，一键生成设定</Text>
+            </View>
+            <ChevronIcon color={colors.textMuted} size={18} open={false} />
+          </Pressable>
+        </View>
       ) : (
         <FlatList
           data={books}
@@ -180,7 +215,6 @@ export function ShelfScreen() {
           numColumns={2}
           columnWrapperStyle={styles.row}
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
-          ListFooterComponent={footer}
           showsVerticalScrollIndicator={false}
         />
       )}
@@ -220,8 +254,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.lg,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  headerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
   },
   title: {
     color: colors.text,
@@ -232,6 +282,48 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptyActions: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    gap: spacing.md,
+  },
+  emptyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.lg,
+  },
+  emptyIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyIconPrimary: {
+    backgroundColor: colors.accent,
+  },
+  emptyIconSecondary: {
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
+  emptyCardText: {
+    flex: 1,
+    gap: 3,
+  },
+  emptyCardTitle: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+  },
+  emptyCardSub: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
   },
   listContent: {
     paddingHorizontal: spacing.lg,
@@ -276,37 +368,6 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: fontSize.xs,
     marginTop: 2,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
-  endCard: {
-    flex: 1,
-    minHeight: 150,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.md,
-  },
-  endCardDisabled: {
-    borderColor: colors.border,
-  },
-  endCardGlyph: {
-    color: colors.accent,
-    fontSize: 28,
-    fontWeight: '800',
-  },
-  endCardTitle: {
-    color: colors.text,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    marginTop: spacing.sm,
-    textAlign: 'center',
   },
   endCardTitleMuted: {
     color: colors.textMuted,

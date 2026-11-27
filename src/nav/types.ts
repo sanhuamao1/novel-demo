@@ -8,7 +8,7 @@ export type TabParamList = {
   Chapters: undefined;
   Lore: undefined;
   Outline: undefined;
-  Ai: undefined;
+  Ai: { sceneId?: string } | undefined;
   Settings: undefined;
 };
 

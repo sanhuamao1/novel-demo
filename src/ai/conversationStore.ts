@@ -22,6 +22,7 @@ import { getLastUsedModel } from '../db/repos/settings';
 import { getTemplate } from '../db/repos/templates';
 import type { AiConfigRow, AiMessageStatus, AiSessionRow } from '../db/types';
 import { getDb } from '../db/db';
+import { queryOne } from '../db/sql';
 import {
   parseExtra,
   serializeExtra,
@@ -174,10 +175,23 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
   const outputTemplate = scene?.output_template_id
     ? await getTemplate(db, scene.output_template_id)
     : null;
+  // Prefer an explicit session anchor; otherwise fall back to the category the
+  // scene is bound to (so generated cards missing `categoryId` still land).
+  const sceneCategory = current.scene_id
+    ? await queryOne<{ id: string }>(
+        db,
+        'SELECT id FROM lore_categories WHERE scene_id = ? ORDER BY sort ASC, created_at ASC LIMIT 1',
+        [current.scene_id],
+      )
+    : null;
+  const anchorCategoryId =
+    current.anchor_type === 'category' && current.anchor_id
+      ? current.anchor_id
+      : sceneCategory?.id ?? null;
   const baseMeta = {
     outputTemplateKey: outputTemplate?.builtin_key ?? null,
     sceneId: current.scene_id,
-    categoryAnchorId: current.anchor_type === 'category' ? current.anchor_id : null,
+    categoryAnchorId: anchorCategoryId,
   };
 
   const contextJson = JSON.stringify({

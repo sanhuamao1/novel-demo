@@ -307,8 +307,6 @@ export function ChapterListScreen() {
         <EmptyState
           title={chapters.length === 0 ? '还没有章节' : '没有匹配的章节'}
           body={chapters.length === 0 ? '点击上方 ＋ 写下第一章。' : '换个筛选或关键词试试。'}
-          primaryLabel={chapters.length === 0 ? '新建章节' : undefined}
-          onPrimary={chapters.length === 0 ? handleAdd : undefined}
         />
       ) : (
         <ReorderableList

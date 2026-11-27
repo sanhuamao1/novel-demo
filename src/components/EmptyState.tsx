@@ -1,37 +1,21 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, spacing } from '../theme/tokens';
-import { Button } from './Button';
 
 type Props = {
   title: string;
+  /** Preferred single-line hint; falls back to `title` when omitted. */
   body?: string;
-  primaryLabel?: string;
-  onPrimary?: () => void;
-  secondaryLabel?: string;
-  onSecondary?: () => void;
 };
 
-/** Centered empty state with up to two actions. */
-export function EmptyState({
-  title,
-  body,
-  primaryLabel,
-  onPrimary,
-  secondaryLabel,
-  onSecondary,
-}: Props) {
+/**
+ * Minimal empty state: just one muted, centered line. Action buttons are
+ * intentionally omitted — screens already expose their primary action
+ * elsewhere (e.g. the header ＋ button).
+ */
+export function EmptyState({ title, body }: Props) {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>{title}</Text>
-      {body ? <Text style={styles.body}>{body}</Text> : null}
-      <View style={styles.actions}>
-        {primaryLabel && onPrimary ? (
-          <Button label={primaryLabel} onPress={onPrimary} />
-        ) : null}
-        {secondaryLabel && onSecondary ? (
-          <Button label={secondaryLabel} onPress={onSecondary} variant="secondary" />
-        ) : null}
-      </View>
+      <Text style={styles.text}>{body ?? title}</Text>
     </View>
   );
 }
@@ -43,22 +27,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
   },
-  title: {
-    color: colors.text,
-    fontSize: fontSize.lg,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  body: {
+  text: {
     color: colors.textMuted,
     fontSize: fontSize.sm,
     lineHeight: 20,
     textAlign: 'center',
-    marginTop: spacing.sm,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.xl,
   },
 });

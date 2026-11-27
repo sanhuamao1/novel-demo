@@ -1145,15 +1145,29 @@ emit('chapter:changed', { chapterId })
 
 ---
 
-## 12. 原生选中菜单
+## 12. 原生选中菜单（已弃用 → 标题栏下方固定 AI 行）
 
-> **状态：M0 的 PoC 实现已在清理中移除**（`SelectionActionModule.kt` / `SelectionActionPackage.kt` / `src/native/selectionMenu.ts` / PoC 实验台均已删除）。本节保留为 M8 重新实现时的设计规范。重写时注意三处历史缺陷：
-> 1. 原 `findReactEditText` 只返回**第一个** `ReactEditText`（章节编辑器里会挂到标题框，正文不生效）——需遍历全部输入框；
+> **最终形态（M8，2026-11-27）：不使用系统选中菜单。** 原生模块 `SelectionActionModule.kt` / `SelectionActionPackage.kt` / `src/native/selectionMenu.ts` **已删除**。
+> 改为章节编辑器**标题栏下方固定一行 AI 动作条** `features/chapters/EditorAiBar`：每个 `type='menu'` 场景一个 chip（当前「润色」），后续 AI 功能都加在此行。选区由 `<TextInput onSelectionChange>` 缓存到 `selectionRef`；点 chip 后取选中原文打开 `PolishPopover`。
+>
+> **为何放弃系统菜单（据 Android 31 `FloatingToolbar.java` / `MenuBuilder.java` / `Editor.java` 源码核实）**
+> - `FloatingToolbar` 的排序比较器把 `android.R.id.textAssist`（问小爱/智能助手）**恒置第一**，任何自定义项都无法排在它前面。
+> - 比较器按 `showAsAction` 分档：`SHOW_AS_ACTION_ALWAYS` → 普通项 → `SHOW_AS_ACTION_NEVER`（默认）；且 `layoutMainPanelItems` 遇到 `requiresOverflow()`（= NEVER）的项就 `break`，全进「⋮」溢出。默认 `menu.add` 不设 `showAsAction`，故自定义项默认被塞进 ⋮。
+> - `MenuBuilder.getOrdering` 对 order 高 16 位做「分类」校验；**负 order → `IllegalArgumentException` 崩溃**（MIUI 实测）。
+> - 系统剪切/复制/粘贴/全选与第三方 `ACTION_PROCESS_TEXT`（词典/翻译）无法移除。
+> - 结论：系统菜单能满足「可用」，但无法保证「自定义项在最前 / 干净可控」，故整体放弃，改用应用内常驻入口。
+>
+> **JS/选区注意**：RN 的 `TextInput` 无读取原生选区的 API，只能靠 `onSelectionChange` 缓存；`start===end`（光标）时**不要清空**缓存，否则用户点按钮时选区被收起会丢失目标。`handleChangeText`（编辑）与采纳后才清空。
+>
+> 以下 §12.1–§12.4 为历史设计/踩坑记录，**不再实现**。
+
+> 历史（M0/M8 前）注意三处缺陷：
+> 1. `findReactEditText` 只返回**第一个** `ReactEditText`（正文不生效）——需遍历全部输入框；
 > 2. `install()` 每次都包一层 `customSelectionActionModeCallback`，重复调用会**重复添加菜单项**——需幂等；
-> 3. 无法卸载——离开页面需能还原 callback，避免污染其它编辑页。
+> 3. 无法卸载——离开页面需能还原 callback。
 > 另外菜单场景查询必须包含**全局场景**（`book_id = ? OR book_id IS NULL`），否则全局「润色」查不到。
 
-目标：长按/选中文字后，系统菜单里直接出现场景名（`scenes.type='menu'`）。
+目标（历史）：长按/选中文字后，系统菜单里直接出现场景名（`scenes.type='menu'`）。
 
 ### 12.1 Kotlin（约 60 行）
 
@@ -1219,6 +1233,15 @@ M0 PoC 顺序：
 
 由当前书 `scenes` 中 `type='menu'` 的全部场景生成，当前只有「润色」。点击 → 打开章节内 `PolishPopover`（不切 Tab、不建会话），选区自动填入。
 
+### 12.4 M8 实现结论
+
+- **自定义项置顶**：`menu.add(Menu.NONE, itemId, CUSTOM_ORDER, label)`，`CUSTOM_ORDER = 0`（**非负**；排序在系统项 cut=4 之前，且不触发 `MenuBuilder` 分类越界崩溃）。⚠️ **禁止使用负 order**——高 16 位变 0xFFFF 会 `IllegalArgumentException`（MIUI 实测崩溃）。
+- **清理智能项**：对每个 `ReactEditText` 调用 `setTextClassifier(TextClassifier.NO_OP)`（API 26+，记录原值并在 `uninstall()` 还原，`onCreateActionMode` 再防御性设置一次），去掉「搜索 / 翻译 / 分享 / 智能选择」等分类项。
+- **保留项**：剪切 / 复制 / 粘贴 / 全选（系统核心项）与第三方 `ACTION_PROCESS_TEXT` 动作（词典/翻译 App）无法移除，属 Android 限制。
+- **幂等与还原**：每个 `ReactEditText` 仅包一层（`WeakHashMap`），刷新时清旧项（`ownedItemIds`）再按当前 actions 重建；`uninstall()` 还原 callback 与 classifier。
+- **保存回调**：点击后携带 `{ actionId, text, start, end }`，JS 侧对照编辑器当前文本重新定位选区（见 M8 §L.1）。
+- **JS 桥**：原生 `@ReactMethod` 为 void，`install/uninstall` 返回值不可 `.catch`（用 `ignoreError` 仅在真 Promise 时处理）。
+
 ### 11.8 润色运行时（`ai/polishRuntime.ts`）
 
 润色是一次性操作：不进 AI Tab、不写 `ai_sessions / ai_messages`，仅在 `PolishPopover` 内完成。
@@ -1234,12 +1257,35 @@ type PolishState = {
 // 每次「发送」/「换一组」：清空 result → 用同一 system + user 重新流式，覆盖 result
 ```
 
-- `system = scene.system_prompt`；`user` = 选区原文（首个请求）+ 用户可选补充方向（追加为后续 user 消息，由同一运行时拼接）。
+- `system` 取 `ai/contextBuilder.buildSystem(db, sceneId)`（M7.5 起统一拼装：正文转名 + `## 关联内容` + `## 输出要求`，与场景预览一致），**不是**只取 `scene.system_prompt`；消息依次为 `system`（若有）→ 选区原文 `user` → 可选补充方向 `user`。
 - 结果只写入 `state.result`，**不落库、不建快照**；「采纳」时才 `snapshotChapter('ai_adopt')` + 替换选区 + 关闭浮层。
 - 可中止；关闭浮层即丢弃 state（无历史记录）。
 - 复用 `lib/sse.ts`，不依赖 `conversationStore`。
 
+### 11.9 摘要运行时（`ai/summaryRuntime.ts`）
+
+- 摘要是**内置全局场景** `summary`（`type='summary'`、`builtin_key='summary'`、`book_id IS NULL`、绑 `output_text`），用户可在 设置 · 场景 改提示词/模型/高级参数。
+- 与润色同构：`buildSystem(db, sceneId)` 组装 system（含 `@` 关联与 `## 输出要求`）+ `chooseModel` + `applySceneModelOverrides`；`chatOnce` 非流式。
+- user = `章节标题 + 正文`（`buildSummaryMessages`，超 12k 静默截断）。
+- **场景不感知章节**：编辑器（调用方）决定"对哪一章"，传入标题+正文，生成后写回 `chapters.summary/summary_at`；入口为标题下方固定 AI 行的常驻「摘要」chip（展开内联面板）。
+- `SUMMARY_SYSTEM_PROMPT` 仅作为内置场景缺失时的兜底文案（来源 `presets.SUMMARY_SCENE_PROMPT`）。
+
+### 11.10 反馈与动效（Toast / 对话框 / 生成中）
+
+**禁止使用系统 `Alert.alert`**（白底浅色，与深色主题不符）。统一用：
+
+| 场景 | 组件 | 说明 |
+|---|---|---|
+| 成功 / 信息 / 错误（单条，不需操作） | `components/Toast` + `useToast()` | **顶部**浮层，深色卡片 + 左侧色条（info=accent / success / error）；淡入下移，2.2s 自动消失，点击可关闭，不阻塞交互。一次只显示一条，新 Toast 覆盖旧的。`App.tsx` 里用 `<ToastProvider>` 包裹，`const toast = useToast(); toast.success('已删除')`。 |
+| 二元确认（危险操作等） | `components/ConfirmDialog` | 固定 `取消 / 确定`，支持 `destructive` 与 `checkboxLabel`；删除类流程沿用（12 处）。 |
+| 多选一（N 个动作） | `components/ChoiceDialog` | `actions: {label, variant, onPress}[]`；用于「有未保存修改时离开：取消 / 直接返回 / 保存并返回」（AI 配置、场景、模板编辑页）。 |
+| 生成中 | `components/GeneratingIndicator` | 三个点依次呼吸（`Animated.loop` + 错峰，native driver）。卡片流式 `label="正在生成卡片"`、纯文本 `label="正在生成"`、摘要面板 `label="正在生成摘要"`。 |
+
+- 长按/输入类交互里不要用系统 Alert；错误也走 Toast，必要时再补齐对话框。
+- `ToastProvider` 需在 `SafeAreaProvider` 之内（使用 `useSafeAreaInsets`）。
+
 ---
+
 
 ## 13. 导入导出
 
