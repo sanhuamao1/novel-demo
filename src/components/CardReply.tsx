@@ -4,8 +4,11 @@ import { findRefs } from '../lib/refs';
 import type { ParsedCard } from '../lib/cards';
 import { resolveCardCategory, type CategoryLite } from '../lib/adoptCards';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { CategoryIcon } from './CategoryIcon';
+import { ActionSheet, type ActionSheetItem } from './ActionSheet';
 import { ChevronIcon } from './CopyIcon';
 import { MarkdownBlock } from './MarkdownView';
+import { iconFor } from '../lib/categoryIcon';
 
 export type AdoptEntry = { card: ParsedCard; categoryId: string };
 
@@ -13,40 +16,48 @@ type Props = {
   cards: ParsedCard[];
   itemNameById: Map<string, string>;
   categories: CategoryLite[];
-  anchorCategoryId: string | null;
+  /** Generator scene's bound target category (wins over the reply's name). */
+  targetCategoryId: string | null;
   /** Once adopted, the card reply becomes read-only and dimmed. */
   adopted?: boolean;
   onAdopt?: (entries: AdoptEntry[]) => void;
 };
 
-type Resolved = { categoryId: string | null; categoryName: string | null };
+type Resolved = { categoryId: string | null; categoryName: string | null; icon: string };
 
 /**
  * Renders an assistant "cards" reply: each card is collapsible (expanded by
- * default), shows its resolved category, and can be checked for adoption.
- * Cards without a resolvable category are disabled and marked in red.
+ * default), shows the resolved category as an icon, and can be checked for
+ * adoption. Cards whose category cannot be resolved show a「选择分类」affordance
+ * and stay un-adoptable until the user picks one.
  */
 export function CardReply({
   cards,
   itemNameById,
   categories,
-  anchorCategoryId,
+  targetCategoryId,
   adopted = false,
   onAdopt,
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [pickerIndex, setPickerIndex] = useState<number | null>(null);
+  /** Manual category overrides (session-only; reset when the reply changes). */
+  const [overrides, setOverrides] = useState<Record<number, string>>({});
 
   const resolved = useMemo<Resolved[]>(() => {
-    const nameById = new Map(categories.map(category => [category.id, category.name]));
-    return cards.map(card => {
-      const categoryId = resolveCardCategory(card, categories, anchorCategoryId);
+    const byId = new Map(categories.map(category => [category.id, category]));
+    return cards.map((card, index) => {
+      const categoryId =
+        overrides[index] ?? resolveCardCategory(card, categories, targetCategoryId);
+      const category = categoryId ? byId.get(categoryId) ?? null : null;
       return {
         categoryId,
-        categoryName: categoryId ? nameById.get(categoryId) ?? null : null,
+        categoryName: category?.name ?? null,
+        icon: category ? iconFor(category) : 'file',
       };
     });
-  }, [cards, categories, anchorCategoryId]);
+  }, [cards, categories, targetCategoryId, overrides]);
 
   const adoptable = useMemo(() => {
     const out: number[] = [];
@@ -63,6 +74,10 @@ export function CardReply({
     setSelected(new Set(adoptable));
     setCollapsed(new Set());
   }, [adoptable]);
+
+  useEffect(() => {
+    setOverrides({});
+  }, [cards]);
 
   // Include names carried by the reply's own refs so unseen cards still render
   // as valid chips instead of "无效引用".
@@ -121,6 +136,27 @@ export function CardReply({
     }
   };
 
+  const categoryItems: ActionSheetItem[] = useMemo(
+    () =>
+      categories.map(category => ({
+        label: category.name,
+        onPress: () => {
+          const index = pickerIndex;
+          setPickerIndex(null);
+          if (index === null) {
+            return;
+          }
+          setOverrides(prev => ({ ...prev, [index]: category.id }));
+          setSelected(prev => {
+            const next = new Set(prev);
+            next.add(index);
+            return next;
+          });
+        },
+      })),
+    [categories, pickerIndex],
+  );
+
   return (
     <View style={styles.container}>
       <View style={styles.toolbar}>
@@ -145,7 +181,8 @@ export function CardReply({
         const open = !collapsed.has(index);
         const target = resolved[index];
         const checked = selected.has(index);
-        const disabled = !target?.categoryId || adopted;
+        const missing = !target?.categoryId;
+        const disabled = missing || adopted;
         return (
           <View key={`${index}-${card.title}`} style={styles.card}>
             <View style={styles.header}>
@@ -169,14 +206,24 @@ export function CardReply({
                 onPress={() => toggle(index)}
                 style={({ pressed }) => [styles.headerMain, pressed && styles.pressed]}>
                 <View style={styles.titleWrap}>
-                  <Text style={[styles.title, adopted && styles.titleAdopted]} numberOfLines={2}>
-                    {card.title}
-                  </Text>
-                  <Text
-                    style={[styles.category, !target?.categoryId && styles.categoryMissing]}
-                    numberOfLines={1}>
-                    {target?.categoryName ?? '请先选择分类'}
-                  </Text>
+                  <View style={styles.titleRow}>
+                    <CategoryIcon
+                      name={target?.icon ?? 'file'}
+                      size={15}
+                      color={missing ? colors.danger : colors.textMuted}
+                    />
+                    <Text style={[styles.title, adopted && styles.titleAdopted]} numberOfLines={2}>
+                      {card.title}
+                    </Text>
+                  </View>
+                  {missing ? (
+                    <Pressable
+                      onPress={() => setPickerIndex(index)}
+                      disabled={adopted}
+                      hitSlop={6}>
+                      <Text style={styles.categoryMissing}>选择分类</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
                 <ChevronIcon open={open} color={colors.textMuted} size={18} />
               </Pressable>
@@ -189,6 +236,12 @@ export function CardReply({
           </View>
         );
       })}
+
+      <ActionSheet
+        visible={pickerIndex !== null}
+        items={categoryItems}
+        onClose={() => setPickerIndex(null)}
+      />
 
       {adopted ? null : (
         <Pressable
@@ -291,7 +344,13 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
   title: {
+    flex: 1,
     color: colors.text,
     fontSize: fontSize.lg,
     fontWeight: '800',
@@ -299,13 +358,10 @@ const styles = StyleSheet.create({
   titleAdopted: {
     color: colors.textMuted,
   },
-  category: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-  },
   categoryMissing: {
     color: colors.danger,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
   },
   body: {
     paddingHorizontal: spacing.md,

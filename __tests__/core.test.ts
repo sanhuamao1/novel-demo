@@ -26,7 +26,7 @@ describe('makeId', () => {
 describe('seed counts', () => {
   it('matches the M7.5 spec (8 categories / 15 templates / 2 global scenes)', () => {
     expect(SEED_EXPECTED).toEqual({
-      categories: 8,
+      categories: 0,
       skeletons: 9,
       prompts: 4,
       outputs: 2,

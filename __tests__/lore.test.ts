@@ -32,12 +32,12 @@ describe('previewText', () => {
 });
 
 describe('iconFor', () => {
-  it('prefers the stored icon key', () => {
-    expect(iconFor({ icon: 'star', builtin_key: 'character' })).toBe('star');
+  it('returns the stored icon key', () => {
+    expect(iconFor({ icon: 'star' })).toBe('star');
   });
 
-  it('falls back to the preset key then generic', () => {
-    expect(iconFor({ icon: '', builtin_key: 'character' })).toBe('user');
-    expect(iconFor({ icon: '', builtin_key: null })).toBe('file');
+  it('falls back to a generic file when no icon is set', () => {
+    expect(iconFor({ icon: '' })).toBe('file');
+    expect(iconFor({ icon: null })).toBe('file');
   });
 });

@@ -11,7 +11,6 @@ export type TemplateBinding = {
   id: string;
   name: string;
   icon: string;
-  builtin_key: string | null;
 };
 
 export type TemplateWithUsage = MdTemplateRow & {
@@ -40,11 +39,10 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
     id: string;
     name: string;
     icon: string;
-    builtin_key: string | null;
     template_id: string;
   }>(
     db,
-    `SELECT id, name, icon, builtin_key, card_template_id AS template_id
+    `SELECT id, name, icon, card_template_id AS template_id
        FROM lore_categories
       WHERE card_template_id IS NOT NULL`,
   );
@@ -53,19 +51,18 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
     id: string;
     name: string;
     icon: string;
-    builtin_key: string | null;
     system_prompt: string;
     output_template_id: string | null;
   }>(
     db,
-    `SELECT id, name, icon, builtin_key, system_prompt, output_template_id
+    `SELECT id, name, icon, system_prompt, output_template_id
        FROM scenes`,
   );
 
   const categoriesByTemplate = new Map<string, TemplateBinding[]>();
   for (const row of categoryRows) {
     const list = categoriesByTemplate.get(row.template_id) ?? [];
-    list.push({ id: row.id, name: row.name, icon: row.icon, builtin_key: row.builtin_key });
+    list.push({ id: row.id, name: row.name, icon: row.icon });
     categoriesByTemplate.set(row.template_id, list);
   }
 
@@ -82,7 +79,7 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
     }
     for (const templateId of bound) {
       const list = scenesByTemplate.get(templateId) ?? [];
-      list.push({ id: row.id, name: row.name, icon: row.icon, builtin_key: row.builtin_key });
+      list.push({ id: row.id, name: row.name, icon: row.icon });
       scenesByTemplate.set(templateId, list);
     }
   }

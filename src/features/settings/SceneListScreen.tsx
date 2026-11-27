@@ -13,9 +13,8 @@ import { listCategories } from '../../db/repos/categories';
 import {
   deleteScene,
   listAllScenes,
-  listUsageCounts,
   setBookIdeaScene,
-  setCategoryScene,
+  setSceneTargetCategory,
   setUsageMenu,
 } from '../../db/repos/scenes';
 import type { CategoryRow, SceneRow } from '../../db/types';
@@ -60,23 +59,16 @@ function LockIcon({ color, size = 15 }: { color: string; size?: number }) {
   );
 }
 
-function SceneTag({ scene, usage }: { scene: SceneRow; usage: number }) {
+function SceneTag({ scene }: { scene: SceneRow }) {
   const label = TYPE_LABEL[scene.type];
-  if (!label && usage <= 0) {
+  if (!label) {
     return null;
   }
   return (
     <View style={styles.tags}>
-      {label ? (
-        <View style={styles.tag}>
-          <Text style={styles.tagText}>{label}</Text>
-        </View>
-      ) : null}
-      {usage > 0 ? (
-        <View style={[styles.tag, styles.usageTag]}>
-          <Text style={styles.usageText}>{usage}</Text>
-        </View>
-      ) : null}
+      <View style={styles.tag}>
+        <Text style={styles.tagText}>{label}</Text>
+      </View>
     </View>
   );
 }
@@ -88,9 +80,8 @@ export function SceneListScreen() {
 
   const [tab, setTab] = useState<TabKey>('scenes');
   const [scenes, setScenes] = useState<SceneRow[]>([]);
-  const [usage, setUsage] = useState<Record<string, number>>({});
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [categoryPicker, setCategoryPicker] = useState<CategoryRow | null>(null);
+  const [targetPicker, setTargetPicker] = useState<SceneRow | null>(null);
   const [bookIdeaSheet, setBookIdeaSheet] = useState(false);
   const [deleting, setDeleting] = useState<SceneRow | null>(null);
 
@@ -99,18 +90,12 @@ export function SceneListScreen() {
       return;
     }
     const db = await getDb();
-    const [sceneRows, counts, categoryRows] = await Promise.all([
+    const [sceneRows, categoryRows] = await Promise.all([
       listAllScenes(db, bookId),
-      listUsageCounts(db, bookId),
       listCategories(db, bookId),
     ]);
     setScenes(sceneRows);
-    setUsage(counts);
-    setCategories(
-      categoryRows.filter(
-        category => category.placement === 'lore' && category.view === 'card',
-      ),
-    );
+    setCategories(categoryRows);
   }, [bookId]);
 
   useFocusEffect(
@@ -160,19 +145,19 @@ export function SceneListScreen() {
     [bookId, menuIds, run],
   );
 
-  const chooseCategoryScene = useCallback(
-    (sceneId: string | null) => {
-      const category = categoryPicker;
-      setCategoryPicker(null);
-      if (!category) {
+  const chooseTargetCategory = useCallback(
+    (categoryId: string | null) => {
+      const scene = targetPicker;
+      setTargetPicker(null);
+      if (!scene) {
         return;
       }
       run(async () => {
         const db = await getDb();
-        await setCategoryScene(db, category.id, sceneId);
+        await setSceneTargetCategory(db, scene.id, categoryId);
       });
     },
-    [categoryPicker, run],
+    [targetPicker, run],
   );
 
   const chooseBookIdea = useCallback(
@@ -199,10 +184,10 @@ export function SceneListScreen() {
   }, [deleting, load]);
 
   const categoryItems: ActionSheetItem[] = [
-    { label: '未设置', onPress: () => chooseCategoryScene(null) },
-    ...cardGeneratorScenes.map(scene => ({
-      label: scene.name,
-      onPress: () => chooseCategoryScene(scene.id),
+    { label: '未绑定', onPress: () => chooseTargetCategory(null) },
+    ...categories.map(category => ({
+      label: category.name,
+      onPress: () => chooseTargetCategory(category.id),
     })),
   ];
 
@@ -271,7 +256,6 @@ export function SceneListScreen() {
             showsVerticalScrollIndicator={false}>
             {scenes.map(scene => {
               const builtin = scene.is_builtin === 1;
-              const used = usage[scene.id] ?? 0;
               return (
                 <Pressable
                   key={scene.id}
@@ -295,7 +279,7 @@ export function SceneListScreen() {
                     <Text style={styles.cardScope}>
                       {scene.book_id === null ? '全局' : '本书'}
                     </Text>
-                    <SceneTag scene={scene} usage={used} />
+                    <SceneTag scene={scene} />
                   </View>
                   <Text style={styles.cardBody} numberOfLines={2}>
                     {previewText(scene.system_prompt, 90) || '（提示词为空）'}
@@ -328,22 +312,24 @@ export function SceneListScreen() {
             );
           })}
 
-          <Text style={styles.sectionTitle}>卡片（每个分类用哪个场景生成）</Text>
-          {categories.length === 0 ? (
-            <Text style={styles.muted}>没有可配置的卡片分类。</Text>
+          <Text style={styles.sectionTitle}>卡片生成（每个场景输出到哪个分类）</Text>
+          {cardGeneratorScenes.length === 0 ? (
+            <Text style={styles.muted}>没有可用的生成场景。</Text>
           ) : (
-            categories.map(category => {
-              const bound = scenes.find(scene => scene.id === category.scene_id);
+            cardGeneratorScenes.map(scene => {
+              const target = categories.find(
+                category => category.id === scene.target_category_id,
+              );
               return (
                 <Pressable
-                  key={category.id}
-                  onPress={() => setCategoryPicker(category)}
+                  key={scene.id}
+                  onPress={() => setTargetPicker(scene)}
                   style={({ pressed }) => [styles.pickerRow, pressed && styles.cardPressed]}>
                   <Text style={styles.pickerLabel} numberOfLines={1}>
-                    {category.name}
+                    {scene.name}
                   </Text>
                   <Text style={styles.pickerValue} numberOfLines={1}>
-                    {bound?.name ?? '未设置'}
+                    {target?.name ?? '未绑定'}
                   </Text>
                   <Text style={styles.pickerChevron}>▾</Text>
                 </Pressable>
@@ -365,10 +351,10 @@ export function SceneListScreen() {
       )}
 
       <ActionSheet
-        visible={categoryPicker !== null}
-        title={categoryPicker ? `${categoryPicker.name} · 生成场景` : '生成场景'}
+        visible={targetPicker !== null}
+        title={targetPicker ? `${targetPicker.name} · 输出分类` : '输出分类'}
         items={categoryItems}
-        onClose={() => setCategoryPicker(null)}
+        onClose={() => setTargetPicker(null)}
       />
 
       <ActionSheet

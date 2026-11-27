@@ -44,10 +44,8 @@ export type CategoryRow = {
   rel_desc: number;
   relations_text: string;
   graph_layout_json: string;
-  scene_id: string | null;
   card_template_id: string | null;
   is_preset: number;
-  builtin_key: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -91,7 +89,8 @@ export type SceneRow = {
   output_template_id: string | null;
   scene_model_json: string;
   is_builtin: number;
-  builtin_key: string | null;
+  /** Category a card-generator scene writes into (nullable). */
+  target_category_id: string | null;
   sort: number;
   created_at: number;
   updated_at: number;

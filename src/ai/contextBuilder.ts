@@ -5,17 +5,6 @@ import { queryAll } from '../db/sql';
 import { findRefs, type Ref } from '../lib/refs';
 import { parseRelations, serializeRelations } from '../lib/relations';
 
-/**
- * Kept for backward compatibility with older imports. Output templates now own
- * the constraint text; assembly always adds the `## 输出要求` heading itself.
- */
-export const CARD_FORMAT_CONSTRAINT = [
-  '## 输出要求',
-  '只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：',
-  '{"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}',
-  '可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。',
-].join('\n');
-
 export type SceneSystemCard = {
   categoryName: string;
   title: string;

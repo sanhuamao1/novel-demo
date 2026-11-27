@@ -8,7 +8,7 @@ export type PresetPlacement = 'lore' | 'outline' | 'event';
 export type PresetView = 'card' | 'document';
 
 export type PresetCategory = {
-  /** Stable suffix used to build preset ids and match copies by `builtin_key`. */
+  /** Stable suffix used to build preset template/scene ids. */
   key: string;
   name: string;
   placement: PresetPlacement;
@@ -149,8 +149,11 @@ export const OUTPUT_TEMPLATES: PresetTemplate[] = [
     kind: 'output',
     content:
       '只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：\n' +
-      '{"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}\n' +
-      '可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。\n' +
+      '{"items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}\n' +
+      '可返回一张或多张卡片。规则：\n' +
+      '- categoryName 必须填分类名称本身（如 人物、地点、作品、世界观、大纲、事件），不要填英文 key 或数据库 id。\n' +
+      '- title 只写名称本身（如 《破局》、现代金融都市），不要带「作品卡片：」「人物卡片：」等分类前缀，也不要加句末句号。\n' +
+      '- 每张卡片的正文严格遵循「## 关联内容」中给出的结构。\n' +
       '正文格式：列表项之间不要空行（不要写成“松散列表”），列表项紧挨着写；小节标题与正文之间保留一个空行。',
   },
   {
@@ -199,12 +202,13 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
 
 const CARD_GEN_PROMPT = '请严格按提供的模板生成卡片，正文只含模板小节，不增删。';
 
-function cardGenPrompt(skeletonKey: string): string {
+function cardGenPrompt(skeletonKey: string, categoryName: string): string {
   const skeleton = SKELETONS.find(item => item.key === skeletonKey);
+  const nameRule = `categoryName 固定填「${categoryName}」。`;
   if (!skeleton) {
-    return CARD_GEN_PROMPT;
+    return `${CARD_GEN_PROMPT}${nameRule}`;
   }
-  return `${CARD_GEN_PROMPT}\n参考 [[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]] 的结构。`;
+  return `${CARD_GEN_PROMPT}${nameRule}\n参考 [[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]] 的结构。`;
 }
 
 /**
@@ -217,28 +221,28 @@ export const BOOK_SCENES: PresetBookScene[] = [
     name: '人物生成',
     type: 'card_gen',
     outputTemplateKey: 'output_cards',
-    systemPrompt: cardGenPrompt('character'),
+    systemPrompt: cardGenPrompt('character', '人物'),
   },
   {
     key: 'place_gen',
     name: '地点生成',
     type: 'card_gen',
     outputTemplateKey: 'output_cards',
-    systemPrompt: cardGenPrompt('place'),
+    systemPrompt: cardGenPrompt('place', '地点'),
   },
   {
     key: 'org_gen',
     name: '组织生成',
     type: 'card_gen',
     outputTemplateKey: 'output_cards',
-    systemPrompt: cardGenPrompt('org'),
+    systemPrompt: cardGenPrompt('org', '组织'),
   },
   {
     key: 'item_gen',
     name: '物品生成',
     type: 'card_gen',
     outputTemplateKey: 'output_cards',
-    systemPrompt: cardGenPrompt('item'),
+    systemPrompt: cardGenPrompt('item', '物品'),
   },
 ];
 
@@ -248,9 +252,9 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * re-seeds so every install converges on the latest structure — no backfill.
  * Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 5;
+export const PRESET_VERSION = 6;
 
-/** Which category (`builtin_key`) gets which generator scene (`builtin_key`). */
+/** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {
   character: 'char_gen',
   place: 'place_gen',
@@ -259,10 +263,6 @@ export const CATEGORY_SCENE_MAP: Record<string, string> = {
 };
 
 /** Deterministic preset ids for the global seed rows. */
-export function presetCategoryId(key: string): string {
-  return `preset_cat_${key}`;
-}
-
 export function presetTemplateId(key: string): string {
   return `preset_tpl_${key}`;
 }

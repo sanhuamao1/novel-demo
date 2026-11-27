@@ -1,7 +1,7 @@
-import type { CategoryRow } from '../db/types';
+
 
 /**
- * Fallback icon key per preset category, keyed by `builtin_key`. Keys map to
+ * Fallback icon key per preset category, keyed by category key. Keys map to
  * the line icons rendered by `components/CategoryIcon` (no emoji).
  */
 export const DEFAULT_CATEGORY_ICONS: Record<string, string> = {
@@ -36,13 +36,7 @@ export const CATEGORY_ICON_CHOICES: string[] = [
   'list',
 ];
 
-/** Resolve a category's icon key, falling back by preset key then generic. */
-export function iconFor(category: Pick<CategoryRow, 'icon' | 'builtin_key'>): string {
-  if (category.icon) {
-    return category.icon;
-  }
-  if (category.builtin_key && DEFAULT_CATEGORY_ICONS[category.builtin_key]) {
-    return DEFAULT_CATEGORY_ICONS[category.builtin_key];
-  }
-  return 'file';
+/** Resolve a category's icon key; no icon → generic file. */
+export function iconFor(category: { icon: string | null }): string {
+  return category.icon || 'file';
 }

@@ -4,14 +4,12 @@ export type MessageMeta = {
   /** `builtin_key` of the scene's bound output template (`output_cards` / `output_text`). */
   outputTemplateKey: string | null;
   sceneId: string | null;
-  categoryAnchorId: string | null;
   error: string | null;
 };
 
 const EMPTY: MessageMeta = {
   outputTemplateKey: null,
   sceneId: null,
-  categoryAnchorId: null,
   error: null,
 };
 
@@ -37,7 +35,6 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
   return {
     outputTemplateKey: asField(source.outputTemplateKey),
     sceneId: asField(source.sceneId),
-    categoryAnchorId: asField(source.categoryAnchorId),
     error: asField(source.error),
   };
 }

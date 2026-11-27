@@ -377,7 +377,7 @@ npx react-native run-android
 - [x] 标题栏下方固定 AI 行（`EditorAiBar`）：每个菜单场景一个 chip + 常驻「摘要」chip + 选区捕获；系统选中菜单不参与（见 TECH §12）
 - [x] `cards` 解析（`lib/cards.ts`）：只认 `{items:[...]}`，JSON 容错 + 字段别名
 - [x] 卡片回复渲染（展示部分）：`MessageBubble` 读 `meta_json.outputTemplateKey='output_cards'` → `CardReply`（标题可折叠、默认全展开、正文 Markdown/chip）；流式期间显示「正在生成卡片…」；非卡片助手气泡带复制图标
-- [x] 卡片回复采纳：逐张/全选 + 同名冲突（覆盖/另存/跳过 + 全部应用）+ `categoryId` 按 `builtin_key`/id 解析（`lib/adoptCards.ts`）
+- [x] 卡片回复采纳：逐张/全选 + 同名冲突（覆盖/另存/跳过 + 全部应用）+ 归属「场景绑定分类 → 卡片分类名称匹配 → 手选」（`lib/adoptCards.ts`）
 - [x] 「作品」卡片采纳时同步 `books.title`（正文 `status` 无来源则保持不变）
 - [x] 章节摘要 = 内置全局场景 `summary`：用户可改提示词/模型/`@` 关联；入口为头部 AI 行常驻「摘要」chip（展开内联面板），写 `chapters.summary`
 - [x] 反馈与动效：顶部深色 `Toast`（替代系统 `Alert`）、`ChoiceDialog`（未保存离开三选一）、`GeneratingIndicator`（三点呼吸）、`EmptyState` 收敛为单行灰字；AI Tab 发送改为纸飞机图标
@@ -391,7 +391,7 @@ npx react-native run-android
 - [ ] 书架「AI 帮我起书」→ 全局会话弹层（只列全局场景）
 - [ ] `book_idea` 场景：多轮问答，system = 提示词 + 9 份骨架 + cards 格式约束
 - [ ] `BlueprintPreviewScreen`：按分类分组的卡片勾选列表 + 关系行块 + 全选 + 创建
-- [ ] `lib/blueprint.ts`：卡片集解析 + `categoryId` → `builtin_key` 映射 + 建书事务（book / 8 分类 / 卡片 / 关系文本 / 5 场景）
+- [ ] `lib/blueprint.ts`：卡片集解析 + `categoryName` → 分类名称匹配 + 建书事务（book / 8 分类 / 卡片 / 关系文本 / 5 场景）
 - [ ] 未勾选不落库；继续对话覆盖当前蓝图消息
 
 **验收**：一段对话跑完整本书，包含作品/世界观文档、人物/地点/组织/物品卡片、大纲/事件卡片、关系文本。
@@ -432,7 +432,9 @@ npx react-native run-android
 | Markdown | react-native-marked + 占位符法处理关联语法 | TECH §9.2 |
 | 关系图 | react-native-svg 自绘 + GH 手势 | TECH §9.6 |
 | diff | diff@5.2.0（CJS） | TECH §2.1 |
-| 润色 | 一次性浮层，不落会话、不落库 | TECH §11.8 |
+| 润色 | 一次性浮层，不落会话、不落库；入口＝标题栏下方固定 AI 行 | TECH §11.8 / §12 |
+| 摘要 | 内置全局场景 `summary`（可改提示词/模型）；入口＝AI 行「摘要」chip 内联面板 | TECH §11.9 |
+| 反馈 | 顶部深色 `Toast`（替代系统 `Alert`）+ `ConfirmDialog`（二元）+ `ChoiceDialog`（N 选一） | TECH §11.10 |
 | 会话 | 空会话可复用；首条消息冻结 system 并锁场景 | TECH §11.3 |
 | 模板 | 骨架（分类预填 `card_template_id` + 场景绑定 `scene_templates` 两条独立链路）/ 提示词片段（手插） | TECH §9.7 |
 
@@ -443,7 +445,7 @@ npx react-native run-android
 | 风险 | 触发概率 | 回退方案 |
 |---|---|---|
 | reanimated 4 + worklets 版本冲突 | 中 | 退 reanimated 3.x，重新装 reorderable-list 兼容版本 |
-| 原生选中菜单与粘贴菜单冲突 | 中高 | 降级为编辑器键盘上方浮动工具条 |
+| 系统选中菜单不可控（`textAssist` 恒第一 / 默认项进「⋮」/ 负 order 崩溃 / 核心项不可移） | **已发生** | **已落地**：放弃系统菜单，改标题栏下方固定 AI 行（`EditorAiBar`），见 TECH §12 |
 | `react-native-marked` 深色样式定制受限 | 中 | 自写极简 Markdown 渲染器（仅 `##`/`###`/列表/hr） |
 | op-sqlite 新架构问题 | 低 | 退 AsyncStorage + 文件分片（失去关系图查询便利） |
 | 大 base64 导出内存 | 中 | 强制走临时文件；再不行分卷导出 |

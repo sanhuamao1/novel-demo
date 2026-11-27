@@ -7,7 +7,8 @@
  */
 
 export type ParsedCard = {
-  categoryId: string;
+  /** Category name as returned by the model (resolved to a real id at adopt time). */
+  categoryName: string;
   title: string;
   contentMd: string;
 };
@@ -50,14 +51,16 @@ function normalizeCard(entry: unknown): ParsedCard | null {
     return null;
   }
   const source = entry as Record<string, unknown>;
-  const categoryId = asString(source.categoryId ?? source.category).trim();
+  const categoryName = asString(
+    source.categoryName ?? source.categoryId ?? source.category,
+  ).trim();
   const title = asString(source.title).trim();
   const contentMd = asString(source.contentMd ?? source.content).trim();
   if (!title && !contentMd) {
     return null;
   }
   return {
-    categoryId,
+    categoryName,
     title: title || UNTITLED,
     contentMd,
   };

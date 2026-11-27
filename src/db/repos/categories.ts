@@ -11,7 +11,6 @@ export type CategoryPatch = Partial<{
   rel_forward: number;
   rel_both: number;
   rel_desc: number;
-  scene_id: string | null;
   card_template_id: string | null;
 }>;
 
@@ -23,7 +22,6 @@ const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
   rel_forward: 'rel_forward',
   rel_both: 'rel_both',
   rel_desc: 'rel_desc',
-  scene_id: 'scene_id',
   card_template_id: 'card_template_id',
 };
 
@@ -100,8 +98,8 @@ export async function createCategory(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-          scene_id, card_template_id, is_preset, builtin_key, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', NULL, ?, 0, NULL, ?, ?, ?)`,
+          card_template_id, is_preset, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, 0, ?, ?, ?)`,
       [id, input.bookId, name, icon, input.view, templateId, sort, ts, ts],
     );
     if (input.view === 'document') {
@@ -127,10 +125,8 @@ export async function createCategory(
     rel_desc: 0,
     relations_text: '',
     graph_layout_json: '{}',
-    scene_id: null,
     card_template_id: templateId,
     is_preset: 0,
-    builtin_key: null,
     sort,
     created_at: ts,
     updated_at: ts,

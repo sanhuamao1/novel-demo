@@ -81,7 +81,7 @@ CREATE TABLE scenes (
   switches TEXT NOT NULL DEFAULT '{}',
   ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
   is_builtin INTEGER NOT NULL DEFAULT 0,
-  builtin_key TEXT,
+  target_category_id TEXT REFERENCES lore_categories(id) ON DELETE SET NULL,
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -100,9 +100,7 @@ CREATE TABLE lore_categories (
   rel_desc INTEGER NOT NULL DEFAULT 0,
   relations_text TEXT NOT NULL DEFAULT '',
   graph_layout_json TEXT NOT NULL DEFAULT '{}',
-  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL,
   is_preset INTEGER NOT NULL DEFAULT 0,
-  builtin_key TEXT,
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -187,19 +185,6 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute(
       'ALTER TABLE lore_categories ADD COLUMN card_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL',
-    );
-    // Back-fill preset categories to the skeleton with the same builtin_key so
-    // existing books keep prefilling as before. Guarded by EXISTS in case the
-    // seed has not created the templates yet on a fresh install.
-    await db.execute(
-      `UPDATE lore_categories
-          SET card_template_id = 'preset_tpl_' || builtin_key
-        WHERE is_preset = 1
-          AND builtin_key IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM md_templates
-             WHERE id = 'preset_tpl_' || lore_categories.builtin_key
-          )`,
     );
   },
   // v3: a config row now represents a *provider* with several selectable

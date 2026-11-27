@@ -9,44 +9,50 @@ import {
 } from '../src/lib/adoptCards';
 
 const categories: CategoryLite[] = [
-  { id: 'cat_character', name: '人物', builtin_key: 'character' },
-  { id: 'cat_place', name: '地点', builtin_key: 'place' },
-  { id: 'CustomId', name: '自定义', builtin_key: null },
+  { id: 'cat_character', name: '人物', icon: 'user' },
+  { id: 'cat_place', name: '地点', icon: 'map' },
+  { id: 'CustomId', name: '自定义', icon: null },
 ];
 
 describe('resolveCardCategory', () => {
-  it('matches a builtin_key first', () => {
-    expect(resolveCardCategory({ categoryId: 'character' }, categories, null)).toBe(
+  it('matches by category name', () => {
+    expect(resolveCardCategory({ categoryName: '人物' }, categories, null)).toBe(
       'cat_character',
+    );
+    expect(resolveCardCategory({ categoryName: '自定义' }, categories, null)).toBe(
+      'CustomId',
     );
   });
 
-  it('matches a category id', () => {
-    expect(resolveCardCategory({ categoryId: 'cat_place' }, categories, null)).toBe('cat_place');
-    expect(resolveCardCategory({ categoryId: 'CustomId' }, categories, null)).toBe('CustomId');
-  });
-
-  it('tolerates surrounding whitespace and case', () => {
-    expect(resolveCardCategory({ categoryId: '  CHARACTER ' }, categories, null)).toBe(
-      'cat_character',
-    );
-    expect(resolveCardCategory({ categoryId: ' customid ' }, categories, null)).toBe('CustomId');
-  });
-
-  it('prefers a builtin_key hit over an id hit', () => {
-    const tricky: CategoryLite[] = [
-      { id: 'other', name: '别的', builtin_key: 'character' },
-      { id: 'character', name: '人物', builtin_key: null },
-    ];
-    expect(resolveCardCategory({ categoryId: 'character' }, tricky, null)).toBe('other');
-  });
-
-  it('falls back to the anchor category, then null', () => {
-    expect(resolveCardCategory({ categoryId: 'unknown' }, categories, 'cat_place')).toBe(
+  it('tolerates surrounding whitespace', () => {
+    expect(resolveCardCategory({ categoryName: '  地点 ' }, categories, null)).toBe(
       'cat_place',
     );
-    expect(resolveCardCategory({ categoryId: '' }, categories, 'anchor')).toBe('anchor');
-    expect(resolveCardCategory({ categoryId: '' }, categories, null)).toBeNull();
+  });
+
+  it('prefers the scene target category when bound', () => {
+    expect(
+      resolveCardCategory({ categoryName: '人物' }, categories, 'cat_place'),
+    ).toBe('cat_place');
+  });
+
+  it('ignores a scene target that no longer exists', () => {
+    expect(
+      resolveCardCategory({ categoryName: '人物' }, categories, 'missing'),
+    ).toBe('cat_character');
+  });
+
+  it('returns null when nothing matches', () => {
+    expect(resolveCardCategory({ categoryName: '不存在' }, categories, null)).toBeNull();
+    expect(resolveCardCategory({ categoryName: '' }, categories, null)).toBeNull();
+  });
+
+  it('takes the first category on a duplicate name', () => {
+    const dup: CategoryLite[] = [
+      { id: 'a', name: '人物', icon: null },
+      { id: 'b', name: '人物', icon: null },
+    ];
+    expect(resolveCardCategory({ categoryName: '人物' }, dup, null)).toBe('a');
   });
 });
 

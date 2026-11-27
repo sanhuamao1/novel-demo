@@ -24,6 +24,7 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { SendIcon } from '../../components/SendIcon';
+import { readMessageMeta } from '../../lib/messageMeta';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
@@ -575,23 +576,30 @@ export function AiTabScreen() {
   );
 
   const renderMessage = useCallback(
-    ({ item }: { item: AiMessageRow }) => (
-      <MessageBubble
-        role={item.role}
-        content={item.content}
-        status={item.status}
-        metaJson={item.meta_json}
-        itemNameById={itemNameById}
-        categories={categories}
-        adopted={adoptedMessageIds.has(item.id)}
-        onAdopt={entries => {
-          handleAdoptCards(item.id, entries).catch(error =>
-            console.log('[Moxia] adopt cards failed', error),
-          );
-        }}
-      />
-    ),
-    [itemNameById, categories, adoptedMessageIds, handleAdoptCards],
+    ({ item }: { item: AiMessageRow }) => {
+      const sceneId = readMessageMeta(item.meta_json).sceneId;
+      const targetCategoryId =
+        (sceneId ? scenes.find(scene => scene.id === sceneId) : null)
+          ?.target_category_id ?? null;
+      return (
+        <MessageBubble
+          role={item.role}
+          content={item.content}
+          status={item.status}
+          metaJson={item.meta_json}
+          itemNameById={itemNameById}
+          categories={categories}
+          targetCategoryId={targetCategoryId}
+          adopted={adoptedMessageIds.has(item.id)}
+          onAdopt={entries => {
+            handleAdoptCards(item.id, entries).catch(error =>
+              console.log('[Moxia] adopt cards failed', error),
+            );
+          }}
+        />
+      );
+    },
+    [itemNameById, categories, scenes, adoptedMessageIds, handleAdoptCards],
   );
 
   return (

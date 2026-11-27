@@ -255,7 +255,7 @@ export function CategoryEditScreen() {
         <Text style={styles.label}>图标</Text>
         <Pressable onPress={() => setIconPickerOpen(true)} style={styles.iconRow}>
           <CategoryIcon
-            name={iconFor({ icon, builtin_key: category?.builtin_key ?? null })}
+            name={iconFor({ icon })}
             size={30}
             color={colors.text}
           />

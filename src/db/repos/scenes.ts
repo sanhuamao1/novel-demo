@@ -2,7 +2,7 @@ import type { DB, Transaction } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { canEditSceneField, type SceneEditableField } from '../../lib/sceneModel';
 import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
-import type { LoreItemRow, MdTemplateRow, SceneRow } from '../types';
+import type { SceneRow } from '../types';
 
 export { canEditSceneField, type SceneEditableField };
 
@@ -13,15 +13,6 @@ async function txAll<T>(
 ): Promise<T[]> {
   const res = await tx.execute(sql, params);
   return (res.rows ?? []) as unknown as T[];
-}
-
-async function txOne<T>(
-  tx: Transaction,
-  sql: string,
-  params: Scalar[] = [],
-): Promise<T | null> {
-  const rows = await txAll<T>(tx, sql, params);
-  return rows[0] ?? null;
 }
 
 /** Per-book scenes for the category picker (kept for compatibility). */
@@ -92,28 +83,6 @@ export async function countScenesForBook(db: DB, bookId: string): Promise<number
   return Number(row?.n ?? 0);
 }
 
-/**
- * Number of categories in this book bound to each scene. Used by the scene
- * list's usage counter (`0` is hidden by the UI).
- */
-export async function listUsageCounts(
-  db: DB,
-  bookId: string,
-): Promise<Record<string, number>> {
-  const rows = await queryAll<{ scene_id: string; n: number }>(
-    db,
-    `SELECT scene_id, COUNT(*) AS n
-       FROM lore_categories
-      WHERE book_id = ? AND scene_id IS NOT NULL
-      GROUP BY scene_id`,
-    [bookId],
-  );
-  const out: Record<string, number> = {};
-  for (const row of rows) {
-    out[row.scene_id] = Number(row.n);
-  }
-  return out;
-}
 
 export async function updateSystemPrompt(db: DB, id: string, prompt: string): Promise<void> {
   await run(db, 'UPDATE scenes SET system_prompt = ?, updated_at = ? WHERE id = ?', [
@@ -148,8 +117,8 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
     db,
     `INSERT INTO scenes
        (id, book_id, name, icon, type, output_kind, system_prompt, switches,
-        ai_config_id, output_template_id, scene_model_json, is_builtin, builtin_key,
-        sort, created_at, updated_at)
+        ai_config_id, output_template_id, scene_model_json, is_builtin,
+        target_category_id, sort, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'text', ?, '{}', NULL, ?, ?, 0, NULL, ?, ?, ?)`,
     [
       id,
@@ -179,7 +148,7 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
     output_template_id: outputTemplateId,
     scene_model_json: sceneModelJson,
     is_builtin: 0,
-    builtin_key: null,
+    target_category_id: null,
     sort,
     created_at: ts,
     updated_at: ts,
@@ -288,10 +257,10 @@ export async function setUsageMenu(
     }
     if (selected.size > 0) {
       const ids = [...selected];
+      // A scene used as a menu action can't also target a generator category.
       await tx.execute(
-        `UPDATE lore_categories
-            SET scene_id = NULL, updated_at = ?
-          WHERE scene_id IN (${ids.map(() => '?').join(', ')})`,
+        `UPDATE scenes SET target_category_id = NULL, updated_at = ?
+          WHERE id IN (${ids.map(() => '?').join(', ')})`,
         [ts, ...ids],
       );
     }
@@ -299,48 +268,32 @@ export async function setUsageMenu(
 }
 
 /**
- * "配置" Tab: bind one category to a generator scene. Setting a scene clears
- * its menu/book-idea role because `type` is single-valued this milestone.
+ * "配置" Tab: point a generator scene at its target category (null = unbind).
+ * One category has a single generator, so binding clears any other scene that
+ * targeted the same category; binding also marks the scene `card_gen`.
  */
-export async function setCategoryScene(
+export async function setSceneTargetCategory(
   db: DB,
-  categoryId: string,
-  sceneId: string | null,
+  sceneId: string,
+  categoryId: string | null,
 ): Promise<void> {
   const ts = now();
   await db.transaction(async tx => {
-    const current = await txOne<{ scene_id: string | null }>(
-      tx,
-      'SELECT scene_id FROM lore_categories WHERE id = ?',
-      [categoryId],
-    );
-    await tx.execute(
-      'UPDATE lore_categories SET scene_id = ?, updated_at = ? WHERE id = ?',
-      [sceneId, ts, categoryId],
-    );
-
-    if (sceneId) {
-      await tx.execute('UPDATE scenes SET type = ?, updated_at = ? WHERE id = ?', [
-        'card_gen',
-        ts,
-        sceneId,
-      ]);
-    }
-
-    const previous = current?.scene_id ?? null;
-    if (previous && previous !== sceneId) {
-      const count = await txOne<{ n: number }>(
-        tx,
-        'SELECT COUNT(*) AS n FROM lore_categories WHERE scene_id = ?',
-        [previous],
+    if (categoryId) {
+      await tx.execute(
+        'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE target_category_id = ? AND id <> ?',
+        [ts, categoryId, sceneId],
       );
-      if (Number(count?.n ?? 0) === 0) {
-        await tx.execute(
-          "UPDATE scenes SET type = 'chat', updated_at = ? WHERE id = ? AND type = 'card_gen'",
-          [ts, previous],
-        );
-      }
+      await tx.execute(
+        "UPDATE scenes SET target_category_id = ?, type = 'card_gen', updated_at = ? WHERE id = ?",
+        [categoryId, ts, sceneId],
+      );
+      return;
     }
+    await tx.execute(
+      'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE id = ?',
+      [ts, sceneId],
+    );
   });
 }
 
@@ -368,57 +321,8 @@ export async function setBookIdeaScene(
       sceneId,
     ]);
     await tx.execute(
-      'UPDATE lore_categories SET scene_id = NULL, updated_at = ? WHERE scene_id = ?',
+      'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE id = ?',
       [ts, sceneId],
     );
-  });
-}
-
-// Legacy helpers kept for backward compatibility. M7.5 no longer reads or
-// writes `scene_templates` / `scene_cards`.
-export async function listSceneTemplates(db: DB, sceneId: string): Promise<MdTemplateRow[]> {
-  return queryAll<MdTemplateRow>(
-    db,
-    `SELECT t.* FROM scene_templates st
-       JOIN md_templates t ON t.id = st.template_id
-      WHERE st.scene_id = ?
-      ORDER BY st.sort ASC, t.sort ASC`,
-    [sceneId],
-  );
-}
-
-export async function setTemplates(db: DB, sceneId: string, ids: string[]): Promise<void> {
-  await db.transaction(async tx => {
-    await tx.execute('DELETE FROM scene_templates WHERE scene_id = ?', [sceneId]);
-    for (let i = 0; i < ids.length; i++) {
-      await tx.execute(
-        'INSERT INTO scene_templates (scene_id, template_id, sort) VALUES (?, ?, ?)',
-        [sceneId, ids[i], i],
-      );
-    }
-  });
-}
-
-export async function listSceneCards(db: DB, sceneId: string): Promise<LoreItemRow[]> {
-  return queryAll<LoreItemRow>(
-    db,
-    `SELECT i.* FROM scene_cards sc
-       JOIN lore_items i ON i.id = sc.item_id
-      WHERE sc.scene_id = ?
-      ORDER BY sc.sort ASC, i.sort ASC`,
-    [sceneId],
-  );
-}
-
-export async function setCards(db: DB, sceneId: string, ids: string[]): Promise<void> {
-  await db.transaction(async tx => {
-    await tx.execute('DELETE FROM scene_cards WHERE scene_id = ?', [sceneId]);
-    for (let i = 0; i < ids.length; i++) {
-      await tx.execute('INSERT INTO scene_cards (scene_id, item_id, sort) VALUES (?, ?, ?)', [
-        sceneId,
-        ids[i],
-        i,
-      ]);
-    }
   });
 }

@@ -12,12 +12,13 @@ import type { ParsedCard } from './cards';
 export type CategoryLite = {
   id: string;
   name: string;
-  builtin_key: string | null;
+  icon: string | null;
 };
 
 export type ConflictPolicy = 'overwrite' | 'copy' | 'skip';
 
 export type AdoptItem = {
+  /** Resolved real category id (never a display name). */
   categoryId: string;
   title: string;
   contentMd: string;
@@ -36,31 +37,33 @@ function normalize(value: string): string {
 }
 
 /**
- * Resolve a card's category id, in priority order (TECH §11.4):
- *   1. the reply's `categoryId` matches a category `builtin_key`
- *   2. the reply's `categoryId` matches a category id
- *   3. fall back to the session anchor category
- *   4. `null` (the UI must mark the card as un-adoptable)
+ * Resolve a card's destination category, by name only:
+ *   1. the generator scene's target category (explicit, when bound)
+ *   2. the reply's `categoryName` matches a category `name`
+ *   3. `null` — the UI then offers a manual category picker
+ *
+ * `categoryName` is what the model writes (e.g.「人物」), never a real id, so a
+ * name match is the whole translation step.
  */
 export function resolveCardCategory(
-  card: Pick<ParsedCard, 'categoryId'>,
+  card: Pick<ParsedCard, 'categoryName'>,
   categories: CategoryLite[],
-  anchorCategoryId: string | null,
+  sceneTargetCategoryId: string | null,
 ): string | null {
-  const key = normalize(card.categoryId ?? '');
-  if (key) {
-    const byBuiltin = categories.find(
-      category => category.builtin_key !== null && normalize(category.builtin_key) === key,
-    );
-    if (byBuiltin) {
-      return byBuiltin.id;
-    }
-    const byId = categories.find(category => normalize(category.id) === key);
-    if (byId) {
-      return byId.id;
+  if (sceneTargetCategoryId) {
+    const bound = categories.find(category => category.id === sceneTargetCategoryId);
+    if (bound) {
+      return bound.id;
     }
   }
-  return anchorCategoryId || null;
+  const key = normalize(card.categoryName ?? '');
+  if (key) {
+    const byName = categories.find(category => normalize(category.name) === key);
+    if (byName) {
+      return byName.id;
+    }
+  }
+  return null;
 }
 
 /** `标题 副本`, `标题 副本 2`, … until the title is free inside the category. */
@@ -84,8 +87,8 @@ function titleSet(rows: { title: string }[]): Set<string> {
 
 /**
  * Write the selected cards into their categories. Duplicates are resolved by
- * the caller's per-item policy; document categories only ever overwrite their
- * single card. `saveItem` already syncs the book title for the `work` card.
+ * the caller's per-item policy; document categories are always overwritten
+ * (a document category only ever holds a single card).
  */
 export async function adoptCards(
   db: DB,

@@ -348,14 +348,11 @@ export async function saveItem(
   let counts: CascadeCounts = { refCount: 0, relationCount: 0 };
   await db.transaction(async tx => {
     const res = await tx.execute(
-      `SELECT i.book_id, i.title, c.builtin_key
-         FROM lore_items i
-         JOIN lore_categories c ON c.id = i.category_id
-        WHERE i.id = ?`,
+      'SELECT book_id, title FROM lore_items WHERE id = ?',
       [input.id],
     );
     const row = (res.rows?.[0] ?? null) as
-      | { book_id: string; title: string; builtin_key: string | null }
+      | { book_id: string; title: string }
       | null;
 
     await tx.execute(
@@ -372,13 +369,6 @@ export async function saveItem(
       });
     }
 
-    if (row && row.builtin_key === 'work' && row.title !== title) {
-      await tx.execute('UPDATE books SET title = ?, updated_at = ? WHERE id = ?', [
-        title,
-        ts,
-        row.book_id,
-      ]);
-    }
   });
   return counts;
 }

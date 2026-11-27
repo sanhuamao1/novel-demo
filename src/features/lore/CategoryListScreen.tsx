@@ -35,6 +35,7 @@ import { RelationEditor } from '../../components/RelationEditor';
 import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
 import type { RelationConfig } from '../../components/RelationRow';
 import { getDb } from '../../db/db';
+import { listAllScenes } from '../../db/repos/scenes';
 import {
   countCardsByCategory,
   getCategory,
@@ -81,6 +82,7 @@ export function CategoryListScreen() {
   const [activeCategoryId, setActiveCategoryId] = useState(route.params.categoryId);
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
+  const [generatorSceneId, setGeneratorSceneId] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [view, setView] = useState<ViewMode>('cards');
@@ -194,6 +196,9 @@ export function CategoryListScreen() {
     if (bookId) {
       setCounts(await countCardsByCategory(db, bookId));
     }
+    const scenes = bookId ? await listAllScenes(db, bookId) : [];
+    const generator = scenes.find(scene => scene.target_category_id === activeCategoryId) ?? null;
+    setGeneratorSceneId(generator?.id ?? null);
     if (cat && cat.view === 'card') {
       setItems(await listByCategory(db, activeCategoryId));
     } else {
@@ -406,15 +411,15 @@ export function CategoryListScreen() {
     },
     {
       key: 'ai',
-      label: category?.scene_id ? 'AI 生成' : 'AI 生成（未配置场景）',
-      disabled: !category?.scene_id,
+      label: generatorSceneId ? 'AI 生成' : 'AI 生成（未配置场景）',
+      disabled: !generatorSceneId,
       onPress: () => {
-        if (!category?.scene_id) {
+        if (!generatorSceneId) {
           return;
         }
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', { sceneId: category.scene_id });
+          ?.navigate('Ai', { sceneId: generatorSceneId });
       },
     },
   ];

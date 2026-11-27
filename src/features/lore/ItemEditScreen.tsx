@@ -35,6 +35,7 @@ import {
   saveItem,
 } from '../../db/repos/items';
 import { getRelationsText } from '../../db/repos/relations';
+import { listAllScenes } from '../../db/repos/scenes';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { hasUnsupportedSyntax, insertRef, removeRef, type RefToken, type Sel } from '../../lib/refs';
 import { relationsOfItem } from '../../lib/relations';
@@ -306,10 +307,21 @@ export function ItemEditScreen() {
     enqueueSave()
       .catch(error => console.log('[Moxia] save before AI failed', error))
       .finally(() => {
-        const sceneId = categoryRef.current?.scene_id ?? null;
-        navigation
-          .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', sceneId ? { sceneId } : undefined);
+        const cat = categoryRef.current;
+        if (!cat) {
+          navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
+          return;
+        }
+        getDb()
+          .then(db => listAllScenes(db, cat.book_id ?? ''))
+          .then(scenes => {
+            const generator =
+              scenes.find(scene => scene.target_category_id === cat.id) ?? null;
+            navigation
+              .getParent<BottomTabNavigationProp<TabParamList>>()
+              ?.navigate('Ai', generator ? { sceneId: generator.id } : undefined);
+          })
+          .catch(error => console.log('[Moxia] resolve generator scene failed', error));
       });
   }, [clearTimer, enqueueSave, navigation]);
 

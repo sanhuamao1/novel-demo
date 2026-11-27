@@ -9,6 +9,7 @@ import {
 } from './presets';
 import { nextSort, now } from './sql';
 import { SETTING_CURRENT_BOOK } from './repos/settings';
+import { DEFAULT_CATEGORY_ICONS } from '../lib/categoryIcon';
 import type { BookStatus } from './types';
 
 /**
@@ -38,7 +39,7 @@ export async function createBookWithPresets(
       [bookId, bookTitle, status, bookSort, ts, ts],
     );
 
-    // 1. Copy preset categories, keeping a builtin_key → new-id map. Each
+    // 1. Copy preset categories (each gets its default icon + prefill template).
     //    category owns its new-card prefill template (the skeleton with the
     //    same key); scenes stay AI-only.
     const categoryIdByKey = new Map<string, string>();
@@ -52,19 +53,19 @@ export async function createBookWithPresets(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-            scene_id, card_template_id, is_preset, builtin_key, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, ?, '', '{}', NULL, ?, 1, ?, ?, ?, ?)`,
+            card_template_id, is_preset, sort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, 1, ?, ?, ?)`,
         [
           categoryId,
           bookId,
           c.name,
+          DEFAULT_CATEGORY_ICONS[c.key] ?? 'file',
           c.placement,
           c.view,
           c.relForward,
           c.relBoth,
           c.relDesc,
           templateId,
-          c.key,
           i,
           ts,
           ts,
@@ -109,9 +110,9 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO scenes
            (id, book_id, name, icon, type, output_kind, system_prompt, switches,
-            ai_config_id, output_template_id, scene_model_json, is_builtin, builtin_key,
-            sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, 'text', ?, '{}', NULL, ?, '{}', 1, ?, ?, ?, ?)`,
+            ai_config_id, output_template_id, scene_model_json, is_builtin,
+            target_category_id, sort, created_at, updated_at)
+         VALUES (?, ?, ?, '', ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
         [
           sceneId,
           bookId,
@@ -119,7 +120,6 @@ export async function createBookWithPresets(
           s.type,
           s.systemPrompt,
           outputTemplateId,
-          s.key,
           i,
           ts,
           ts,
@@ -127,14 +127,14 @@ export async function createBookWithPresets(
       );
     }
 
-    // 4. Bind each generator category to its scene.
+    // 4. Point each generator scene at its target category.
     for (const [categoryKey, sceneKey] of Object.entries(CATEGORY_SCENE_MAP)) {
       const categoryId = categoryIdByKey.get(categoryKey);
       const sceneId = sceneIdByKey.get(sceneKey);
       if (categoryId && sceneId) {
-        await tx.execute('UPDATE lore_categories SET scene_id = ? WHERE id = ?', [
-          sceneId,
+        await tx.execute('UPDATE scenes SET target_category_id = ? WHERE id = ?', [
           categoryId,
+          sceneId,
         ]);
       }
     }

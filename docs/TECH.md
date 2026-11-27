@@ -185,8 +185,8 @@ src/
     conversationStore.ts     模块级会话运行时（流式跨 Tab 存活）
     contextBuilder.ts        场景 → 请求体（提示词拼接）
     polishRuntime.ts         润色一次性流式（不落 ai_sessions）
-  native/
-    selectionMenu.ts         原生选中菜单桥接（M8 重建；M0 PoC 版本已删除）
+    summaryRuntime.ts        摘要一次性非流式（内置场景 summary）
+  native/                    已清空：系统选中菜单模块在 M8 收尾删除
 ```
 
 ---
@@ -283,7 +283,7 @@ CREATE TABLE scenes (
   output_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL,  -- M7.5：绑 kind='output' 模板
   scene_model_json TEXT NOT NULL DEFAULT '{}', -- M7.5：{ configId, model, temperature, max_tokens, top_p, thinking, reasoning_effort }
   is_builtin INTEGER NOT NULL DEFAULT 0,
-  builtin_key TEXT,                            -- polish|char_gen|place_gen|org_gen|item_gen|book_idea
+  target_category_id TEXT REFERENCES lore_categories(id) ON DELETE SET NULL,  -- 卡片生成场景的输出分类（归属优先用它）
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -304,9 +304,7 @@ CREATE TABLE lore_categories (
   rel_desc INTEGER NOT NULL DEFAULT 0,         -- 允许 | 描述
   relations_text TEXT NOT NULL DEFAULT '',     -- 一行一条
   graph_layout_json TEXT NOT NULL DEFAULT '{}',-- { itemId: {x,y} }
-  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL,  -- 该分类的生成场景（document/大纲/事件为 NULL）
   is_preset INTEGER NOT NULL DEFAULT 0,
-  builtin_key TEXT,                            -- work|character|place|org|item|world|outline|event|(null)
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -371,7 +369,7 @@ CREATE TABLE ai_messages (
   content TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'done',         -- streaming|done|aborted|error
   context_json TEXT,
-  meta_json TEXT NOT NULL DEFAULT '{}',
+  meta_json TEXT NOT NULL DEFAULT '{}',       -- assistant: { outputTemplateKey, sceneId, error? }
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -436,9 +434,9 @@ type GraphLayout = { [itemId: string]: { x: number; y: number } };
 
 // lore_categories.icon
 // 存「图标键」而非 emoji/字符；由 components/CategoryIcon 用 react-native-svg 绘制。
-// 预设默认键：work=book / character=user / place=map / org=landmark /
-//             item=sword / world=globe / outline=list / event=zap；空串回退 'file'。
-// 可选键集见 lib/categoryIcon.ts 的 CATEGORY_ICON_CHOICES。
+// 初始化（seed / 建书）时按预设 key 写入默认图标，运行时只读 icon，空则回退 'file'。
+// 预设默认：work=book / character=user / place=map / org=landmark /
+//           item=sword / world=globe / outline=list / event=zap
 
 // lore_categories.relations_text 的解析结果
 type Relation = {
@@ -982,9 +980,12 @@ async function send(session, input) {
   ```
   ## 输出要求
   只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
-  {"items":[{"categoryId":"<分类 builtin_key 或 id>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
-  可返回一张或多张卡片；每张卡片的正文严格遵循「## 关联内容」中给出的结构。
-  正文格式：列表项之间不要空行（不要写成“松散列表”），列表项紧挨着写；小节标题与正文之间保留一个空行。
+  {"items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
+  可返回一张或多张卡片。规则：
+  - categoryName 必须填分类名称本身（如 人物、地点、作品、世界观、大纲、事件），不要填英文 key 或数据库 id。
+  - title 只写名称本身（如 《破局》、现代金融都市），不要带「作品卡片：」「人物卡片：」等分类前缀，也不要加句末句号。
+  - 每张卡片的正文严格遵循「## 关联内容」中给出的结构。
+  正文格式：列表项之间不要空行，列表项紧挨着写；小节标题与正文之间保留一个空行。
   ```
 - **`output_text`（名称「纯文本」）**：
   ```
@@ -998,24 +999,27 @@ AI 返回：
 ```json
 {
   "items": [
-    { "categoryId": "character", "title": "李长风", "contentMd": "## 基础\n- 身份：…" },
-    { "categoryId": "place", "title": "落雁城", "contentMd": "## 概览\n…" }
+    { "categoryName": "人物", "title": "李长风", "contentMd": "## 基础\n- 身份：…" },
+    { "categoryName": "地点", "title": "落雁城", "contentMd": "## 概览\n…" }
   ]
 }
 ```
 
-- 灵感起书同理，只是 `items` 里可混合多个分类（含 `work`、`world` 的文档卡片、`outline`、`event`）。
-- `categoryId` 优先按 `builtin_key` 解析到本书对应分类，其次按分类 id。
-- 解析容错：先 `JSON.parse`；失败则截取首个 `{` 到最后一个 `}`；再失败退化为纯文本展示 + 「手动填入」。
+- 跨分类同批返回，只有 `items` 的卡片集合（含 `作品`/`世界观` 文档型卡片、`大纲`/`事件`）。
+- `categoryName` 是**分类名称**（AI 拿不到真实 id）：落库时按名称查到本书分类的真实 id。
+- 若解析失败用 `JSON.parse`，失败则截取首个 `{` 到最后一个 `}`，再失败退化为纯文本展示 + 「手动复制」。
 
-**卡片渲染与采纳**
+**卡片渲染与归属**
 
-- `cards` 回复在气泡内渲染为卡片列表（标题 + 正文首段），点卡片展开详情（`MarkdownView`）。
-- 采纳：逐张或全选 → 新建 `lore_items`；同名标题提示「覆盖 / 另存为新卡片 / 跳过」。
-- 采纳走改名同步事务（§9.4），生成正文即按分类骨架模板组织。
-- 「作品」卡片采纳时同时更新 `books.title`（书名）与状态。
-- 若卡片缺少 `categoryId` 或指向不存在的分类 → 回退到会话锚点分类；仍无则标红要求先选分类。
-
+- `cards` 回复渲染为卡片列表（标题 + 折叠正文），点卡片展开（`MarkdownView`）。
+- **卡片头部 = 分类图标 + 标题**（不显示分类名文字）；标题由模板约束为纯名称。
+- **归属解析**（`lib/adoptCards.resolveCardCategory`）：
+  1. 生成场景绑定的 `scenes.target_category_id`（最确定）；
+  2. 卡片 `categoryName` 与本书分类 `name` 匹配（trim + 忽略大小写）；
+  3. 都没有 → 返回 `null`，UI 显示可点的「选择分类」，用户选中后**仅本次**生效。
+- 采纳：逐张或全选 → 新建 `lore_items`；卡片型分类同名提示「覆盖 / 另存为新卡片 / 跳过」。
+- 文档型分类（作品/世界观）：采纳即**整张覆盖**该分类唯一卡片（标题 + 正文）。
+- **作品卡与书名解耦**：改作品卡标题不再同步 `books.title`（书名只在书架重命名时改）。
 ### 11.5 场景与内置场景（M7.5 后）
 
 | builtin_key | 名称 | type（用途） | 归属 | 输出模板 | 提示词 `@` 关联 |
@@ -1038,7 +1042,7 @@ AI 返回：
 
 **润色的触发**
 
-- 选中菜单点击「润色」→ 打开章节内 `PolishPopover`（不切 Tab、不建会话）→ 选区作为第一条 user 消息 → 立即流式。
+- 选中文字后点章节标题栏下方**固定 AI 行**的「润色」→ 打开章节内 `PolishPopover`（不切 Tab、不建会话）→ 选区作为第一条 user 消息 → 立即流式。
 
 **卡片生成的触发（会话先建、场景后配）**
 
@@ -1233,9 +1237,11 @@ M0 PoC 顺序：
 
 由当前书 `scenes` 中 `type='menu'` 的全部场景生成，当前只有「润色」。点击 → 打开章节内 `PolishPopover`（不切 Tab、不建会话），选区自动填入。
 
-### 12.4 M8 实现结论
+### 12.4 M8 实现结论（已整体弃用，仅作踩坑记录）
 
-- **自定义项置顶**：`menu.add(Menu.NONE, itemId, CUSTOM_ORDER, label)`，`CUSTOM_ORDER = 0`（**非负**；排序在系统项 cut=4 之前，且不触发 `MenuBuilder` 分类越界崩溃）。⚠️ **禁止使用负 order**——高 16 位变 0xFFFF 会 `IllegalArgumentException`（MIUI 实测崩溃）。
+> **实测结论**：`order=0` 虽不崩溃，但默认 `menu.add` 不带 `showAsAction`（= `SHOW_AS_ACTION_NEVER`）会被 `FloatingToolbar` 归入「⋮」溢出，**排不到前面**；改用 `SHOW_AS_ACTION_ALWAYS` 又依赖 ROM 是否尊重（MIUI 不可靠）。加上 `textAssist`（问小爱）恒占首位、`ACTION_PROCESS_TEXT`（翻译等）不可移，最终**放弃系统菜单**，改应用内固定 AI 行。以下为放弃前的技术记录：
+
+- **自定义项顺序**：`menu.add(Menu.NONE, itemId, CUSTOM_ORDER, label)`，`CUSTOM_ORDER = 0`（**非负**）。⚠️ **禁止负 order**——高 16 位变 0xFFFF 会 `IllegalArgumentException`（MIUI 实测崩溃）。但 order 仅在同档内生效，无法越过 `textAssist` 与溢出分档。
 - **清理智能项**：对每个 `ReactEditText` 调用 `setTextClassifier(TextClassifier.NO_OP)`（API 26+，记录原值并在 `uninstall()` 还原，`onCreateActionMode` 再防御性设置一次），去掉「搜索 / 翻译 / 分享 / 智能选择」等分类项。
 - **保留项**：剪切 / 复制 / 粘贴 / 全选（系统核心项）与第三方 `ACTION_PROCESS_TEXT` 动作（词典/翻译 App）无法移除，属 Android 限制。
 - **幂等与还原**：每个 `ReactEditText` 仅包一层（`WeakHashMap`），刷新时清旧项（`ownedItemIds`）再按当前 actions 重建；`uninstall()` 还原 callback 与 classifier。
@@ -1323,7 +1329,7 @@ JSON 结构：
 2. `FileAccess.readFile(path, 'utf8')` → `JSON.parse`；
 3. 校验 `app` 与 `schemaVersion`；
 4. 冲突策略：`作为新作品导入`（重生成所有 id，书名加「(导入)」）/ `覆盖同名作品`（删原书前先为受影响章节建 `import` 快照）；
-5. 单事务写入，`idMap` 重映射所有外键（含 `lore_categories.scene_id`、`scene_templates`、`scene_cards`）；
+5. 单事务写入，`idMap` 重映射所有外键（含 `scenes.target_category_id`、`scene_templates`、`scene_cards`）；
 6. 结果页：新建 N 部、M 章、K 张卡片、J 条关系。
 
 > 导入时若 `mdTemplates` 与本地预设同名，按 id 匹配；新 id 的模板直接插入。

@@ -10,16 +10,16 @@ describe('parseCardsPayload', () => {
     const result = parseCardsPayload(
       JSON.stringify({
         items: [
-          { categoryId: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
-          { categoryId: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
+          { categoryName: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
+          { categoryName: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
         ],
       }),
     );
     expect(result).toEqual({
       ok: true,
       cards: [
-        { categoryId: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
-        { categoryId: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
+        { categoryName: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
+        { categoryName: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
       ],
     });
   });
@@ -29,7 +29,7 @@ describe('parseCardsPayload', () => {
     const result = parseCardsPayload(raw);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.cards).toEqual([{ categoryId: '', title: '甲', contentMd: '正文' }]);
+      expect(result.cards).toEqual([{ categoryName: '', title: '甲', contentMd: '正文' }]);
     }
   });
 
@@ -39,7 +39,7 @@ describe('parseCardsPayload', () => {
     );
     expect(result).toEqual({
       ok: true,
-      cards: [{ categoryId: 'place', title: '乙', contentMd: '正文' }],
+      cards: [{ categoryName: 'place', title: '乙', contentMd: '正文' }],
     });
   });
 
@@ -49,7 +49,7 @@ describe('parseCardsPayload', () => {
     );
     expect(result).toEqual({
       ok: true,
-      cards: [{ categoryId: '', title: '未命名', contentMd: '只有正文' }],
+      cards: [{ categoryName: '', title: '未命名', contentMd: '只有正文' }],
     });
   });
 
@@ -101,14 +101,12 @@ describe('readMessageMeta', () => {
         JSON.stringify({
           outputTemplateKey: 'output_cards',
           sceneId: 's1',
-          categoryAnchorId: 'c1',
           error: 'boom',
         }),
       ),
     ).toEqual({
       outputTemplateKey: 'output_cards',
       sceneId: 's1',
-      categoryAnchorId: 'c1',
       error: 'boom',
     });
   });
@@ -117,7 +115,6 @@ describe('readMessageMeta', () => {
     const empty = {
       outputTemplateKey: null,
       sceneId: null,
-      categoryAnchorId: null,
       error: null,
     };
     expect(readMessageMeta(undefined)).toEqual(empty);
