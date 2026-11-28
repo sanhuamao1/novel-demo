@@ -284,7 +284,7 @@ export function DocumentEditor({ categoryId, mode }: Props) {
   }
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView behavior="padding" style={styles.container}>
       {unsupported ? (
         <View style={styles.warning}>
           <Text style={styles.warningText}>
@@ -294,7 +294,7 @@ export function DocumentEditor({ categoryId, mode }: Props) {
       ) : null}
 
       {mode === 'source' ? (
-        <KeyboardAvoidingView style={styles.editorArea} behavior="padding">
+        <View style={styles.editorArea}>
           <TextInput
             ref={inputRef}
             style={styles.editor}
@@ -315,7 +315,7 @@ export function DocumentEditor({ categoryId, mode }: Props) {
             onOrdered={handleOrdered}
             onRef={handleOpenPicker}
           />
-        </KeyboardAvoidingView>
+        </View>
       ) : (
         <MarkdownView
           value={content}
@@ -341,7 +341,7 @@ export function DocumentEditor({ categoryId, mode }: Props) {
         onOpenItem={handleOpenItem}
         onClose={() => setPopover(null)}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

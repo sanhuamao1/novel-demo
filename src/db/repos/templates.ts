@@ -47,16 +47,17 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
       WHERE card_template_id IS NOT NULL`,
   );
 
+  // Scenes bind templates only via `@` refs in their prompt (`[[t:..]]`); the
+  // output template is derived from the scene role, not stored, so it is not a
+  // template "usage" here.
   const sceneRows = await queryAll<{
     id: string;
     name: string;
     icon: string;
     system_prompt: string;
-    output_template_id: string | null;
   }>(
     db,
-    `SELECT id, name, icon, system_prompt, output_template_id
-       FROM scenes`,
+    `SELECT id, name, icon, system_prompt FROM scenes`,
   );
 
   const categoriesByTemplate = new Map<string, TemplateBinding[]>();
@@ -73,9 +74,6 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
       if (ref.kind === 'template') {
         bound.add(ref.id);
       }
-    }
-    if (row.output_template_id) {
-      bound.add(row.output_template_id);
     }
     for (const templateId of bound) {
       const list = scenesByTemplate.get(templateId) ?? [];
@@ -108,11 +106,7 @@ export async function createTemplate(
   const ts = now();
   const name =
     input.name.trim() ||
-    (input.kind === 'skeleton'
-      ? '新建骨架'
-      : input.kind === 'output'
-        ? '新建输出要求'
-        : '新建提示词片段');
+    (input.kind === 'skeleton' ? '新建骨架' : '新建输出模板');
   const content = input.content ?? '';
   const sort = await nextSort(db, 'md_templates', '1 = 1');
   await run(

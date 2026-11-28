@@ -17,7 +17,7 @@ export type SceneEditableField =
   | 'name'
   | 'icon'
   | 'system_prompt'
-  | 'output_template_id'
+  | 'role'
   | 'scene_model_json';
 
 function isFiniteNumber(value: unknown): value is number {

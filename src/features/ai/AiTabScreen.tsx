@@ -23,8 +23,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
+import { CascadePopover, type CascadeRoot } from '../../components/CascadePopover';
 import { SendIcon } from '../../components/SendIcon';
-import { readMessageMeta } from '../../lib/messageMeta';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
@@ -426,30 +426,50 @@ export function AiTabScreen() {
     modelChipRef.current?.measureInWindow((x, y, w, h) => setModelAnchor({ x, y, w, h }));
   }, [configs.length, toast]);
 
-  const sceneItems: PopoverItem[] = [
-    {
-      key: 'default',
-      label: '默认对话',
-      active: (session?.scene_id ?? null) === null,
-      onPress: () => {
-        handleSceneSelect(null).catch(error =>
-          console.log('[Moxia] scene select failed', error),
-        );
+  const sceneRoots: CascadeRoot[] = useMemo(() => {
+    const currentSceneId = session?.scene_id ?? null;
+    const cardScenes = scenes.filter(scene => scene.role === 'card');
+    const ideaScene = scenes.find(scene => scene.role === 'idea') ?? null;
+
+    const selectScene = (sceneId: string | null) => {
+      handleSceneSelect(sceneId).catch(error =>
+        console.log('[Moxia] scene select failed', error),
+      );
+    };
+
+    const roots: CascadeRoot[] = [
+      {
+        key: 'default',
+        label: '默认对话',
+        active: currentSceneId === null,
+        onPress: () => selectScene(null),
       },
-    },
-    ...scenes
-      .filter(scene => scene.run_mode !== 'summary')
-      .map(scene => ({
-        key: scene.id,
-        label: scene.name,
-        active: session?.scene_id === scene.id,
-        onPress: () => {
-          handleSceneSelect(scene.id).catch(error =>
-            console.log('[Moxia] scene select failed', error),
-          );
-        },
-      })),
-  ];
+    ];
+
+    if (cardScenes.length > 0) {
+      roots.push({
+        key: 'card',
+        label: '生成器',
+        children: cardScenes.map(scene => ({
+          key: scene.id,
+          label: scene.name,
+          active: currentSceneId === scene.id,
+          onPress: () => selectScene(scene.id),
+        })),
+      });
+    }
+
+    if (ideaScene) {
+      roots.push({
+        key: 'idea',
+        label: '灵感起书',
+        active: currentSceneId === ideaScene.id,
+        onPress: () => selectScene(ideaScene.id),
+      });
+    }
+
+    return roots;
+  }, [scenes, session?.scene_id, handleSceneSelect]);
 
   const modelItems: PopoverItem[] = useMemo(() => {
     const items: PopoverItem[] = [];
@@ -577,10 +597,6 @@ export function AiTabScreen() {
 
   const renderMessage = useCallback(
     ({ item }: { item: AiMessageRow }) => {
-      const sceneId = readMessageMeta(item.meta_json).sceneId;
-      const targetCategoryId =
-        (sceneId ? scenes.find(scene => scene.id === sceneId) : null)
-          ?.target_category_id ?? null;
       return (
         <MessageBubble
           role={item.role}
@@ -589,7 +605,6 @@ export function AiTabScreen() {
           metaJson={item.meta_json}
           itemNameById={itemNameById}
           categories={categories}
-          targetCategoryId={targetCategoryId}
           adopted={adoptedMessageIds.has(item.id)}
           onAdopt={entries => {
             handleAdoptCards(item.id, entries).catch(error =>
@@ -599,7 +614,7 @@ export function AiTabScreen() {
         />
       );
     },
-    [itemNameById, categories, scenes, adoptedMessageIds, handleAdoptCards],
+    [itemNameById, categories, adoptedMessageIds, handleAdoptCards],
   );
 
   return (
@@ -697,9 +712,9 @@ export function AiTabScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      <Popover
+      <CascadePopover
         visible={sceneAnchor !== null}
-        items={sceneItems}
+        roots={sceneRoots}
         onClose={() => setSceneAnchor(null)}
         bottom={sceneAnchor ? height - sceneAnchor.y + 6 : 0}
         right={

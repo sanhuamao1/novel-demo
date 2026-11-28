@@ -16,35 +16,17 @@ const categories: CategoryLite[] = [
 
 describe('resolveCardCategory', () => {
   it('matches by category name', () => {
-    expect(resolveCardCategory({ categoryName: '人物' }, categories, null)).toBe(
-      'cat_character',
-    );
-    expect(resolveCardCategory({ categoryName: '自定义' }, categories, null)).toBe(
-      'CustomId',
-    );
+    expect(resolveCardCategory({ categoryName: '人物' }, categories)).toBe('cat_character');
+    expect(resolveCardCategory({ categoryName: '自定义' }, categories)).toBe('CustomId');
   });
 
   it('tolerates surrounding whitespace', () => {
-    expect(resolveCardCategory({ categoryName: '  地点 ' }, categories, null)).toBe(
-      'cat_place',
-    );
-  });
-
-  it('prefers the scene target category when bound', () => {
-    expect(
-      resolveCardCategory({ categoryName: '人物' }, categories, 'cat_place'),
-    ).toBe('cat_place');
-  });
-
-  it('ignores a scene target that no longer exists', () => {
-    expect(
-      resolveCardCategory({ categoryName: '人物' }, categories, 'missing'),
-    ).toBe('cat_character');
+    expect(resolveCardCategory({ categoryName: '  地点 ' }, categories)).toBe('cat_place');
   });
 
   it('returns null when nothing matches', () => {
-    expect(resolveCardCategory({ categoryName: '不存在' }, categories, null)).toBeNull();
-    expect(resolveCardCategory({ categoryName: '' }, categories, null)).toBeNull();
+    expect(resolveCardCategory({ categoryName: '不存在' }, categories)).toBeNull();
+    expect(resolveCardCategory({ categoryName: '' }, categories)).toBeNull();
   });
 
   it('takes the first category on a duplicate name', () => {
@@ -52,7 +34,7 @@ describe('resolveCardCategory', () => {
       { id: 'a', name: '人物', icon: null },
       { id: 'b', name: '人物', icon: null },
     ];
-    expect(resolveCardCategory({ categoryName: '人物' }, dup, null)).toBe('a');
+    expect(resolveCardCategory({ categoryName: '人物' }, dup)).toBe('a');
   });
 });
 

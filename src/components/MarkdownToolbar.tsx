@@ -6,20 +6,11 @@ type Props = {
   onUnordered: () => void;
   onOrdered: () => void;
   onRef?: () => void;
-  onTemplate?: () => void;
-  showTemplate?: boolean;
 };
 
 type Item = { key: string; label: string; onPress: () => void };
 
-export function MarkdownToolbar({
-  onHeading,
-  onUnordered,
-  onOrdered,
-  onRef,
-  onTemplate,
-  showTemplate,
-}: Props) {
+export function MarkdownToolbar({ onHeading, onUnordered, onOrdered, onRef }: Props) {
   const items: Item[] = [
     { key: 'h2', label: '##', onPress: () => onHeading(2) },
     { key: 'h3', label: '###', onPress: () => onHeading(3) },
@@ -28,9 +19,6 @@ export function MarkdownToolbar({
   ];
   if (onRef) {
     items.push({ key: 'ref', label: '@', onPress: onRef });
-  }
-  if (showTemplate && onTemplate) {
-    items.push({ key: 'tpl', label: '模板', onPress: onTemplate });
   }
 
   return (

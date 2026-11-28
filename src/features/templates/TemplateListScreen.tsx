@@ -33,8 +33,7 @@ type Anchor = { x: number; y: number; w: number; h: number };
 
 const KIND_TABS: { key: TemplateKind; label: string }[] = [
   { key: 'skeleton', label: '骨架' },
-  { key: 'prompt', label: '提示词' },
-  { key: 'output', label: '输出要求' },
+  { key: 'output', label: '输出模板' },
 ];
 
 /** Small pill summarising one usage type as an icon + count (no emoji). */
@@ -112,10 +111,10 @@ export function TemplateListScreen() {
     [toast],
   );
 
+  // Output templates are fixed (文本/卡片) and derived by scene role, so they
+  // cannot be created by the user; only skeleton templates are new.
   const addItems: PopoverItem[] = [
     { key: 'skeleton', label: '骨架', onPress: () => handleCreate('skeleton') },
-    { key: 'prompt', label: '提示词片段', onPress: () => handleCreate('prompt') },
-    { key: 'output', label: '输出要求', onPress: () => handleCreate('output') },
   ];
 
   const renderItem = ({ item }: { item: TemplateWithUsage }) => {
@@ -184,13 +183,7 @@ export function TemplateListScreen() {
 
       {visible.length === 0 ? (
         <EmptyState
-          title={
-            kind === 'skeleton'
-              ? '还没有骨架模板'
-              : kind === 'output'
-                ? '还没有输出要求模板'
-                : '还没有提示词片段'
-          }
+          title={kind === 'skeleton' ? '还没有骨架模板' : '还没有输出模板'}
           body="点击右上角 ＋ 新建。"
         />
       ) : (

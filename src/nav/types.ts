@@ -32,7 +32,7 @@ export type LoreStackParamList = {
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   TemplateList: undefined;
-  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'prompt' | 'output' };
+  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'output' };
   SceneList: undefined;
   SceneEdit: { sceneId?: string } | undefined;
   AiConfigList: undefined;

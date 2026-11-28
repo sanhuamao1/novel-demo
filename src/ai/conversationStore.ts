@@ -19,8 +19,6 @@ import {
 } from '../db/repos/aiSessions';
 import { getScene } from '../db/repos/scenes';
 import { getLastUsedModel } from '../db/repos/settings';
-import { getTemplate } from '../db/repos/templates';
-import { presetTemplateId } from '../db/presets';
 import type { AiConfigRow, AiMessageStatus, AiSessionRow } from '../db/types';
 import { getDb } from '../db/db';
 import {
@@ -29,6 +27,7 @@ import {
   type ExtraBody,
 } from '../lib/aiProviders';
 import { chooseModel, parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
+import { isCardsRole } from '../lib/sceneRole';
 import {
   chatOnce,
   isConnectionError,
@@ -172,11 +171,9 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     await setTitle(db, current.id, makeTitle(text));
   }
 
-  const outputTemplate = scene?.output_template_id
-    ? await getTemplate(db, scene.output_template_id)
-    : null;
   const baseMeta = {
-    isCards: outputTemplate?.id === presetTemplateId('output_cards'),
+    // Card parsing follows the scene role (card/idea → cards, else text).
+    isCards: scene ? isCardsRole(scene.role) : false,
     sceneId: current.scene_id,
   };
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -452,7 +453,7 @@ export function ChapterEditorScreen() {
 
   // Menu-group scenes drive the AI bar; each dispatches by its executor.
   const aiActions: AiAction[] = menuScenes.map(scene =>
-    scene.run_mode === 'summary'
+    scene.role === 'summary'
       ? {
           key: scene.id,
           label: scene.name,
@@ -467,7 +468,9 @@ export function ChapterEditorScreen() {
   );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
       <View style={styles.header}>
         <BackButton onPress={handleBack} />
         <TextInput
@@ -583,7 +586,7 @@ export function ChapterEditorScreen() {
         onConfirm={handleSaveVersion}
         onCancel={() => setSavingVersion(false)}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

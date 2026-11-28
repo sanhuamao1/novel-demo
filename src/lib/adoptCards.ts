@@ -37,10 +37,10 @@ function normalize(value: string): string {
 }
 
 /**
- * Resolve a card's destination category, by name only:
- *   1. the generator scene's target category (explicit, when bound)
- *   2. the reply's `categoryName` matches a category `name`
- *   3. `null` — the UI then offers a manual category picker
+ * Resolve a card's destination category **by name only** (the generator scene
+ * no longer carries a target category — same model as「灵感起书」):
+ *   1. the reply's `categoryName` matches a category `name`
+ *   2. `null` — the UI then offers a manual category picker (this time only)
  *
  * `categoryName` is what the model writes (e.g.「人物」), never a real id, so a
  * name match is the whole translation step.
@@ -48,14 +48,7 @@ function normalize(value: string): string {
 export function resolveCardCategory(
   card: Pick<ParsedCard, 'categoryName'>,
   categories: CategoryLite[],
-  sceneTargetCategoryId: string | null,
 ): string | null {
-  if (sceneTargetCategoryId) {
-    const bound = categories.find(category => category.id === sceneTargetCategoryId);
-    if (bound) {
-      return bound.id;
-    }
-  }
   const key = normalize(card.categoryName ?? '');
   if (key) {
     const byName = categories.find(category => normalize(category.name) === key);

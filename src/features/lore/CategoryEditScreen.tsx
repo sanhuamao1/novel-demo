@@ -27,8 +27,9 @@ import {
   getCategory,
   updateCategory,
 } from '../../db/repos/categories';
+import { listAllScenes } from '../../db/repos/scenes';
 import { listByKind } from '../../db/repos/templates';
-import type { CategoryRow, CategoryView, MdTemplateRow } from '../../db/types';
+import type { CategoryRow, CategoryView, MdTemplateRow, SceneRow } from '../../db/types';
 import { iconFor } from '../../lib/categoryIcon';
 import type { LoreStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -70,6 +71,7 @@ export function CategoryEditScreen() {
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
+  const [generators, setGenerators] = useState<SceneRow[]>([]);
   const [cardCount, setCardCount] = useState(0);
   const [loading, setLoading] = useState(Boolean(categoryId));
   const [saving, setSaving] = useState(false);
@@ -82,9 +84,11 @@ export function CategoryEditScreen() {
   const [relBoth, setRelBoth] = useState(false);
   const [relDesc, setRelDesc] = useState(false);
   const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
+  const [cardGenSceneId, setCardGenSceneId] = useState<string | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [templateSheetOpen, setTemplateSheetOpen] = useState(false);
+  const [generatorSheetOpen, setGeneratorSheetOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
@@ -95,6 +99,8 @@ export function CategoryEditScreen() {
     const db = await getDb();
     const templateRows = await listByKind(db, 'skeleton');
     setTemplates(templateRows);
+    const scenes = await listAllScenes(db, bookId);
+    setGenerators(scenes.filter(scene => scene.role === 'card'));
 
     if (categoryId) {
       const cat = await getCategory(db, categoryId);
@@ -108,6 +114,7 @@ export function CategoryEditScreen() {
         setRelBoth(cat.rel_both === 1);
         setRelDesc(cat.rel_desc === 1);
         setCardTemplateId(cat.card_template_id);
+        setCardGenSceneId(cat.card_gen_scene_id);
       }
       const counts = await countCardsByCategory(db, bookId);
       setCardCount(counts[categoryId] ?? 0);
@@ -137,6 +144,21 @@ export function CategoryEditScreen() {
     ...templates.map(template => ({
       label: template.name,
       onPress: () => setCardTemplateId(template.id),
+    })),
+  ];
+
+  const generatorName = useMemo(() => {
+    if (!cardGenSceneId) {
+      return '无（不启用 AI 生成）';
+    }
+    return generators.find(scene => scene.id === cardGenSceneId)?.name ?? '无';
+  }, [cardGenSceneId, generators]);
+
+  const generatorItems: ActionSheetItem[] = [
+    { label: '无（不启用 AI 生成）', onPress: () => setCardGenSceneId(null) },
+    ...generators.map(scene => ({
+      label: scene.name,
+      onPress: () => setCardGenSceneId(scene.id),
     })),
   ];
 
@@ -172,6 +194,7 @@ export function CategoryEditScreen() {
           rel_both: relationsOn && relBoth ? 1 : 0,
           rel_desc: relationsOn && relDesc ? 1 : 0,
           card_template_id: cardTemplateId,
+          card_gen_scene_id: isDocument ? null : cardGenSceneId,
         });
       } else {
         await createCategory(db, {
@@ -180,6 +203,7 @@ export function CategoryEditScreen() {
           icon,
           view,
           templateId: cardTemplateId,
+          generatorSceneId: isDocument ? null : cardGenSceneId,
         });
       }
       navigation.goBack();
@@ -204,6 +228,7 @@ export function CategoryEditScreen() {
     relBoth,
     relDesc,
     cardTemplateId,
+    cardGenSceneId,
     navigation,
     toast,
   ]);
@@ -324,6 +349,16 @@ export function CategoryEditScreen() {
           <Text style={styles.pickerChevron}>▾</Text>
         </Pressable>
 
+        {isDocument ? null : (
+          <>
+            <Text style={styles.label}>生成场景（分类页「AI 生成」用）</Text>
+            <Pressable onPress={() => setGeneratorSheetOpen(true)} style={styles.pickerRow}>
+              <Text style={styles.pickerValue}>{generatorName}</Text>
+              <Text style={styles.pickerChevron}>▾</Text>
+            </Pressable>
+          </>
+        )}
+
         {category && !isPreset ? (
           <Pressable
             onPress={() => setDeleting(true)}
@@ -345,6 +380,13 @@ export function CategoryEditScreen() {
         title="卡片模板"
         items={templateItems}
         onClose={() => setTemplateSheetOpen(false)}
+      />
+
+      <ActionSheet
+        visible={generatorSheetOpen}
+        title="生成场景"
+        items={generatorItems}
+        onClose={() => setGeneratorSheetOpen(false)}
       />
 
       <ConfirmDialog

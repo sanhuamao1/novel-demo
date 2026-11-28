@@ -45,6 +45,8 @@ export type CategoryRow = {
   relations_text: string;
   graph_layout_json: string;
   card_template_id: string | null;
+  /** Card-generator scene bound to this category (nullable). */
+  card_gen_scene_id: string | null;
   is_preset: number;
   sort: number;
   created_at: number;
@@ -62,7 +64,7 @@ export type LoreItemRow = {
   updated_at: number;
 };
 
-export type TemplateKind = 'skeleton' | 'prompt' | 'output';
+export type TemplateKind = 'skeleton' | 'output';
 
 export type MdTemplateRow = {
   id: string;
@@ -75,29 +77,25 @@ export type MdTemplateRow = {
   updated_at: number;
 };
 
-/** Where a scene is placed / grouped (user-changeable). */
-export type SceneGroup = 'menu' | 'card' | 'idea';
-/** How a scene executes when triggered (fixed by the preset). */
-export type SceneRunMode = 'polish' | 'summary' | 'cards';
+/**
+ * A scene's single role. It derives the entry group, execution, output format
+ * and shared output template (see `lib/sceneRole.ts`):
+ *   polish  → menu group,  selection polish,      text   (纯文本模板)
+ *   summary → menu group,  chapter summary,       text   (纯文本模板)
+ *   card    → card group,  card generator,        cards  (卡片模板)
+ *   idea    → idea group,  灵感起书,               cards  (卡片模板)
+ */
+export type SceneRole = 'polish' | 'summary' | 'card' | 'idea';
 
 export type SceneRow = {
   id: string;
   book_id: string | null;
   name: string;
   icon: string;
-  /** Placement group: menu (AI bar) / card (card generator) / idea (book idea). */
-  group: SceneGroup;
-  /** Executor: polish (selection) / summary (chapter) / cards (JSON cards). */
-  run_mode: SceneRunMode;
-  output_kind: 'text' | 'cards';
+  role: SceneRole;
   system_prompt: string;
-  switches: string;
-  ai_config_id: string | null;
-  output_template_id: string | null;
   scene_model_json: string;
   is_builtin: number;
-  /** Category a card-generator scene writes into (nullable). */
-  target_category_id: string | null;
   sort: number;
   created_at: number;
   updated_at: number;

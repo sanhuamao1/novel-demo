@@ -36,7 +36,8 @@ import { listConfigs } from '../../db/repos/aiConfigs';
 import { getItem, listItemTitles } from '../../db/repos/items';
 import { createScene, getScene, updateScene } from '../../db/repos/scenes';
 import { getTemplate, listByKind } from '../../db/repos/templates';
-import type { AiConfigRow, MdTemplateRow, SceneRow } from '../../db/types';
+import type { AiConfigRow, SceneRole, SceneRow } from '../../db/types';
+import { outputTemplateKeyOf } from '../../lib/sceneRole';
 import {
   REASONING_EFFORTS,
   getProvider,
@@ -114,7 +115,7 @@ export function SceneEditScreen() {
 
   const [name, setName] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
-  const [outputTemplateId, setOutputTemplateId] = useState<string | null>(null);
+  const [role, setRole] = useState<SceneRole>('polish');
   const [configId, setConfigId] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [temperature, setTemperature] = useState('');
@@ -124,13 +125,12 @@ export function SceneEditScreen() {
   const [reasoningEffort, setReasoningEffort] = useState<SceneReasoningEffort>('high');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [outputTemplates, setOutputTemplates] = useState<MdTemplateRow[]>([]);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [nameById, setNameById] = useState<Map<string, string>>(() => new Map());
   const [preview, setPreview] = useState<string | null>(null);
 
-  const [outputSheet, setOutputSheet] = useState(false);
   const [modelAnchor, setModelAnchor] = useState<Anchor | null>(null);
+  const [roleSheet, setRoleSheet] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const modelRef = useRef<ComponentRef<typeof Pressable>>(null);
@@ -141,7 +141,7 @@ export function SceneEditScreen() {
   const pendingCursorRef = useRef<Sel | null>(null);
   const inputRef = useRef<TextInputInstance | null>(null);
   const allowLeaveRef = useRef(false);
-  const baselineRef = useRef({ name: '', prompt: '', output: '', model: '{}' });
+  const baselineRef = useRef({ name: '', prompt: '', role: 'polish' as SceneRole, model: '{}' });
 
   const builtin = scene?.is_builtin === 1;
   const canEditBasics = canEditSceneField(scene, 'name');
@@ -201,13 +201,11 @@ export function SceneEditScreen() {
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const [outputs, configRows, skeletons, itemTitles] = await Promise.all([
-      listByKind(db, 'output'),
+    const [configRows, skeletons, itemTitles] = await Promise.all([
       listConfigs(db),
       listByKind(db, 'skeleton'),
       bookId ? listItemTitles(db, bookId) : Promise.resolve([]),
     ]);
-    setOutputTemplates(outputs);
     setConfigs(configRows);
     const titles = new Map<string, string>();
     for (const item of itemTitles) {
@@ -219,15 +217,9 @@ export function SceneEditScreen() {
     setNameById(titles);
 
     if (!sceneId) {
-      // New custom scenes default to the built-in "纯文本" output template.
-      const defaultOutput = presetTemplateId('output_text');
-      setOutputTemplateId(defaultOutput);
-      baselineRef.current = {
-        name: '',
-        prompt: '',
-        output: defaultOutput ?? '',
-        model: '{}',
-      };
+      // New custom scenes default to the menu `polish` role.
+      setRole('polish');
+      baselineRef.current = { name: '', prompt: '', role: 'polish', model: '{}' };
       setLoading(false);
       return;
     }
@@ -239,7 +231,7 @@ export function SceneEditScreen() {
       setName(row.name);
       setSystemPrompt(row.system_prompt);
       promptRef.current = row.system_prompt;
-      setOutputTemplateId(row.output_template_id);
+      setRole(row.role);
       setConfigId(sceneModel.configId ?? null);
       setModel(sceneModel.model ?? null);
       setTemperature(sceneModel.temperature === undefined ? '' : String(sceneModel.temperature));
@@ -250,7 +242,7 @@ export function SceneEditScreen() {
       baselineRef.current = {
         name: row.name,
         prompt: row.system_prompt,
-        output: row.output_template_id ?? '',
+        role: row.role,
         model: serializeSceneModel(sceneModel),
       };
     }
@@ -277,10 +269,10 @@ export function SceneEditScreen() {
     return (
       name.trim() !== baseline.name ||
       promptRef.current !== baseline.prompt ||
-      (outputTemplateId ?? '') !== baseline.output ||
+      role !== baseline.role ||
       currentModel !== baseline.model
     );
-  }, [name, outputTemplateId, currentModel, scene?.is_builtin]);
+  }, [name, role, currentModel, scene?.is_builtin]);
 
   const persist = useCallback(async () => {
     const trimmed = name.trim();
@@ -294,14 +286,14 @@ export function SceneEditScreen() {
     const patch = {
       name: trimmed,
       system_prompt: promptRef.current,
-      output_template_id: outputTemplateId,
+      role,
       scene_model_json: currentModel,
     };
     if (isNew) {
       await createScene(db, {
         bookId,
         name: trimmed,
-        outputTemplateId,
+        role,
         systemPrompt: promptRef.current,
         sceneModelJson: currentModel,
       });
@@ -311,10 +303,10 @@ export function SceneEditScreen() {
     baselineRef.current = {
       name: trimmed,
       prompt: promptRef.current,
-      output: outputTemplateId ?? '',
+      role,
       model: currentModel,
     };
-  }, [name, bookId, currentModel, isNew, scene, outputTemplateId]);
+  }, [name, bookId, currentModel, isNew, scene, role]);
 
   const save = useCallback(async () => {
     if (saving) {
@@ -393,7 +385,7 @@ export function SceneEditScreen() {
     let active = true;
     setPreview(null);
     const sourcePrompt = scene ? scene.system_prompt : systemPrompt;
-    const sourceOutput = scene ? scene.output_template_id : outputTemplateId;
+    const sourceOutput = presetTemplateId(outputTemplateKeyOf(role));
     (async () => {
       const db = await getDb();
       const assembled = await buildSystemFromPrompt(db, sourcePrompt, sourceOutput);
@@ -409,15 +401,7 @@ export function SceneEditScreen() {
     return () => {
       active = false;
     };
-  }, [
-    tab,
-    mode,
-    scene,
-    scene?.system_prompt,
-    scene?.output_template_id,
-    systemPrompt,
-    outputTemplateId,
-  ]);
+  }, [tab, mode, scene, scene?.system_prompt, systemPrompt, role]);
 
   const handleChangeContent = useCallback((value: string) => {
     const continued = applyListContinuation(promptRef.current, value);
@@ -501,12 +485,9 @@ export function SceneEditScreen() {
     }
   }, []);
 
-  const outputItems: ActionSheetItem[] = [
-    { label: '未绑定', onPress: () => setOutputTemplateId(null) },
-    ...outputTemplates.map(template => ({
-      label: template.name,
-      onPress: () => setOutputTemplateId(template.id),
-    })),
+  const roleItems: ActionSheetItem[] = [
+    { label: '菜单动作（润色，纯文本）', onPress: () => setRole('polish') },
+    { label: '卡片生成（卡片）', onPress: () => setRole('card') },
   ];
 
   const modelItems: PopoverItem[] = useMemo(() => {
@@ -552,8 +533,14 @@ export function SceneEditScreen() {
     modelRef.current?.measureInWindow((x, y, w, h) => setModelAnchor({ x, y, w, h }));
   }, []);
 
-  const outputName =
-    outputTemplates.find(template => template.id === outputTemplateId)?.name ?? '未绑定';
+  const roleLabel =
+    role === 'card'
+      ? '卡片生成（卡片）'
+      : role === 'summary'
+        ? '菜单动作（摘要，纯文本）'
+        : role === 'idea'
+          ? '灵感起书（卡片）'
+          : '菜单动作（润色，纯文本）';
   const modelName = useMemo(() => {
     if (!configId) {
       return '未绑定';
@@ -598,7 +585,9 @@ export function SceneEditScreen() {
   }
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title} numberOfLines={1}>
@@ -663,16 +652,16 @@ export function SceneEditScreen() {
             </Text>
           </View>
 
-          <Text style={styles.label}>输出类型</Text>
+          <Text style={styles.label}>用途（决定入口与输出）</Text>
           {builtin ? (
             <View style={styles.lockedField}>
-              <Text style={styles.lockedText}>{outputName}</Text>
+              <Text style={styles.lockedText}>{roleLabel}</Text>
             </View>
           ) : (
             <Pressable
-              onPress={() => setOutputSheet(true)}
+              onPress={() => setRoleSheet(true)}
               style={({ pressed }) => [styles.selector, pressed && styles.pressed]}>
-              <Text style={styles.selectorText}>{outputName}</Text>
+              <Text style={styles.selectorText}>{roleLabel}</Text>
               <Text style={styles.chevron}>▾</Text>
             </Pressable>
           )}
@@ -837,9 +826,7 @@ export function SceneEditScreen() {
           </View>
 
           {mode === 'source' ? (
-            <KeyboardAvoidingView
-              style={[styles.editorArea, { paddingBottom: insets.bottom }]}
-              behavior="padding">
+            <View style={styles.editorArea}>
               <TextInput
                 ref={inputRef}
                 style={styles.editor}
@@ -860,7 +847,7 @@ export function SceneEditScreen() {
                 onOrdered={handleOrdered}
                 onRef={handleOpenPicker}
               />
-            </KeyboardAvoidingView>
+            </View>
           ) : (
             <ScrollView
               contentContainerStyle={[
@@ -886,10 +873,10 @@ export function SceneEditScreen() {
       )}
 
       <ActionSheet
-        visible={outputSheet}
-        title="输出类型"
-        items={outputItems}
-        onClose={() => setOutputSheet(false)}
+        visible={roleSheet}
+        title="用途"
+        items={roleItems}
+        onClose={() => setRoleSheet(false)}
       />
 
       <Popover
@@ -943,7 +930,7 @@ export function SceneEditScreen() {
           },
         ]}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -4,6 +4,8 @@ import { getTemplate } from '../db/repos/templates';
 import { queryAll } from '../db/sql';
 import { findRefs, type Ref } from '../lib/refs';
 import { parseRelations, serializeRelations } from '../lib/relations';
+import { outputTemplateKeyOf } from '../lib/sceneRole';
+import { presetTemplateId } from '../db/presets';
 
 export type SceneSystemCard = {
   categoryName: string;
@@ -247,5 +249,7 @@ export async function buildSystem(db: DB, sceneId: string | null): Promise<strin
   if (!scene) {
     return null;
   }
-  return buildSystemFromPrompt(db, scene.system_prompt, scene.output_template_id);
+  // Output template is derived from the scene role (shared per output format).
+  const outputTemplateId = presetTemplateId(outputTemplateKeyOf(scene.role));
+  return buildSystemFromPrompt(db, scene.system_prompt, outputTemplateId);
 }

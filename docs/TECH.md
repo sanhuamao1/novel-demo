@@ -108,7 +108,7 @@ module.exports = {
 GestureHandlerRootView > SafeAreaProvider > BootGate(初始化 DB) > NavigationContainer > RootNavigator
 ```
 
-- `BootGate` 负责：打开数据库 → 执行迁移 → 写入种子数据（8 个预设分类、9 份骨架模板 + 4 份提示词片段、全局场景）→ 决定进书架还是工作台。
+- `BootGate` 负责：打开数据库 → 执行迁移 → 写入种子数据（8 个预设分类、9 份骨架模板 + 2 份输出模板、全局场景）→ 决定进书架还是工作台。
 - 初始化失败要渲染错误页而不是白屏（含「重试」「清空数据」）。
 
 ### 3.4 Android 清单
@@ -181,16 +181,17 @@ src/
 
 > **字段语义、JSON 契约、预设 id 见 `DATA.md`；权威 DDL 见 `src/db/migrations.ts`。** 本节只讲结构与演进机制。
 
-- **迁移**：`migrations[]` 索引 i 对应 `user_version` i+1（v1 建全集，v2–v7 增量 `ALTER`）。启动时循环执行并写回 `user_version`。
+- **迁移**：`migrations[]` 索引 i 对应 `user_version` i+1（v1 建全集，v2–v8 增量 `ALTER`）。启动时循环执行并写回 `user_version`。
 - **建表顺序（受 FK 约束）**：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。
-- **废弃保留（不读写）**：`scene_templates` / `scene_cards` 表；`scenes.output_kind` / `scenes.ai_config_id` / `scenes.switches`。
+- **场景用途**：`scenes.role` 单字段（`polish/summary/card/idea`），入口/执行/输出模板全由其推导（`lib/sceneRole.ts`，对照见 `DATA.md` §6.8）。分类拥有生成场景：`lore_categories.card_gen_scene_id`。
+- **废弃保留（不读写）**：`scene_templates` / `scene_cards` 表（历史遗留，v8 已删除 scenes 上的死列 `output_kind`/`ai_config_id`/`switches`/`output_template_id`/`target_category_id`）。
 - **开发期策略**：不写数据回填迁移；行结构变更递增 `PRESET_VERSION` 触发清库重播种（保留 `ai_configs`）。
 
 ### 5.2 预设数据（`seed.ts` / `presets.ts`）
 
-> 预设内容（骨架正文、提示词片段、分类/场景清单）以 `src/db/presets.ts` 为准；**标识与字段见 `DATA.md` §5**，本文不复制。
+> 预设内容（骨架正文、分类/场景清单）以 `src/db/presets.ts` 为准；**标识与字段见 `DATA.md` §5**，本文不复制。
 
-- **模板**：骨架 9 份 + 提示词片段 4 份 + 输出要求 2 份，id 见 `DATA.md` §5。
+- **模板**：骨架 9 份 + 输出模板 2 份，id 见 `DATA.md` §5。
 - **分类**：8 个预设分类随建书复制到 `lore_categories`（`work/character/place/org/item/world/outline/event`）。
 - **内置场景**：润色、生成摘要（全局）+ 人物/地点/组织/物品生成（本书）+ 灵感起书（全局）。
 - **建书写入与冷启动播种的完整清单见 `DATA.md` §6。**
@@ -416,14 +417,13 @@ export function relationsOfItem(list: Relation[], title: string): { dir: 'out' |
 
 ### 9.7 Markdown 模板应用
 
-**三类模板**
+**两类模板**
 
 | kind | 绑定方 | 用途 | 注入方式 |
 |---|---|---|---|
 | `skeleton` | 分类（`lore_categories.card_template_id`，单份） | 新建卡片时预填正文 | 取模板正文作为 `content_md` 初值 |
 | `skeleton` | 场景（提示词内 `[[t:id\|名]]`，可多份） | AI 生成时约束正文结构 | 拼进 system 的 `## 关联内容`（条目 `### 模板 · 名称` + 代码块） |
-| `prompt` | 无（用户手动插入） | 提示词片段，如「请按模板生成卡片」 | 在提示词编辑器插入到光标处 |
-| `output` | 场景（`scenes.output_template_id`，单枚） | 决定 `## 输出要求` 段与卡片解析 | App 固定加 `## 输出要求` 标题 + 模板正文 |
+| `output` | 场景**按 role 推导**（不存字段）：`polish/summary`→纯文本，`card/idea`→卡片 | 决定 `## 输出要求` 段与卡片解析 | App 固定加 `## 输出要求` 标题 + 模板正文 |
 
 > 分类预填模板与场景骨架仍是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（提示词 `@`）。M7.5 起**不再使用 `scene_templates` 表**。
 
@@ -495,7 +495,6 @@ function insertSnippet(text, sel, snippet) {
 
 - 打开 `RefPicker` 前记录当前选区；选择器关闭后按记录的选区插入（避免键盘弹回导致选区丢失）。
 - 名称中的 `|` `]` 转义（`\|` `\]`），渲染时还原。
-- 场景系统提示词编辑器的工具栏多一个 **`模板`** 按钮：点击弹出 `kind='prompt'` 片段列表，选中后 `insertSnippet` 插入光标处（可多次插入）。
 
 **RN 侧接线**
 
@@ -581,7 +580,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 
 ### 11.2 提示词拼接（`ai/contextBuilder.ts`）
 
-> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（绑定的输出模板）」。`group` / `run_mode` / `output_kind` / `scene_templates` / `scene_cards` 均**不参与**拼装。
+> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（按 role 推导的输出模板）」。`role` / legacy `scene_templates` / `scene_cards` 均**不参与**拼装（role 只决定用哪份输出模板）。
 
 **默认对话（`scene_id IS NULL`）**
 
@@ -615,9 +614,9 @@ assembleSystem(scene):
      <模板内容>
      ```
 
-  ④ 输出模板内容非空时追加：
+  ④ 输出模板内容非空时追加（模板由 role 推导）：
      ## 输出要求
-     <output_template_id 对应模板正文>
+     <按 role 选出的输出模板正文>
 
   ⑤ 段间空行分隔
 ```
@@ -626,7 +625,7 @@ assembleSystem(scene):
 - 正文放在反引号代码块里（自动加长围栏，正文含 ``` 也不会破坏结构）。
 - 重复 `@` 同一项只输出一次；已删除的卡片/模板跳过。
 - 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
-- `group` / `run_mode` 都不影响拼装：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与输出模板。输出模板与卡片解析见 §11.4。
+- `role` 不改变拼装算法：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与（由 role 选出的）输出模板。输出模板与卡片解析见 §11.4。
 
 **预算与冻结**
 
@@ -664,12 +663,12 @@ async function send(session, input) {
 
 ### 11.4 结构化输出协议
 
-`## 输出要求` 段的内容来自场景绑定的**输出模板**（`scenes.output_template_id` → `md_templates.kind='output'`），用户可在模板页编辑。内置两条：
+`## 输出要求` 段的内容来自**按 role 推导的输出模板**（`md_templates.kind='output'`，场景不再存字段），用户可在模板页编辑。固定 2 份：
 
-- **卡片** `preset_tpl_output_cards`：约束模型只输出 `{"items":[{"categoryName","title","contentMd"}]}`（正文解析见 `lib/cards.ts`）。
-- **纯文本** `preset_tpl_output_text`：只输出正文。
+- **卡片** `preset_tpl_output_cards`：约束模型只输出 `{"items":[{"categoryName","title","contentMd"}]}`（正文解析见 `lib/cards.ts`）。用于 role `card`/`idea`。
+- **纯文本** `preset_tpl_output_text`：只输出正文。用于 role `polish`/`summary`。
 
-> 模板正文以 `src/db/presets.ts` 为准（本文不复制，避免漂移）。拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文，为空则整段省略。**是否按卡片解析看绑定的模板 id 是否为 `preset_tpl_output_cards`，不看文案**（用户可改措辞而不影响解析）。
+> 模板正文以 `src/db/presets.ts` 为准（本文不复制，避免漂移）。拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文，为空则整段省略。**是否按卡片解析由 role 的 outputKind 决定（card/idea = 卡片），不看文案**（用户可改措辞而不影响解析）。模板页**不允许新建/删除**输出模板。
 
 AI 返回：
 
@@ -690,23 +689,24 @@ AI 返回：
 
 - `cards` 回复渲染为卡片列表（标题 + 折叠正文），点卡片展开（`MarkdownView`）。
 - **卡片头部 = 分类图标 + 标题**（不显示分类名文字）；标题由模板约束为纯名称。
-- **归属解析**（`lib/adoptCards.resolveCardCategory`）：
-  1. 生成场景绑定的 `scenes.target_category_id`（最确定）；
-  2. 卡片 `categoryName` 与本书分类 `name` 匹配（trim + 忽略大小写）；
-  3. 都没有 → 返回 `null`，UI 显示可点的「选择分类」，用户选中后**仅本次**生效。
+- **归属解析**（`lib/adoptCards.resolveCardCategory`，仅按名称）：
+  1. 卡片 `categoryName` 与本书分类 `name` 匹配（trim + 忽略大小写）——与「灵感起书」同构；
+  2. 匹配不到 → 返回 `null`，UI 显示可点的「选择分类」，用户选中后**仅本次**生效。
+  > 场景不再携带 `target_category_id`；生成器提示词已固定写出 `categoryName`（人物/地点/组织/物品），依赖它命中。
 - 采纳：逐张或全选 → 新建 `lore_items`；卡片型分类同名提示「覆盖 / 另存为新卡片 / 跳过」。
 - 文档型分类（作品/世界观）：采纳即**整张覆盖**该分类唯一卡片（标题 + 正文）。
 - **作品卡与书名解耦**：改作品卡标题不再同步 `books.title`（书名只在书架重命名时改）。
 ### 11.5 场景与内置场景（M7.5 后）
 
-> 内置场景清单、`group`/`run_mode` 取值与 id 规则见 `DATA.md` §5。本节只讲机制。
+> 内置场景清单、`role` 取值与入口/执行/输出对照见 `DATA.md` §6.7–6.8。本节只讲机制。
 
-- **全局 vs 本书**：润色/摘要/灵感起书为全局（`book_id IS NULL`），所有书共用、建书不复制；人物/地点/组织/物品生成为本书场景，建书时各复制一份。
-- **分组即入口**：`group='menu'` 即出现在章节 AI 行，按 `run_mode` 派发 `polish` / `summary`；`group='card'` 由分类绑定驱动；`group='idea'` 为灵感起书。
-- **自定义场景可新建**：默认 `menu`/`polish`（直接进 AI 行）；内置不可删，名称/归属/输出类型只读，**仅系统提示词与模型可编辑**。
+- **单字段 `role`**：`polish/summary/card/idea`，入口/执行/输出模板/卡片解析全由它推导（`lib/sceneRole.ts`）。
+- **全局 vs 本书**：润色/摘要/灵感起书为全局（`book_id IS NULL`），建书不复制；人物/地点/组织/物品生成为本书场景，建书时各复制一份并把自身写回分类 `card_gen_scene_id`。
+- **分类拥有生成器**：分类用 `card_gen_scene_id` 指向一个 role=`card` 的场景；分类页「＋→AI 生成」按它预选场景。场景由 `card` 改回 `polish` 时清空引用它的分类绑定。
+- **自定义场景可新建**：默认 role=`polish`（进章节 AI 行）；可在场景编辑页改用途为「菜单动作」或「卡片生成」。内置不可删，名称/归属/role 只读，**仅系统提示词与模型可编辑**。
 - 上下文改为提示词内 `@` 关联，不再用 `scene_templates` / `scene_cards`。
 
-**场景管理 UI**：`SceneListScreen`（分组宫格 + 配置）/ `SceneEditScreen`（基础信息 + 系统提示词），预览复用 `buildSystem`；UI 细节见 WIREFRAMES §25，行为见 PRODUCT §5.12。
+**场景管理 UI**：`SceneListScreen`（按 role 分组宫格，无「配置」Tab）/ `SceneEditScreen`（基础信息含「用途」选择 + 系统提示词），预览复用 `buildSystem`；UI 细节见 WIREFRAMES §25，行为见 PRODUCT §5.12。
 
 **首条消息 = 锁定 + 冻结**：`openSession()` 复用空会话（保留 `scene_id`）或新建；首条消息时 `buildSystem(scene_id)` 拼好 system 写入 `system_snapshot` 并定标题，此后每轮只读快照（改场景/模板不影响进行中会话）。`scene_id IS NULL` 则不发送 system。模型可中途切换（`scene_model_json.configId` 或会话级），不影响快照。
 
@@ -820,7 +820,7 @@ type PolishState = {
 
 ### 11.9 摘要运行时（`ai/summaryRuntime.ts`）
 
-- 摘要是**内置全局场景** `summary`（`group='menu'`、`run_mode='summary'`、`book_id IS NULL`、绑 `output_text`，固定 id `preset_scene_summary`），用户可在 设置 · 场景 改提示词/模型/高级参数。
+- 摘要是**内置全局场景** `summary`（`role='summary'`、`book_id IS NULL`、固定 id `preset_scene_summary`；输出模板由 role 推导为纯文本），用户可在 设置 · 场景 改提示词/模型/高级参数。
 - 与润色同构：`buildSystem(db, sceneId)` 组装 system（含 `@` 关联与 `## 输出要求`）+ `chooseModel` + `applySceneModelOverrides`；`chatOnce` 非流式。
 - user = `章节标题 + 正文`（`buildSummaryMessages`，超 12k 静默截断）。
 - **场景不感知章节**：编辑器（调用方）决定"对哪一章"，传入标题+正文，生成后写回 `chapters.summary/summary_at`；入口为标题下方固定 AI 行的常驻「摘要」chip（展开内联面板）。
@@ -879,7 +879,7 @@ JSON 结构：
 2. `FileAccess.readFile(path, 'utf8')` → `JSON.parse`；
 3. 校验 `app` 与 `schemaVersion`；
 4. 冲突策略：`作为新作品导入`（重生成所有 id，书名加「(导入)」）/ `覆盖同名作品`（删原书前先为受影响章节建 `import` 快照）；
-5. 单事务写入，`idMap` 重映射所有外键（含 `scenes.target_category_id`、`lore_categories.card_template_id`、`scenes.output_template_id`）；
+5. 单事务写入，`idMap` 重映射所有外键（含 `lore_categories.card_template_id`、`lore_categories.card_gen_scene_id`）；
 6. 结果页：新建 N 部、M 章、K 张卡片、J 条关系。
 
 > 导入时若 `mdTemplates` 与本地预设同名，按 id 匹配；新 id 的模板直接插入。

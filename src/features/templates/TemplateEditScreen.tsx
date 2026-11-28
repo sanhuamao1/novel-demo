@@ -15,7 +15,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { ChoiceDialog } from '../../components/ChoiceDialog';
+import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
+import { MarkdownView } from '../../components/MarkdownView';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
@@ -37,6 +39,10 @@ import { colors, fontSize, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'TemplateEdit'>;
 type Route = RouteProp<SettingsStackParamList, 'TemplateEdit'>;
+type Mode = 'source' | 'preview';
+
+/** Templates rarely carry card refs; render any `[[c:..]]` by its embedded name. */
+const EMPTY_NAME_MAP: Map<string, string> = new Map();
 
 export function TemplateEditScreen() {
   const navigation = useNavigation<Nav>();
@@ -47,18 +53,14 @@ export function TemplateEditScreen() {
   const isNew = !templateId;
 
   const defaultName = useMemo(
-    () =>
-      kind === 'prompt'
-        ? '新建提示词片段'
-        : kind === 'output'
-          ? '新建输出要求'
-          : '新建骨架',
+    () => (kind === 'output' ? '新建输出模板' : '新建骨架'),
     [kind],
   );
 
   const [template, setTemplate] = useState<MdTemplateRow | null>(null);
   const [name, setName] = useState(defaultName);
   const [content, setContent] = useState('');
+  const [mode, setMode] = useState<Mode>('source');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
@@ -267,6 +269,17 @@ export function TemplateEditScreen() {
           numberOfLines={1}
           autoCorrect={false}
         />
+        <Pressable
+          onPress={() => setMode(current => (current === 'source' ? 'preview' : 'source'))}
+          hitSlop={8}
+          style={styles.modeButton}>
+          {mode === 'source' ? (
+            <PreviewIcon color={colors.text} size={15} />
+          ) : (
+            <SourceIcon color={colors.text} size={15} />
+          )}
+          <Text style={styles.modeText}>{mode === 'source' ? '预览' : '源码'}</Text>
+        </Pressable>
         <Pressable onPress={save} disabled={saving} hitSlop={10}>
           <Text style={[styles.headerAction, saving && styles.headerActionDisabled]}>
             {saving ? '保存中…' : '保存'}
@@ -274,7 +287,7 @@ export function TemplateEditScreen() {
         </Pressable>
       </View>
 
-      {unsupported ? (
+      {unsupported && mode === 'preview' ? (
         <View style={styles.warning}>
           <Text style={styles.warningText}>
             模板包含暂不支持的语法，保存不受影响，预览可能不完整。
@@ -282,29 +295,37 @@ export function TemplateEditScreen() {
         </View>
       ) : null}
 
-      <KeyboardAvoidingView
-        style={[styles.editorArea, { paddingBottom: insets.bottom }]}
-        behavior="padding">
-        <TextInput
-          ref={inputRef}
-          style={styles.editor}
-          value={content}
-          onChangeText={handleChangeContent}
-          onSelectionChange={handleSelectionChange}
-          placeholder="模板正文（Markdown）"
-          placeholderTextColor={colors.textMuted}
-          selectionColor={colors.accent}
-          multiline
-          textAlignVertical="top"
-          scrollEnabled
-          autoCorrect={false}
+      {mode === 'source' ? (
+        <KeyboardAvoidingView
+          style={[styles.editorArea, { paddingBottom: insets.bottom }]}
+          behavior="padding">
+          <TextInput
+            ref={inputRef}
+            style={styles.editor}
+            value={content}
+            onChangeText={handleChangeContent}
+            onSelectionChange={handleSelectionChange}
+            placeholder="模板正文（Markdown）"
+            placeholderTextColor={colors.textMuted}
+            selectionColor={colors.accent}
+            multiline
+            textAlignVertical="top"
+            scrollEnabled
+            autoCorrect={false}
+          />
+          <MarkdownToolbar
+            onHeading={handleHeading}
+            onUnordered={handleUnordered}
+            onOrdered={handleOrdered}
+          />
+        </KeyboardAvoidingView>
+      ) : (
+        <MarkdownView
+          value={content || '（模板正文为空）'}
+          itemNameById={EMPTY_NAME_MAP}
+          contentPaddingBottom={insets.bottom + 24}
         />
-        <MarkdownToolbar
-          onHeading={handleHeading}
-          onUnordered={handleUnordered}
-          onOrdered={handleOrdered}
-        />
-      </KeyboardAvoidingView>
+      )}
 
       <ChoiceDialog
         visible={pendingLeave !== null}
@@ -371,6 +392,20 @@ const styles = StyleSheet.create({
   },
   headerActionDisabled: {
     opacity: 0.5,
+  },
+  modeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceAlt,
+  },
+  modeText: {
+    color: colors.text,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
   },
   warning: {
     marginTop: spacing.sm,

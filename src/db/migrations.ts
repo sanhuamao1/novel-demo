@@ -230,6 +230,23 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE md_templates DROP COLUMN builtin_key');
   },
+  // v8: collapse the scene model into a single `role` enum (see lib/sceneRole.ts)
+  // and drop the now-dead columns. A category owns its card-generator scene via
+  // `card_gen_scene_id` (previously scenes.target_category_id). Dev-stage: presets
+  // are re-seeded, so no data backfill is performed here.
+  async (db: DB) => {
+    await db.execute("ALTER TABLE scenes ADD COLUMN role TEXT NOT NULL DEFAULT 'polish'");
+    await db.execute('ALTER TABLE scenes DROP COLUMN "group"');
+    await db.execute('ALTER TABLE scenes DROP COLUMN run_mode');
+    await db.execute('ALTER TABLE scenes DROP COLUMN output_template_id');
+    await db.execute('ALTER TABLE scenes DROP COLUMN target_category_id');
+    await db.execute('ALTER TABLE scenes DROP COLUMN output_kind');
+    await db.execute('ALTER TABLE scenes DROP COLUMN ai_config_id');
+    await db.execute('ALTER TABLE scenes DROP COLUMN switches');
+    await db.execute(
+      'ALTER TABLE lore_categories ADD COLUMN card_gen_scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL',
+    );
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -242,4 +259,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;

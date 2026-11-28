@@ -17,8 +17,6 @@ type Props = {
   metaJson?: string;
   itemNameById: Map<string, string>;
   categories?: CategoryLite[];
-  /** Generator scene's bound target category id, if any. */
-  targetCategoryId?: string | null;
   adopted?: boolean;
   onAdopt?: (entries: AdoptEntry[]) => void;
 };
@@ -30,7 +28,6 @@ export const MessageBubble = memo(function MessageBubbleView({
   metaJson,
   itemNameById,
   categories,
-  targetCategoryId,
   adopted,
   onAdopt,
 }: Props) {
@@ -66,7 +63,6 @@ export const MessageBubble = memo(function MessageBubbleView({
             cards={cards}
             itemNameById={itemNameById}
             categories={categories ?? []}
-            targetCategoryId={targetCategoryId ?? null}
             adopted={adopted}
             onAdopt={onAdopt}
           />

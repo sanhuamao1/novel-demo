@@ -13,7 +13,6 @@ import { BookTitle } from '../../components/BookTitle';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
-import { listCategories } from '../../db/repos/categories';
 import { countScenesForBook } from '../../db/repos/scenes';
 import { listWithUsage } from '../../db/repos/templates';
 import type { RootStackParamList, SettingsStackParamList } from '../../nav/types';
@@ -48,20 +47,17 @@ export function SettingsHomeScreen() {
 
   const [sceneCount, setSceneCount] = useState(0);
   const [templateCount, setTemplateCount] = useState(0);
-  const [categoryCount, setCategoryCount] = useState(0);
   const [configCount, setConfigCount] = useState(0);
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const [scenes, templates, categories, configs] = await Promise.all([
+    const [scenes, templates, configs] = await Promise.all([
       bookId ? countScenesForBook(db, bookId) : Promise.resolve(0),
       listWithUsage(db),
-      bookId ? listCategories(db, bookId) : Promise.resolve([]),
       listConfigs(db),
     ]);
     setSceneCount(scenes);
     setTemplateCount(templates.length);
-    setCategoryCount(categories.length);
     setConfigCount(configs.length);
   }, [bookId]);
 
@@ -100,13 +96,6 @@ export function SettingsHomeScreen() {
       count: `${templateCount}`,
       icon: 'template',
       onPress: () => navigation.navigate('TemplateList'),
-    },
-    {
-      key: 'categories',
-      label: '分类',
-      count: `${categoryCount}`,
-      icon: 'category',
-      onPress: () => comingSoon('分类管理'),
     },
     {
       key: 'ai',

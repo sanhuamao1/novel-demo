@@ -21,27 +21,23 @@ export type PresetCategory = {
 export type PresetTemplate = {
   key: string;
   name: string;
-  kind: 'skeleton' | 'prompt' | 'output';
+  kind: 'skeleton' | 'output';
   content: string;
 };
+
+export type PresetSceneRole = 'polish' | 'summary' | 'card' | 'idea';
 
 export type PresetGlobalScene = {
   key: string;
   name: string;
-  group: 'menu' | 'card' | 'idea';
-  runMode: 'polish' | 'summary' | 'cards';
-  /** Preset key of the bound `kind='output'` template (see `presetTemplateId`); null = none. */
-  outputTemplateKey: string | null;
+  role: PresetSceneRole;
   systemPrompt: string;
 };
 
 export type PresetBookScene = {
   key: string;
   name: string;
-  group: 'menu' | 'card' | 'idea';
-  runMode: 'polish' | 'summary' | 'cards';
-  /** Preset key of the bound `kind='output'` template (see `presetTemplateId`); null = none. */
-  outputTemplateKey: string | null;
+  role: PresetSceneRole;
   systemPrompt: string;
 };
 
@@ -187,35 +183,7 @@ export const SKELETONS: PresetTemplate[] = [
   },
 ];
 
-/** 4 prompt fragments (TECH §5.2). */
-export const PROMPT_FRAGMENTS: PresetTemplate[] = [
-  {
-    key: 'prompt_by_template',
-    name: '按模板生成卡片',
-    kind: 'prompt',
-    content: '请严格按照「## 关联内容」中给出的结构生成卡片正文，不增删小节。',
-  },
-  {
-    key: 'prompt_body_only',
-    name: '只输出正文',
-    kind: 'prompt',
-    content: '只输出最终结果，不要任何解释、前言或后记。',
-  },
-  {
-    key: 'prompt_consistent',
-    name: '与既有设定一致',
-    kind: 'prompt',
-    content: '保持与下方已提供设定卡片的名称、关系、口吻一致，不得自相矛盾。',
-  },
-  {
-    key: 'prompt_multi',
-    name: '一次多张',
-    kind: 'prompt',
-    content: '根据用户方向判断需要生成几张卡片，可以一次返回多张。',
-  },
-];
-
-/** 2 output-requirement templates (M7.5): `kind='output'`. */
+/** 2 output templates: `kind='output'`. */
 export const OUTPUT_TEMPLATES: PresetTemplate[] = [
   {
     key: 'output_cards',
@@ -246,22 +214,18 @@ const SKELETON_REFS = SKELETONS.map(
 export const SUMMARY_SCENE_PROMPT =
   '你是小说编辑，用 1–2 句话概括本章关键情节与人物状态，只输出摘要正文。';
 
-/** Three global scenes (book_id NULL): polish (menu) + book idea + summary. */
+/** Three global scenes (book_id NULL): polish + book idea + summary. */
 export const GLOBAL_SCENES: PresetGlobalScene[] = [
   {
     key: 'polish',
     name: '润色',
-    group: 'menu',
-    runMode: 'polish',
-    outputTemplateKey: 'output_text',
+    role: 'polish',
     systemPrompt: '你是小说润色助手，在不改变原意的前提下润色文字，只输出润色后的正文。',
   },
   {
     key: 'book_idea',
     name: '灵感起书',
-    group: 'idea',
-    runMode: 'cards',
-    outputTemplateKey: 'output_cards',
+    role: 'idea',
     systemPrompt:
       '你是网文创作助手。请通过多轮问答了解题材、主角、冲突、基调与篇幅，' +
       '然后为整本书生成跨分类的卡片集（作品、世界观、人物、地点、组织、物品、大纲、事件）。' +
@@ -270,9 +234,7 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
   {
     key: 'summary',
     name: '生成摘要',
-    group: 'menu',
-    runMode: 'summary',
-    outputTemplateKey: 'output_text',
+    role: 'summary',
     systemPrompt: SUMMARY_SCENE_PROMPT,
   },
 ];
@@ -325,33 +287,25 @@ export const BOOK_SCENES: PresetBookScene[] = [
   {
     key: 'char_gen',
     name: '人物生成',
-    group: 'card',
-    runMode: 'cards',
-    outputTemplateKey: 'output_cards',
+    role: 'card',
     systemPrompt: CHARACTER_GEN_PROMPT,
   },
   {
     key: 'place_gen',
     name: '地点生成',
-    group: 'card',
-    runMode: 'cards',
-    outputTemplateKey: 'output_cards',
+    role: 'card',
     systemPrompt: PLACE_GEN_PROMPT,
   },
   {
     key: 'org_gen',
     name: '组织生成',
-    group: 'card',
-    runMode: 'cards',
-    outputTemplateKey: 'output_cards',
+    role: 'card',
     systemPrompt: cardGenPrompt('org', '组织'),
   },
   {
     key: 'item_gen',
     name: '物品生成',
-    group: 'card',
-    runMode: 'cards',
-    outputTemplateKey: 'output_cards',
+    role: 'card',
     systemPrompt: cardGenPrompt('item', '物品'),
   },
 ];
@@ -362,7 +316,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * re-seeds so every install converges on the latest structure — no backfill.
  * Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 9;
+export const PRESET_VERSION = 11;
 
 /** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {
@@ -375,10 +329,6 @@ export const CATEGORY_SCENE_MAP: Record<string, string> = {
 /** Deterministic preset ids for the global seed rows. */
 export function presetTemplateId(key: string): string {
   return `preset_tpl_${key}`;
-}
-
-export function presetPromptId(key: string): string {
-  return `preset_prompt_${key}`;
 }
 
 export function presetSceneId(key: string): string {

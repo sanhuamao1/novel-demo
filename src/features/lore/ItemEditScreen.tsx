@@ -314,11 +314,16 @@ export function ItemEditScreen() {
           navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
           return;
         }
+        const boundSceneId = cat.card_gen_scene_id;
+        if (!boundSceneId) {
+          navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
+          return;
+        }
         getDb()
           .then(db => listAllScenes(db, cat.book_id ?? ''))
           .then(scenes => {
             const generator =
-              scenes.find(scene => scene.target_category_id === cat.id) ?? null;
+              scenes.find(scene => scene.id === boundSceneId && scene.role === 'card') ?? null;
             navigation
               .getParent<BottomTabNavigationProp<TabParamList>>()
               ?.navigate('Ai', generator ? { sceneId: generator.id } : undefined);

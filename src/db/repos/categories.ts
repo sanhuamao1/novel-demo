@@ -12,6 +12,7 @@ export type CategoryPatch = Partial<{
   rel_both: number;
   rel_desc: number;
   card_template_id: string | null;
+  card_gen_scene_id: string | null;
 }>;
 
 const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
@@ -23,6 +24,7 @@ const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
   rel_both: 'rel_both',
   rel_desc: 'rel_desc',
   card_template_id: 'card_template_id',
+  card_gen_scene_id: 'card_gen_scene_id',
 };
 
 /** Settings-grid categories only (`placement='lore'`), fixed sort order. */
@@ -76,6 +78,7 @@ export async function createCategory(
     icon?: string;
     view: CategoryView;
     templateId?: string | null;
+    generatorSceneId?: string | null;
   },
 ): Promise<CategoryRow> {
   const id = makeId();
@@ -83,6 +86,7 @@ export async function createCategory(
   const name = input.name.trim() || '新分类';
   const icon = input.icon ?? '';
   const templateId = input.templateId ?? null;
+  const generatorSceneId = input.generatorSceneId ?? null;
   const sort = await nextSort(db, 'lore_categories', 'book_id = ?', [input.bookId]);
 
   const initialContent = templateId
@@ -98,9 +102,9 @@ export async function createCategory(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-          card_template_id, is_preset, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, 0, ?, ?, ?)`,
-      [id, input.bookId, name, icon, input.view, templateId, sort, ts, ts],
+          card_template_id, card_gen_scene_id, is_preset, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, ?, 0, ?, ?, ?)`,
+      [id, input.bookId, name, icon, input.view, templateId, generatorSceneId, sort, ts, ts],
     );
     if (input.view === 'document') {
       await tx.execute(
@@ -126,6 +130,7 @@ export async function createCategory(
     relations_text: '',
     graph_layout_json: '{}',
     card_template_id: templateId,
+    card_gen_scene_id: generatorSceneId,
     is_preset: 0,
     sort,
     created_at: ts,

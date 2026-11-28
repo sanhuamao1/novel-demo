@@ -197,8 +197,12 @@ export function CategoryListScreen() {
       setCounts(await countCardsByCategory(db, bookId));
     }
     const scenes = bookId ? await listAllScenes(db, bookId) : [];
-    const generator = scenes.find(scene => scene.target_category_id === activeCategoryId) ?? null;
-    setGeneratorSceneId(generator?.id ?? null);
+    const boundSceneId = cat?.card_gen_scene_id ?? null;
+    const generator =
+      boundSceneId && scenes.some(scene => scene.id === boundSceneId && scene.role === 'card')
+        ? boundSceneId
+        : null;
+    setGeneratorSceneId(generator);
     if (cat && cat.view === 'card') {
       setItems(await listByCategory(db, activeCategoryId));
     } else {

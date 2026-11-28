@@ -2,7 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { canEditSceneField, type SceneEditableField } from '../../lib/sceneModel';
 import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
-import type { SceneRow } from '../types';
+import type { SceneRole, SceneRow } from '../types';
 
 export { canEditSceneField, type SceneEditableField };
 
@@ -18,15 +18,14 @@ export async function listAllScenes(db: DB, bookId: string): Promise<SceneRow[]>
 }
 
 /**
- * Menu scenes shown in the editor's fixed AI bar. Includes global scenes
- * (`book_id IS NULL`, e.g. the built-in polish/summary) alongside the book's
- * own menu scenes. The UI dispatches each entry by its `run_mode`.
+ * Menu-action scenes shown in the editor's fixed AI bar: roles whose entry group
+ * is `menu` (polish/summary). Includes global scenes (`book_id IS NULL`).
  */
 export async function listMenuScenes(db: DB, bookId: string): Promise<SceneRow[]> {
   return queryAll<SceneRow>(
     db,
     `SELECT * FROM scenes
-      WHERE "group" = 'menu' AND (book_id = ? OR book_id IS NULL)
+      WHERE role IN ('polish', 'summary') AND (book_id = ? OR book_id IS NULL)
       ORDER BY sort ASC, created_at ASC`,
     [bookId],
   );
@@ -45,7 +44,6 @@ export async function countScenesForBook(db: DB, bookId: string): Promise<number
   return Number(row?.n ?? 0);
 }
 
-
 export async function updateSystemPrompt(db: DB, id: string, prompt: string): Promise<void> {
   await run(db, 'UPDATE scenes SET system_prompt = ?, updated_at = ? WHERE id = ?', [
     prompt,
@@ -58,22 +56,18 @@ export type CreateSceneInput = {
   bookId: string;
   name: string;
   icon?: string;
-  group?: SceneRow['group'];
-  runMode?: SceneRow['run_mode'];
-  outputTemplateId?: string | null;
+  role?: SceneRole;
   systemPrompt?: string;
   sceneModelJson?: string;
 };
 
-/** New custom scenes default to a menu action (i.e. appear in the AI bar). */
+/** New custom scenes default to the menu `polish` role (appear in the AI bar). */
 export async function createScene(db: DB, input: CreateSceneInput): Promise<SceneRow> {
   const id = makeId();
   const ts = now();
   const name = input.name.trim() || '新场景';
   const icon = input.icon ?? '';
-  const group = input.group ?? 'menu';
-  const runMode = input.runMode ?? 'polish';
-  const outputTemplateId = input.outputTemplateId ?? null;
+  const role = input.role ?? 'polish';
   const systemPrompt = input.systemPrompt ?? '';
   const sceneModelJson = input.sceneModelJson?.trim() ? input.sceneModelJson : '{}';
   const sort = await nextSort(db, 'scenes', 'book_id = ?', [input.bookId]);
@@ -81,24 +75,10 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
   await run(
     db,
     `INSERT INTO scenes
-       (id, book_id, name, icon, "group", run_mode, output_kind, system_prompt, switches,
-        ai_config_id, output_template_id, scene_model_json, is_builtin,
-        target_category_id, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'text', ?, '{}', NULL, ?, ?, 0, NULL, ?, ?, ?)`,
-    [
-      id,
-      input.bookId,
-      name,
-      icon,
-      group,
-      runMode,
-      systemPrompt,
-      outputTemplateId,
-      sceneModelJson,
-      sort,
-      ts,
-      ts,
-    ],
+       (id, book_id, name, icon, role, system_prompt, scene_model_json,
+        is_builtin, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    [id, input.bookId, name, icon, role, systemPrompt, sceneModelJson, sort, ts, ts],
   );
 
   return {
@@ -106,16 +86,10 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
     book_id: input.bookId,
     name,
     icon,
-    group,
-    run_mode: runMode,
-    output_kind: 'text',
+    role,
     system_prompt: systemPrompt,
-    switches: '{}',
-    ai_config_id: null,
-    output_template_id: outputTemplateId,
     scene_model_json: sceneModelJson,
     is_builtin: 0,
-    target_category_id: null,
     sort,
     created_at: ts,
     updated_at: ts,
@@ -126,7 +100,7 @@ export type ScenePatch = Partial<{
   name: string;
   icon: string;
   system_prompt: string;
-  output_template_id: string | null;
+  role: SceneRole;
   scene_model_json: string;
 }>;
 
@@ -134,7 +108,7 @@ const PATCH_COLUMNS: Record<keyof ScenePatch, string> = {
   name: 'name',
   icon: 'icon',
   system_prompt: 'system_prompt',
-  output_template_id: 'output_template_id',
+  role: 'role',
   scene_model_json: 'scene_model_json',
 };
 
@@ -142,7 +116,7 @@ const FIELD_BY_PATCH: Record<keyof ScenePatch, SceneEditableField> = {
   name: 'name',
   icon: 'icon',
   system_prompt: 'system_prompt',
-  output_template_id: 'output_template_id',
+  role: 'role',
   scene_model_json: 'scene_model_json',
 };
 
@@ -150,6 +124,10 @@ const FIELD_BY_PATCH: Record<keyof ScenePatch, SceneEditableField> = {
  * Patch a scene. Built-in scenes only accept `system_prompt` and
  * `scene_model_json`; other fields are ignored at the repository layer (not
  * just hidden in the UI).
+ *
+ * When a custom scene's `role` changes away from `card`, any category that used
+ * it as its generator (`card_gen_scene_id`) is cleared, so no category points at
+ * a scene that is no longer a card generator.
  */
 export async function updateScene(
   db: DB,
@@ -175,7 +153,16 @@ export async function updateScene(
   }
   sets.push('updated_at = ?');
   params.push(now(), id);
-  await run(db, `UPDATE scenes SET ${sets.join(', ')} WHERE id = ?`, params);
+
+  await db.transaction(async tx => {
+    await tx.execute(`UPDATE scenes SET ${sets.join(', ')} WHERE id = ?`, params);
+    if (patch.role !== undefined && patch.role !== 'card' && scene.role === 'card') {
+      await tx.execute(
+        'UPDATE lore_categories SET card_gen_scene_id = NULL, updated_at = ? WHERE card_gen_scene_id = ?',
+        [now(), id],
+      );
+    }
+  });
   return true;
 }
 
@@ -187,71 +174,4 @@ export async function deleteScene(db: DB, id: string): Promise<boolean> {
   }
   await run(db, 'DELETE FROM scenes WHERE id = ?', [id]);
   return true;
-}
-
-/**
- * "配置" Tab: point a generator scene at its target category (null = unbind).
- * One category has a single generator, so binding clears any other scene that
- * targeted the same category; binding moves the scene into the `card` group
- * with the `cards` executor.
- */
-export async function setSceneTargetCategory(
-  db: DB,
-  sceneId: string,
-  categoryId: string | null,
-): Promise<void> {
-  const ts = now();
-  await db.transaction(async tx => {
-    if (categoryId) {
-      await tx.execute(
-        'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE target_category_id = ? AND id <> ?',
-        [ts, categoryId, sceneId],
-      );
-      await tx.execute(
-        `UPDATE scenes
-            SET target_category_id = ?, "group" = 'card', run_mode = 'cards', updated_at = ?
-          WHERE id = ?`,
-        [categoryId, ts, sceneId],
-      );
-      return;
-    }
-    // Unbinding returns the scene to the menu group / polish executor.
-    await tx.execute(
-      `UPDATE scenes
-          SET target_category_id = NULL, "group" = 'menu', run_mode = 'polish', updated_at = ?
-        WHERE id = ?`,
-      [ts, sceneId],
-    );
-  });
-}
-
-/** "配置" Tab: single-select global book-idea scene (null clears it). */
-export async function setBookIdeaScene(
-  db: DB,
-  sceneId: string | null,
-): Promise<void> {
-  const ts = now();
-  await db.transaction(async tx => {
-    if (!sceneId) {
-      await tx.execute(
-        `UPDATE scenes
-            SET "group" = 'menu', run_mode = 'polish', updated_at = ?
-          WHERE book_id IS NULL AND "group" = 'idea'`,
-        [ts],
-      );
-      return;
-    }
-    await tx.execute(
-      `UPDATE scenes
-          SET "group" = 'menu', run_mode = 'polish', updated_at = ?
-        WHERE book_id IS NULL AND "group" = 'idea' AND id <> ?`,
-      [ts, sceneId],
-    );
-    await tx.execute(
-      `UPDATE scenes
-          SET "group" = 'idea', run_mode = 'cards', target_category_id = NULL, updated_at = ?
-        WHERE id = ?`,
-      [ts, sceneId],
-    );
-  });
 }

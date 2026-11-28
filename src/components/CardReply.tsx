@@ -16,8 +16,6 @@ type Props = {
   cards: ParsedCard[];
   itemNameById: Map<string, string>;
   categories: CategoryLite[];
-  /** Generator scene's bound target category (wins over the reply's name). */
-  targetCategoryId: string | null;
   /** Once adopted, the card reply becomes read-only and dimmed. */
   adopted?: boolean;
   onAdopt?: (entries: AdoptEntry[]) => void;
@@ -35,7 +33,6 @@ export function CardReply({
   cards,
   itemNameById,
   categories,
-  targetCategoryId,
   adopted = false,
   onAdopt,
 }: Props) {
@@ -48,8 +45,7 @@ export function CardReply({
   const resolved = useMemo<Resolved[]>(() => {
     const byId = new Map(categories.map(category => [category.id, category]));
     return cards.map((card, index) => {
-      const categoryId =
-        overrides[index] ?? resolveCardCategory(card, categories, targetCategoryId);
+      const categoryId = overrides[index] ?? resolveCardCategory(card, categories);
       const category = categoryId ? byId.get(categoryId) ?? null : null;
       return {
         categoryId,
@@ -57,7 +53,7 @@ export function CardReply({
         icon: category ? iconFor(category) : 'file',
       };
     });
-  }, [cards, categories, targetCategoryId, overrides]);
+  }, [cards, categories, overrides]);
 
   const adoptable = useMemo(() => {
     const out: number[] = [];

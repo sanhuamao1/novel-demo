@@ -16,8 +16,8 @@ import type { BookStatus } from './types';
  * Manual book creation (PRODUCT §4.2 / WIREFRAMES §3) in one transaction:
  *
  *   book → copy 8 preset categories → 2 document cards (work/world) →
- *   4 per-book generator scenes (output template bound, skeleton via `@`) →
- *   bind category `scene_id` → set `currentBookId`.
+ *   4 per-book generator scenes (role='card', skeleton via `@`) →
+ *   bind `lore_categories.card_gen_scene_id` → set `currentBookId`.
  *
  * If any step fails the whole thing rolls back, so the shelf never sees a
  * half-built book.
@@ -53,8 +53,8 @@ export async function createBookWithPresets(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-            card_template_id, is_preset, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, 1, ?, ?, ?)`,
+            card_template_id, card_gen_scene_id, is_preset, sort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, NULL, 1, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -104,38 +104,23 @@ export async function createBookWithPresets(
       const s = BOOK_SCENES[i];
       const sceneId = makeId();
       sceneIdByKey.set(s.key, sceneId);
-      const outputTemplateId = s.outputTemplateKey
-        ? presetTemplateId(s.outputTemplateKey)
-        : null;
       await tx.execute(
         `INSERT INTO scenes
-           (id, book_id, name, icon, "group", run_mode, output_kind, system_prompt, switches,
-            ai_config_id, output_template_id, scene_model_json, is_builtin,
-            target_category_id, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
-        [
-          sceneId,
-          bookId,
-          s.name,
-          s.group,
-          s.runMode,
-          s.systemPrompt,
-          outputTemplateId,
-          i,
-          ts,
-          ts,
-        ],
+           (id, book_id, name, icon, role, system_prompt, scene_model_json,
+            is_builtin, sort, created_at, updated_at)
+         VALUES (?, ?, ?, '', ?, ?, '{}', 1, ?, ?, ?)`,
+        [sceneId, bookId, s.name, s.role, s.systemPrompt, i, ts, ts],
       );
     }
 
-    // 4. Point each generator scene at its target category.
+    // 4. Bind each generator scene to its category (category owns the scene).
     for (const [categoryKey, sceneKey] of Object.entries(CATEGORY_SCENE_MAP)) {
       const categoryId = categoryIdByKey.get(categoryKey);
       const sceneId = sceneIdByKey.get(sceneKey);
       if (categoryId && sceneId) {
-        await tx.execute('UPDATE scenes SET target_category_id = ? WHERE id = ?', [
-          categoryId,
+        await tx.execute('UPDATE lore_categories SET card_gen_scene_id = ? WHERE id = ?', [
           sceneId,
+          categoryId,
         ]);
       }
     }

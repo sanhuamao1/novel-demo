@@ -22,11 +22,12 @@ describe('canEditSceneField', () => {
     expect(canEditSceneField({ is_builtin: 1 }, 'scene_model_json')).toBe(true);
     expect(canEditSceneField({ is_builtin: 1 }, 'name')).toBe(false);
     expect(canEditSceneField({ is_builtin: 1 }, 'icon')).toBe(false);
-    expect(canEditSceneField({ is_builtin: 1 }, 'output_template_id')).toBe(false);
+    expect(canEditSceneField({ is_builtin: 1 }, 'role')).toBe(false);
   });
 
   it('allows everything for custom scenes', () => {
     expect(canEditSceneField({ is_builtin: 0 }, 'name')).toBe(true);
+    expect(canEditSceneField({ is_builtin: 0 }, 'role')).toBe(true);
     expect(canEditSceneField({ is_builtin: 0 }, 'scene_model_json')).toBe(true);
   });
 });
