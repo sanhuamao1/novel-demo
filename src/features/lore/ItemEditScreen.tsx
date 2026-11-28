@@ -46,11 +46,13 @@ import {
   toggleUnordered,
   type Result,
 } from '../../lib/mdInsert';
-import type { LoreStackParamList, TabParamList } from '../../nav/types';
+import type { ItemEditParams, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
-type Nav = NativeStackNavigationProp<LoreStackParamList, 'ItemEdit'>;
-type Route = RouteProp<LoreStackParamList, 'ItemEdit'>;
+/** Reusable across the lore and chapters stacks; only `ItemEdit` is referenced. */
+type ItemEditStackParamList = { ItemEdit: ItemEditParams };
+type Nav = NativeStackNavigationProp<ItemEditStackParamList, 'ItemEdit'>;
+type Route = RouteProp<ItemEditStackParamList, 'ItemEdit'>;
 
 type Mode = 'source' | 'preview';
 type PopoverState = { id: string; name: string; content: string };

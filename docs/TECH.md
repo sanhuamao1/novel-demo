@@ -28,7 +28,7 @@
 | `@op-engineering/op-sqlite` | 15.1.6 | 本地数据库（新架构支持） | 低；M0 首先验证 |
 | `@react-navigation/native` | 7.5.2 | 导航容器 | 低 |
 | `@react-navigation/native-stack` | 7.21.1 | 栈导航 | 低 |
-| `@react-navigation/bottom-tabs` | 7.22.0 | 5 Tab | 低 |
+| `@react-navigation/bottom-tabs` | 7.22.0 | 4 Tab | 低 |
 | `react-native-screens` | 4.30.1 | 原生屏幕管理 | 中；与保活配置相关 |
 | `react-native-gesture-handler` | 3.5.0 | 手势/GH 根容器/关系图拖动缩放 | 中；**v3 大版本**，需真机验证 |
 | `react-native-reanimated` | 4.8.0 | 拖拽动画 | 中；**必须配 worklets** |
@@ -125,7 +125,7 @@ App.tsx
 src/
   nav/
     RootNavigator.tsx        书架 / 工作台 / 新建作品
-    MainTabs.tsx             5 Tab（lazy:false, freezeOnBlur:false）
+    MainTabs.tsx             4 Tab（lazy:false, freezeOnBlur:false）
     types.ts                 RootStackParamList / TabParamList
   db/
     db.ts                    open() 单例、PRAGMA、迁移
@@ -557,7 +557,7 @@ export function getDb() {
 - 切作品时用 `key={bookId}` 重新挂载 Tab 容器 → 「切书重置」。
 - `react-native-screens` 默认保留 React 状态；若真机丢失，加 `detachInactiveScreens={false}`。
 - **底部 Tab 栏按层级显隐**（M6 追加）：仅在各 Tab 的一级页显示，进入更深页面隐藏。用 `getFocusedRouteNameFromRoute(route)` 判断，命中一级页名单则保持默认样式，否则 `tabBarStyle: { display: 'none' }`。
-  - 一级页：章节 `ChapterList`；设定 `LoreHome` + `CategoryList`；大纲 `OutlineHome`；AI `AiHome`；设置 `SettingsHome`。
+  - 一级页：章节 `ChapterList`（页内三 Tab：章节/大纲/事件）；设定 `LoreHome` + `CategoryList`；AI `AiHome`；设置 `SettingsHome`。
   - 同 Tab 再点回到栈首由 `native-stack` 内建 `tabPress → popToTop` 提供（如设定停在分类列表再点设定 → 回宫格）；从其它 Tab 切回保留栈状态。
   - 隐藏 Tab 栏的页面须自行补 `insets.bottom` 以防内容贴系统手势条。
 
@@ -1384,7 +1384,7 @@ npx jest
 
 1. ✅ 改名改包名（§3.1），`MainActivity` 组件名 `Moxia`。
 2. ✅ 装依赖分三批（§2.3），每批后 `run-android`。
-3. ✅ `App.tsx` 换成 `GestureHandlerRootView > SafeAreaProvider > BootGate > 5 Tab 骨架`，验证保活（切 Tab 后 TextInput 内容仍在）。
+3. ✅ `App.tsx` 换成 `GestureHandlerRootView > SafeAreaProvider > BootGate > 4 Tab 骨架`，验证保活（切 Tab 后 TextInput 内容仍在）。
 4. ✅ `src/db` 建库 + `migrations[0]` 全量 DDL + `seed`，启动打印 `user_version` 与预设数量（实测 分类 8/8 · 模板 13/13 · 场景 1/1）。
 5. ✅ PoC ①：原生选中菜单（包装方案，通过）。
 6. ✅ PoC ②：`reorderable-list` 拖拽静态列表（通过；改动后需 `--reset-cache` 整包重载）。

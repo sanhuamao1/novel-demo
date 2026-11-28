@@ -7,29 +7,26 @@ export type RootStackParamList = {
 export type TabParamList = {
   Chapters: undefined;
   Lore: undefined;
-  Outline: undefined;
   Ai: { sceneId?: string } | undefined;
   Settings: undefined;
 };
+
+/** Shared params for the reusable card editor (lore + outline/event cards). */
+export type ItemEditParams = { itemId?: string; categoryId?: string; isNew?: boolean };
 
 export type ChaptersStackParamList = {
   ChapterList: undefined;
   ChapterEditor: { chapterId: string };
   VersionList: { chapterId: string };
   VersionDiff: { chapterId: string; versionId: string; againstVersionId?: string };
+  ItemEdit: ItemEditParams;
 };
 
 export type LoreStackParamList = {
   LoreHome: undefined;
   CategoryList: { categoryId: string };
-  ItemEdit: { itemId?: string; categoryId?: string; isNew?: boolean };
+  ItemEdit: ItemEditParams;
   CategoryEdit: { categoryId?: string };
-};
-
-/** Outline/event cards reuse the shared `ItemEditScreen`, so the param shape matches. */
-export type OutlineStackParamList = {
-  OutlineHome: undefined;
-  ItemEdit: { itemId?: string; categoryId?: string; isNew?: boolean };
 };
 
 export type SettingsStackParamList = {
