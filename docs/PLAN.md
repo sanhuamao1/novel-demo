@@ -1,6 +1,6 @@
 # 墨匣 Moxia · 开发计划
 
-配套文档：`docs/PRODUCT.md`（需求）、`docs/TECH.md`（技术方案）、`docs/WIREFRAMES.md`（页面草图）、`DEVELOPMENT.md`（环境与构建）
+配套文档：`docs/PRODUCT.md`（需求）、`docs/TECH.md`（技术方案）、`docs/WIREFRAMES.md`（页面草图）、`docs/DATA.md`（数据字典 / 字段唯一源）、`DEVELOPMENT.md`（环境与构建）；索引见 `docs/README.md`。
 
 ---
 

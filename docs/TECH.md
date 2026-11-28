@@ -126,384 +126,85 @@ src/
   nav/
     RootNavigator.tsx        书架 / 工作台 / 新建作品
     MainTabs.tsx             4 Tab（lazy:false, freezeOnBlur:false）
-    types.ts                 RootStackParamList / TabParamList
+    TabIcons.tsx             Tab 图标（SVG）
+    types.ts                 导航参数类型
   db/
-    db.ts                    open() 单例、PRAGMA、迁移
-    migrations.ts            user_version 版本化迁移
-    seed.ts                  预设分类 / 9 骨架 + 4 提示词片段 / 内置场景
-    repos/
-      books.ts chapters.ts snapshots.ts
-      categories.ts items.ts templates.ts relations.ts
-      scenes.ts aiConfigs.ts aiSessions.ts settings.ts
-    types.ts
+    db.ts                    open() 单例、PRAGMA、迁移、预设版本清库
+    migrations.ts            user_version 版本化迁移（权威 DDL）
+    presets.ts               预设分类 / 模板 / 场景定义 + PRESET_VERSION
+    seed.ts                  全局预设播种（模板 + 全局场景）
+    createBook.ts            建书事务（复制分类/文档卡/生成器场景）
+    sql.ts types.ts
+    repos/                   books chapters categories items templates
+                             relations scenes aiConfigs aiSessions versions settings
   lib/
-    id.ts                    12 位随机 id
-    hash.ts                  FNV-1a 32 位
-    wordcount.ts             去空白字符计数
-    diff.ts                  段落切块 + 行内配对 + 勾选重建（diffLines + diffChars）
-    markdown.ts              md 子集校验（提示不支持语法）
-    mdInsert.ts              Markdown 工具栏插入逻辑（标题/列表智能切换、插入关联）
-    refs.ts                  关联语法解析/序列化/重写（[[c:id|名]]）
-    relations.ts             关系文本解析/序列化（A -> B | 描述）
-    graphLayout.ts           环形布局 / BFS 分层 / 边路径计算
-    prompt.ts                场景提示词拼接（system 构建）与设定卡片/关系收集
-    sse.ts                   OpenAI 兼容 SSE 客户端
-    blueprint.ts             卡片集（含灵感起书）解析与建书事务
-    share.ts                 导出文本 → 分享
-    backup.ts                JSON 导出结构、导入校验与 id 重映射
+    id.ts hash.ts wordcount.ts time.ts format.ts text.ts plaintext.ts
+    refs.ts                  关联语法解析/序列化/重写（[[c:id|名]] / [[t:id|名]]）
+    relations.ts             关系文本解析/序列化
+    graphLayout.ts           环形/BFS 布局
+    mdInsert.ts mdNormalize.ts
+    cards.ts                 卡片 JSON 解析 + 正文清洗
+    adoptCards.ts            卡片采纳落库 + 冲突策略
+    messageMeta.ts           消息 meta_json 读取
+    sceneModel.ts            场景级模型覆盖 + 模型选择
+    aiProviders.ts aiRequest.ts sse.ts
+    diff.ts
   theme/tokens.ts
-  components/
-    Screen.tsx Button.tsx TextField.tsx Card.tsx EmptyState.tsx
-    ConfirmDialog.tsx Toast.tsx Tag.tsx SectionHeader.tsx
-    DiffView.tsx             单栏内联差异：红删旧段 + 绿增新段 + 折叠未变段
-    DiffBlock.tsx            单个变更块：勾选框 + 逐块「应用」+ 已应用置灰
-    MessageBubble.tsx PillTabs.tsx DraggableList.tsx
-    MarkdownView.tsx         react-native-marked 封装 + 关联 chip 渲染
-    RefChip.tsx              预览态 chip（点开 popover，✕ 删除）
-    RefPicker.tsx            插入关联的卡片选择器（分类分页 + 搜索）
-    RefPopover.tsx           chip / 关系图节点共用的 md 预览浮层
-    RelationRow.tsx          关系行编辑器
-    RelationGraph.tsx        SVG 关系图（拖动/缩放/边/箭头）
-    IconGrid.tsx             设定首页宫格
-    MarkdownToolbar.tsx      Markdown 工具栏（## ### - 1. @；场景/模板无 @）
-    PolishPopover.tsx        章节内润色浮层（上原文 / 下结果 / 输入框）
+  components/                通用 UI（Button/TextField/Toast/Popover/Dialog…
+                             MarkdownView/RefChip/RefPicker/RelationGraph…
+                             MessageBubble/CardReply/DiffView…）
   features/
     shelf/       ShelfScreen.tsx BookFormScreen.tsx
     chapters/    ChapterListScreen.tsx ChapterEditorScreen.tsx
-                 SnapshotListScreen.tsx SnapshotDiffScreen.tsx（只读差异视图）
+                 EditorAiBar.tsx PolishPopover.tsx
+                 VersionListScreen.tsx VersionDiffScreen.tsx
     lore/        LoreHomeScreen.tsx CategoryListScreen.tsx
-                 ItemEditScreen.tsx CategoryEditScreen.tsx
-    relations/   RelationViewScreen.tsx（或作为 CategoryListScreen 的视图）
+                 ItemEditScreen.tsx CategoryEditScreen.tsx DocumentEditor.tsx
     templates/   TemplateListScreen.tsx TemplateEditScreen.tsx
-    ai/          AiTabScreen.tsx SessionSwitcherSheet.tsx NewSessionMenu.tsx
-                 AiConfigListScreen.tsx AiConfigEditScreen.tsx
+    settings/    SettingsHomeScreen.tsx SettingsIcons.tsx
                  SceneListScreen.tsx SceneEditScreen.tsx
-                 BlueprintPreviewScreen.tsx（分类分组卡片勾选）
-                 DiffScreen.tsx（快照对比；无勾选应用）
-    settings/    SettingsScreen.tsx（宫格）
+                 AiConfigListScreen.tsx AiConfigEditScreen.tsx
+    ai/          AiTabScreen.tsx SessionSwitcherSheet.tsx
   ai/
     conversationStore.ts     模块级会话运行时（流式跨 Tab 存活）
-    contextBuilder.ts        场景 → 请求体（提示词拼接）
-    polishRuntime.ts         润色一次性流式（不落 ai_sessions）
-    summaryRuntime.ts        摘要一次性非流式（内置场景 summary）
-  native/                    已清空：系统选中菜单模块在 M8 收尾删除
+    contextBuilder.ts        场景 → system 拼接
+    polishRuntime.ts polishMessages.ts   润色一次性流式（不落会话）
+    summaryRuntime.ts summaryMessages.ts 摘要一次性非流式
+    sessionUtils.ts
 ```
 
 ---
 
 ## 5. 数据模型
 
-### 5.1 完整 DDL（v1）
+### 5.1 数据库结构
 
-```sql
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
+> **字段语义、JSON 契约、预设 id 见 `DATA.md`；权威 DDL 见 `src/db/migrations.ts`。** 本节只讲结构与演进机制。
 
--- 作品：书架只需要书名与状态；其余信息在「作品」分类的正文里
-CREATE TABLE books (
-  id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'writing',      -- writing|done|archived
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
+- **迁移**：`migrations[]` 索引 i 对应 `user_version` i+1（v1 建全集，v2–v7 增量 `ALTER`）。启动时循环执行并写回 `user_version`。
+- **建表顺序（受 FK 约束）**：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。
+- **废弃保留（不读写）**：`scene_templates` / `scene_cards` 表；`scenes.output_kind` / `scenes.ai_config_id` / `scenes.switches`。
+- **开发期策略**：不写数据回填迁移；行结构变更递增 `PRESET_VERSION` 触发清库重播种（保留 `ai_configs`）。
 
-CREATE TABLE chapters (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  content TEXT NOT NULL DEFAULT '',            -- 纯文本，不解析 md/关联
-  status TEXT NOT NULL DEFAULT 'draft',        -- draft|done|revise
-  word_count INTEGER NOT NULL DEFAULT 0,
-  summary TEXT,
-  summary_at INTEGER,
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX idx_chapters_book ON chapters(book_id, sort);
+### 5.2 预设数据（`seed.ts` / `presets.ts`）
 
-CREATE TABLE chapter_snapshots (
-  id TEXT PRIMARY KEY,
-  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
-  content TEXT NOT NULL,
-  word_count INTEGER NOT NULL,
-  content_hash TEXT NOT NULL,
-  trigger TEXT NOT NULL,                       -- ai_adopt|rollback|import|session|manual
-  note TEXT,
-  locked INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_snap_chapter ON chapter_snapshots(chapter_id, created_at DESC);
-CREATE INDEX idx_snap_hash ON chapter_snapshots(chapter_id, content_hash);
+> 预设内容（骨架正文、提示词片段、分类/场景清单）以 `src/db/presets.ts` 为准；**标识与字段见 `DATA.md` §5**，本文不复制。
 
--- Markdown 模板：三类（M7.5 起）
--- kind='skeleton' 正文骨架（场景提示词里用 [[t:id|名]] @ 引用，拼进「## 关联内容」的 `### 模板 · 名称` 块）
--- kind='prompt'   提示词片段（在提示词编辑器插入，纯文本）
--- kind='output'   输出要求（场景 output_template_id 绑定，拼进「## 输出要求」段）
-CREATE TABLE md_templates (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'skeleton',       -- skeleton|prompt
-  content TEXT NOT NULL DEFAULT '',
-  is_preset INTEGER NOT NULL DEFAULT 0,        -- 预设行 id 形如 preset_tpl_<key> / preset_prompt_<key>（不再有 builtin_key 列，迁移 v7 已删）
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
+- **模板**：骨架 9 份 + 提示词片段 4 份 + 输出要求 2 份，id 见 `DATA.md` §5。
+- **分类**：8 个预设分类随建书复制到 `lore_categories`（`work/character/place/org/item/world/outline/event`）。
+- **内置场景**：润色、生成摘要（全局）+ 人物/地点/组织/物品生成（本书）+ 灵感起书（全局）。
+- **建书写入与冷启动播种的完整清单见 `DATA.md` §6。**
+- 计数断言见 `__tests__/core.test.ts`（`SEED_EXPECTED`）。
 
-CREATE TABLE ai_configs (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,                          -- 厂商显示名（DeepSeek/Agnes/自定义），不可编辑
-  base_url TEXT NOT NULL,
-  api_key TEXT NOT NULL DEFAULT '',
-  model TEXT NOT NULL,                         -- = models_json[0]（主模型）
-  models_json TEXT NOT NULL DEFAULT '[]',      -- 该厂商可选模型 id 数组（v3 新增）
-  temperature REAL NOT NULL DEFAULT 0.8,
-  max_tokens INTEGER NOT NULL DEFAULT 2048,
-  extra_json TEXT NOT NULL DEFAULT '{}',
-  -- is_default 于 v4 删除：不再有「默认厂商」，改用 app_settings.aiLastModel
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
+### 5.3 JSON 字段
 
-CREATE TABLE scenes (
-  id TEXT PRIMARY KEY,
-  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 全局场景
-  name TEXT NOT NULL,
-  icon TEXT NOT NULL DEFAULT '',
-  "group" TEXT NOT NULL DEFAULT 'menu',        -- v6：归属分组 menu|card|idea（可改，决定入口/分组）
-  run_mode TEXT NOT NULL DEFAULT 'polish',     -- v6：执行器 polish|summary|cards（固定，决定怎么跑）
-  output_kind TEXT NOT NULL DEFAULT 'text',    -- 旧字段，保留不读（M7.5 起用 output_template_id）
-  system_prompt TEXT NOT NULL DEFAULT '',      -- Markdown 指令；内含 [[c:id|名]] / [[t:id|名]] 关联
-  switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留（v1 不实现）
-  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 旧字段，保留不读
-  output_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL,  -- M7.5：绑 kind='output' 模板
-  scene_model_json TEXT NOT NULL DEFAULT '{}', -- M7.5：{ configId, model, temperature, max_tokens, top_p, thinking, reasoning_effort }
-  is_builtin INTEGER NOT NULL DEFAULT 0,
-  target_category_id TEXT REFERENCES lore_categories(id) ON DELETE SET NULL,  -- 卡片生成场景的输出分类（归属优先用它）
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
--- 注：`group` / `run_mode` 由迁移 v6 引入（ADD COLUMN + DROP COLUMN type）；
--- 初始 DDL 仍含旧 `type`，v6 后统一为新模型。
-
--- 分类：book_id IS NULL 的行是全局预设模板，建书时复制
--- 必须在 scenes / md_templates 之后创建（引用两者）
-CREATE TABLE lore_categories (
-  id TEXT PRIMARY KEY,
-  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  icon TEXT NOT NULL DEFAULT '',
-  placement TEXT NOT NULL DEFAULT 'lore',      -- lore（设定宫格）|outline（大纲）|event（事件）
-  view TEXT NOT NULL DEFAULT 'card',           -- card|document
-  enable_relation INTEGER NOT NULL DEFAULT 0,
-  rel_forward INTEGER NOT NULL DEFAULT 0,      -- 允许 A -> B
-  rel_both INTEGER NOT NULL DEFAULT 0,         -- 允许 A - B
-  rel_desc INTEGER NOT NULL DEFAULT 0,         -- 允许 | 描述
-  relations_text TEXT NOT NULL DEFAULT '',     -- 一行一条
-  graph_layout_json TEXT NOT NULL DEFAULT '{}',-- { itemId: {x,y} }
-  is_preset INTEGER NOT NULL DEFAULT 0,
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX idx_categories_book ON lore_categories(book_id, placement, sort);
-
--- 卡片：所有分类共用（含人物、作品、大纲、事件），统一「标题 + 正文」两字段
-CREATE TABLE lore_items (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-  category_id TEXT NOT NULL REFERENCES lore_categories(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  content_md TEXT NOT NULL DEFAULT '',
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX idx_items_book_cat ON lore_items(book_id, category_id, sort);
-CREATE INDEX idx_items_title ON lore_items(book_id, title);
-
--- 场景绑定的骨架模板（仅 kind='skeleton'）
-CREATE TABLE scene_templates (
-  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
-  template_id TEXT NOT NULL REFERENCES md_templates(id) ON DELETE CASCADE,
-  sort REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (scene_id, template_id)
-);
-
--- 场景绑定的上下文素材卡片
-CREATE TABLE scene_cards (
-  scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
-  item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
-  sort REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (scene_id, item_id)
-);
-
-CREATE TABLE ai_sessions (
-  id TEXT PRIMARY KEY,
-  book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 书架全局会话
-  scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL, -- NULL = 默认对话（不配置）
-  ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,  -- 会话级厂商覆盖，可中途切换
-  model TEXT,                                   -- 会话选中的模型；NULL = 用厂商默认（v3 新增）
-  anchor_type TEXT NOT NULL DEFAULT 'book',    -- chapter|category|item|book|global
-  anchor_id TEXT,
-  title TEXT NOT NULL,                          -- 未命名会话 → 首条消息后自动定名
-  system_snapshot TEXT,                         -- 首条消息时冻结拼好的 system；NULL = 默认对话或未发送
-  pinned INTEGER NOT NULL DEFAULT 0,
-  unread INTEGER NOT NULL DEFAULT 0,
-  draft TEXT NOT NULL DEFAULT '',
-  turn_count INTEGER NOT NULL DEFAULT 0,        -- >0 即已锁定场景
-  last_message_at INTEGER,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX idx_sessions_book ON ai_sessions(book_id, pinned DESC, last_message_at DESC);
-CREATE INDEX idx_sessions_empty ON ai_sessions(book_id, turn_count);  -- 复用空会话查询
-
-CREATE TABLE ai_messages (
-  id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
-  role TEXT NOT NULL,                          -- system|user|assistant
-  content TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'done',         -- streaming|done|aborted|error
-  context_json TEXT,
-  meta_json TEXT NOT NULL DEFAULT '{}',       -- assistant: { outputTemplateKey, sceneId, error? }
-  sort REAL NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_messages_session ON ai_messages(session_id, sort);
-
-CREATE TABLE app_settings (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
--- 键约定：currentBookId、aiLastModel（{configId, model}，记住上次使用的模型）
-```
-
-> 建表顺序（受 FK 约束）：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。上方 DDL 已按此顺序排列。
-
-### 5.2 预设数据（`seed.ts`）
-
-**骨架模板（`kind='skeleton'`，9 份）**
-
-| 名称 | 内容要点 |
-|---|---|
-| 人物 | `## 基础`（身份 / 年龄 / 别名）、`## 外貌`、`## 性格`、`## 背景`、`## 目标`、`## 故事` |
-| 地点 | `## 概览`、`## 风物`、`## 势力` |
-| 组织 | `## 概览`、`## 结构`、`## 成员`、`## 目标` |
-| 物品 | `## 概览`、`## 来历`、`## 作用` |
-| 世界观 | `## 规则`、`## 历史`、`## 地理` |
-| 作品 | `## 一句话`、`## 简介`、`## 主题`、`## 基调`、`## 参考` |
-| 大纲 | `## 所属`、`## 梗概`、`## 关键节点` |
-| 事件 | `## 时间`、`## 发生`、`## 影响` |
-| 通用 | `## 概述`、`- 要点` |
-
-> 人物故事并入人物正文的 `## 故事` 小节，不再单独存储。
-
-**提示词片段（`kind='prompt'`，4 份，纯文本，可在系统提示词编辑器里插入）**
-
-| 名称 | 内容示例 |
-|---|---|
-| 按模板生成卡片 | `请严格按照「## 关联内容」中给出的结构生成卡片正文，不增删小节。` |
-| 只输出正文 | `只输出最终结果，不要任何解释、前言或后记。` |
-| 与既有设定一致 | `保持与下方已提供设定卡片的名称、关系、口吻一致，不得自相矛盾。` |
-| 一次多张 | `根据用户方向判断需要生成几张卡片，可以一次返回多张。` |
-
-**8 个预设分类**（`lore_categories`，`book_id IS NULL`）
-
-| key | name | placement | view | 单向 | 双向 | 描述 | scene_id |
-|---|---|---|---|---|---|---|---|
-| `work` | 作品 | lore | document | 0 | 0 | 0 | NULL |
-| `character` | 人物 | lore | card | 1 | 1 | 1 | 人物生成 |
-| `place` | 地点 | lore | card | 0 | 1 | 0 | 地点生成 |
-| `org` | 组织 | lore | card | 1 | 0 | 1 | 组织生成 |
-| `item` | 物品 | lore | card | 0 | 0 | 0 | 物品生成 |
-| `world` | 世界观 | lore | document | 0 | 0 | 0 | NULL |
-| `outline` | 大纲 | outline | card | 0 | 0 | 0 | NULL |
-| `event` | 事件 | event | card | 0 | 0 | 0 | NULL |
-
-**6 个内置场景**见 §11.5。
-
-### 5.3 JSON 字段结构
-
-```ts
-// lore_categories.graph_layout_json
-type GraphLayout = { [itemId: string]: { x: number; y: number } };
-
-// lore_categories.icon
-// 存「图标键」而非 emoji/字符；由 components/CategoryIcon 用 react-native-svg 绘制。
-// 初始化（seed / 建书）时按预设 key 写入默认图标，运行时只读 icon，空则回退 'file'。
-// 预设默认：work=book / character=user / place=map / org=landmark /
-//           item=sword / world=globe / outline=list / event=zap
-
-// lore_categories.relations_text 的解析结果
-type Relation = {
-  fromName: string;
-  toName: string;
-  dir: 'forward' | 'both';   // -> 或 -
-  desc: string;              // 可能为空
-  line: number;              // 原始行号，便于回写
-  raw: string;
-};
-
-// scenes.switches —— 预留（v1 不实现、不显示）
-type SceneSwitches = {
-  includeChapter: boolean;     // 关联本章
-  includeChapterSummary: boolean; // 关联前 N 章摘要
-  prevSummaryCount: number;
-  includeOutline: boolean;     // 关联大纲
-};
-
-// scenes.output_kind —— M7.5 起已废弃（保留列不读），改为 output_template_id
-// scenes.output_template_id → md_templates.kind='output'（'output_cards' / 'output_text'）
-// scenes.scene_model_json { configId, model, temperature, max_tokens, top_p, thinking, reasoning_effort }
-
-// ai_configs.models_json —— 一行 = 一个厂商，模型是可选的数组
-// type ModelsJson = string[];  // 例如 ["deepseek-flash","deepseek-v4-pro"]
-// ai_configs.model = models_json[0]；会话 ai_sessions.model 覆盖它
-// 无「默认厂商/默认模型」：上次使用记在 app_settings.aiLastModel = { configId, model }
-
-// app_settings.aiLastModel（仅 AI Tab 用于预选，设置页不涉及）
-type LastUsedModel = { configId: string; model: string };
-
-// ai_configs.extra_json（厂商预设与厂商差异参数；缺省 '{}' 按无处理）
-type ExtraJson = {
-  provider?: 'deepseek' | 'agnes' | 'custom';  // 厂商预设（base_url 仍可见可编辑，仅用于预填/推断）
-  headers?: Record<string, string>;            // 额外请求头（合并进鉴权头之外）
-  body?: {
-    top_p?: number;                            // 通用，0–1，缺省不发送
-    thinking?: { type: 'enabled' | 'disabled' }; // 仅 DeepSeek（OpenAI 格式）
-    reasoning_effort?: 'low' | 'high' | 'max';   // 仅 DeepSeek，thinking=enabled 时
-  };
-};
-
-// AI 返回的卡片载荷
-type CardItem = { categoryId: string; title: string; contentMd: string };
-type CardsPayload = { items: CardItem[] };
-
-// ai_messages.context_json（用户消息记录当轮冻结信息）
-type FrozenContext = {
-  sceneId: string | null;
-  sceneName: string;
-  systemChars: number;                   // 最终 system 提示词字符数
-  parts: { key: string; chars: number; truncated: boolean }[];
-  omittedTurns: number;
-  model: string;
-  temperature: number;
-};
-```
+> 各 JSON 列的结构（`scene_model_json`、`extra_json`、`models_json`、`graph_layout_json`、`relations_text` 解析、`context_json`、`meta_json`、卡片载荷）统一维护在 **`DATA.md` §4**。
 
 ### 5.4 迁移策略
 
-`PRAGMA user_version` 从 0 起；`migrations: ((db) => void)[]`，索引 i 对应版本 i+1。启动时循环执行并写回 `user_version`。v1 一次建好全部表。
+`PRAGMA user_version` 从 0 起；`migrations: ((db) => void)[]`，索引 i 对应版本 i+1。启动时循环执行并写回 `user_version`。v1 建全表，v2–v7 增量 `ALTER`（详见 `src/db/migrations.ts`）。`SCHEMA_VERSION` 与 DB 版本分开维护，供导入/导出校验。
 
-`SCHEMA_VERSION = 1` 与 DB 版本分开维护，用于导入校验：
-- `data.schemaVersion > SCHEMA_VERSION` → 拒绝并提示升级；
-- 更低 → `backup.upgrade()` 逐版本补默认值（如旧数据里的 `characters` 表转换为 `lore_items`）。
+- **不做数据回填**：开发期行结构变化时直接递增 `PRESET_VERSION` 清库重播种（保留 `ai_configs`，见 §6.1）。
 
 ---
 
@@ -880,7 +581,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 
 ### 11.2 提示词拼接（`ai/contextBuilder.ts`）
 
-> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（绑定的输出模板）」。`type` / `output_kind` / `scene_templates` / `scene_cards` 均**不参与**拼装。
+> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（绑定的输出模板）」。`group` / `run_mode` / `output_kind` / `scene_templates` / `scene_cards` 均**不参与**拼装。
 
 **默认对话（`scene_id IS NULL`）**
 
@@ -933,7 +634,7 @@ assembleSystem(scene):
 - 正文放在反引号代码块里（自动加长围栏，正文含 ``` 也不会破坏结构）。
 - 重复 `@` 同一项只输出一次；已删除的卡片/模板跳过。
 - 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
-- `type` 不再影响拼装：润色、卡片生成、灵感起书都是同一套算法，差异只来自各自的提示词与输出模板。
+- `group` / `run_mode` 都不影响拼装：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与输出模板。
 
 **输出要求（替代旧 `output_kind`）**
 
@@ -978,23 +679,10 @@ async function send(session, input) {
 
 `## 输出要求` 段的内容来自场景绑定的**输出模板**（`scenes.output_template_id` → `md_templates.kind='output'`），用户可在模板页编辑。内置两条：
 
-- **`output_cards`（名称「卡片」）**：
-  ```
-  ## 输出要求
-  只输出一个 JSON 对象，不要任何解释、Markdown 代码块标记或额外文字。结构：
-  {"items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}
-  可返回一张或多张卡片。规则：
-  - categoryName 必须填分类名称本身（如 人物、地点、作品、世界观、大纲、事件），不要填英文 key 或数据库 id。
-  - title 只写名称本身（如 《破局》、现代金融都市），不要带「作品卡片：」「人物卡片：」等分类前缀，也不要加句末句号。
-  - 每张卡片的正文严格遵循「## 关联内容」中给出的结构。
-  正文格式：列表项之间不要空行，列表项紧挨着写；小节标题与正文之间保留一个空行。
-  ```
-- **`output_text`（名称「纯文本」）**：
-  ```
-  只输出正文，不要任何解释或前后缀。
-  ```
+- **卡片** `preset_tpl_output_cards`：约束模型只输出 `{"items":[{"categoryName","title","contentMd"}]}`（正文解析见 `lib/cards.ts`）。
+- **纯文本** `preset_tpl_output_text`：只输出正文。
 
-> 拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文；模板为空则整段省略。是否按卡片解析回复看绑定的输出模板 id 是否为 `preset_tpl_output_cards`（**不看文案**，用户可改文案而不影响解析）。
+> 模板正文以 `src/db/presets.ts` 为准（本文不复制，避免漂移）。拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文，为空则整段省略。**是否按卡片解析看绑定的模板 id 是否为 `preset_tpl_output_cards`，不看文案**（用户可改措辞而不影响解析）。
 
 AI 返回：
 
@@ -1024,23 +712,12 @@ AI 返回：
 - **作品卡与书名解耦**：改作品卡标题不再同步 `books.title`（书名只在书架重命名时改）。
 ### 11.5 场景与内置场景（M7.5 后）
 
-| 预设 key | 名称 | group | run_mode | 归属 | 输出模板 | 提示词 `@` 关联 |
-|---|---|---|---|---|---|---|
-| `polish` | 润色 | menu | polish | **全局** | 纯文本 | 无（示例可 `@` 作品） |
-| `summary` | 生成摘要 | menu | summary | 全局 | 纯文本 | 无 |
-| `char_gen` | 人物生成 | card | cards | 本书 | 卡片 | `@` 人物骨架 |
-| `place_gen` | 地点生成 | card | cards | 本书 | 卡片 | `@` 地点骨架 |
-| `org_gen` | 组织生成 | card | cards | 本书 | 卡片 | `@` 组织骨架 |
-| `item_gen` | 物品生成 | card | cards | 本书 | 卡片 | `@` 物品骨架 |
-| `book_idea` | 灵感起书 | idea | cards | 全局 | 卡片 | `@` 9 份骨架 |
+> 内置场景清单、`group`/`run_mode` 取值与 id 规则见 `DATA.md` §5。本节只讲机制。
 
-- **润色/摘要为全局场景**（`book_id IS NULL`），所有书共用；建书时**不再复制**。
-- 建书时复制 4 个本书生成场景；全局场景（润色、摘要、灵感起书）各一份。
-- `group` 表示归属/入口（可改）；`run_mode` 表示执行器（固定）。`group='menu'` 即出现在章节 AI 行，按 `run_mode` 派发 polish / summary。
-- 全局内置场景靠固定 id（`preset_scene_<key>`）识别，未引入 `builtin_key` 列。
-- 「自定义场景」M7.5 起**可新建**（默认 `group='menu', run_mode='polish'`，即出现在章节 AI 行）；内置不可删。
-- 内置场景：名称/归属/输出类型/模型只读，**仅系统提示词可编辑**。
-- 骨架/卡片不再通过 `scene_templates/scene_cards` 绑定，改为提示词内 `@` 关联。
+- **全局 vs 本书**：润色/摘要/灵感起书为全局（`book_id IS NULL`），所有书共用、建书不复制；人物/地点/组织/物品生成为本书场景，建书时各复制一份。
+- **分组即入口**：`group='menu'` 即出现在章节 AI 行，按 `run_mode` 派发 `polish` / `summary`；`group='card'` 由分类绑定驱动；`group='idea'` 为灵感起书。
+- **自定义场景可新建**：默认 `menu`/`polish`（直接进 AI 行）；内置不可删，名称/归属/输出类型只读，**仅系统提示词与模型可编辑**。
+- 上下文改为提示词内 `@` 关联，不再用 `scene_templates` / `scene_cards`。
 
 **场景管理（M7.5）**：设置 →「场景」→ `SceneListScreen`（Tab 场景：全部场景卡片，内置锁图标、用量>0 才显示；Tab 配置：菜单/卡片/灵感起书用途分配）→ `SceneEditScreen`（Tab 基础信息：名称/归属/输出类型/模型+高级参数；Tab 系统提示词：上方只读关联 chip、下方编辑/预览）。预览直接复用 `ai/contextBuilder.buildSystem`。场景级模型经 `scene_model_json` 覆盖厂商级（`ai_config_id` 旧列不再使用）。改提示词/输出模板后，AI Tab 用该场景**新建**会话才生效；已冻结会话读 `system_snapshot` 不受影响。
 
@@ -1135,7 +812,7 @@ function applyDiff(segments, applied) {
 |---|---|
 | `components/DiffView.tsx` | 遍历 `Segment[]`：`equal` 正常色；`collapsed` 渲染「…… N 段未变更 …… ▸ 展开」；`change` 交给 `DiffBlock`。顶部可选「仅变更」开关（隐藏所有 `equal`/`collapsed`）。 |
 | `components/DiffBlock.tsx` | 旧段（红底 + 删除线 + 行内深红）+ 新段（绿底 + 行内深绿）。v1 无勾选框/应用按钮（只读）。 |
-| `features/chapters/SnapshotDiffScreen.tsx` | 快照对比：复用 `DiffView`，底部单按钮「回滚到此版本」（回滚前自动兼错）。 |
+| `features/chapters/VersionDiffScreen.tsx` | 版本对比：复用 `DiffView`，底部单按钮「回滚到此版本」（回滚前自动快照）。 |
 
 **回滚写入序列（快照对比）**
 
@@ -1333,7 +1010,7 @@ JSON 结构：
 2. `FileAccess.readFile(path, 'utf8')` → `JSON.parse`；
 3. 校验 `app` 与 `schemaVersion`；
 4. 冲突策略：`作为新作品导入`（重生成所有 id，书名加「(导入)」）/ `覆盖同名作品`（删原书前先为受影响章节建 `import` 快照）；
-5. 单事务写入，`idMap` 重映射所有外键（含 `scenes.target_category_id`、`scene_templates`、`scene_cards`）；
+5. 单事务写入，`idMap` 重映射所有外键（含 `scenes.target_category_id`、`lore_categories.card_template_id`、`scenes.output_template_id`）；
 6. 结果页：新建 N 部、M 章、K 张卡片、J 条关系。
 
 > 导入时若 `mdTemplates` 与本地预设同名，按 id 匹配；新 id 的模板直接插入。
