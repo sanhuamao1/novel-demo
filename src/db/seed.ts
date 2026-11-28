@@ -25,9 +25,9 @@ export async function seed(db: DB): Promise<void> {
       t.kind === 'prompt' ? presetPromptId(t.key) : presetTemplateId(t.key);
     await db.execute(
       `INSERT OR IGNORE INTO md_templates
-        (id, name, kind, content, is_preset, builtin_key, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-      [id, t.name, t.kind, t.content, t.key, i, ts, ts],
+        (id, name, kind, content, is_preset, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+      [id, t.name, t.kind, t.content, i, ts, ts],
     );
   }
 
@@ -35,14 +35,15 @@ export async function seed(db: DB): Promise<void> {
     const s = GLOBAL_SCENES[i];
     await db.execute(
       `INSERT OR IGNORE INTO scenes
-        (id, book_id, name, icon, type, output_kind, system_prompt, switches,
+        (id, book_id, name, icon, "group", run_mode, output_kind, system_prompt, switches,
          ai_config_id, output_template_id, scene_model_json, is_builtin,
          target_category_id, sort, created_at, updated_at)
-       VALUES (?, NULL, ?, '', ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
+       VALUES (?, NULL, ?, '', ?, ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
       [
         presetSceneId(s.key),
         s.name,
-        s.type,
+        s.group,
+        s.runMode,
         s.systemPrompt,
         s.outputTemplateKey ? presetTemplateId(s.outputTemplateKey) : null,
         i,

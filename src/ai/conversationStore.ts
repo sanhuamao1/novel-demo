@@ -20,6 +20,7 @@ import {
 import { getScene } from '../db/repos/scenes';
 import { getLastUsedModel } from '../db/repos/settings';
 import { getTemplate } from '../db/repos/templates';
+import { presetTemplateId } from '../db/presets';
 import type { AiConfigRow, AiMessageStatus, AiSessionRow } from '../db/types';
 import { getDb } from '../db/db';
 import {
@@ -175,7 +176,7 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     ? await getTemplate(db, scene.output_template_id)
     : null;
   const baseMeta = {
-    outputTemplateKey: outputTemplate?.builtin_key ?? null,
+    isCards: outputTemplate?.id === presetTemplateId('output_cards'),
     sceneId: current.scene_id,
   };
 

@@ -118,8 +118,8 @@ export async function createTemplate(
   await run(
     db,
     `INSERT INTO md_templates
-       (id, name, kind, content, is_preset, builtin_key, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 0, NULL, ?, ?, ?)`,
+       (id, name, kind, content, is_preset, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
     [id, name, input.kind, content, sort, ts, ts],
   );
   return {
@@ -128,7 +128,6 @@ export async function createTemplate(
     kind: input.kind,
     content,
     is_preset: 0,
-    builtin_key: null,
     sort,
     created_at: ts,
     updated_at: ts,

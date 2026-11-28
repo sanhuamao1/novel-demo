@@ -1,28 +1,10 @@
-import type { DB, Transaction } from '@op-engineering/op-sqlite';
+import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { canEditSceneField, type SceneEditableField } from '../../lib/sceneModel';
 import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
 import type { SceneRow } from '../types';
 
 export { canEditSceneField, type SceneEditableField };
-
-async function txAll<T>(
-  tx: Transaction,
-  sql: string,
-  params: Scalar[] = [],
-): Promise<T[]> {
-  const res = await tx.execute(sql, params);
-  return (res.rows ?? []) as unknown as T[];
-}
-
-/** Per-book scenes for the category picker (kept for compatibility). */
-export async function listBookScenes(db: DB, bookId: string): Promise<SceneRow[]> {
-  return queryAll<SceneRow>(
-    db,
-    'SELECT * FROM scenes WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
-    [bookId],
-  );
-}
 
 /** All scenes available to a book: its own first, then global scenes. */
 export async function listAllScenes(db: DB, bookId: string): Promise<SceneRow[]> {
@@ -36,15 +18,15 @@ export async function listAllScenes(db: DB, bookId: string): Promise<SceneRow[]>
 }
 
 /**
- * Menu scenes shown in the editor's native selection menu. Must include global
- * scenes (`book_id IS NULL`, e.g. the built-in polish scene) alongside the
- * book's own menu scenes.
+ * Menu scenes shown in the editor's fixed AI bar. Includes global scenes
+ * (`book_id IS NULL`, e.g. the built-in polish/summary) alongside the book's
+ * own menu scenes. The UI dispatches each entry by its `run_mode`.
  */
 export async function listMenuScenes(db: DB, bookId: string): Promise<SceneRow[]> {
   return queryAll<SceneRow>(
     db,
     `SELECT * FROM scenes
-      WHERE type = 'menu' AND (book_id = ? OR book_id IS NULL)
+      WHERE "group" = 'menu' AND (book_id = ? OR book_id IS NULL)
       ORDER BY sort ASC, created_at ASC`,
     [bookId],
   );
@@ -52,26 +34,6 @@ export async function listMenuScenes(db: DB, bookId: string): Promise<SceneRow[]
 
 export async function getScene(db: DB, id: string): Promise<SceneRow | null> {
   return queryOne<SceneRow>(db, 'SELECT * FROM scenes WHERE id = ?', [id]);
-}
-
-/** Scenes of a type: a book's own scenes when `bookId` is set, else globals. */
-export async function listByType(
-  db: DB,
-  bookId: string | null,
-  type: SceneRow['type'],
-): Promise<SceneRow[]> {
-  if (bookId) {
-    return queryAll<SceneRow>(
-      db,
-      'SELECT * FROM scenes WHERE book_id = ? AND type = ? ORDER BY sort ASC, created_at ASC',
-      [bookId, type],
-    );
-  }
-  return queryAll<SceneRow>(
-    db,
-    'SELECT * FROM scenes WHERE book_id IS NULL AND type = ? ORDER BY sort ASC, created_at ASC',
-    [type],
-  );
 }
 
 export async function countScenesForBook(db: DB, bookId: string): Promise<number> {
@@ -96,18 +58,21 @@ export type CreateSceneInput = {
   bookId: string;
   name: string;
   icon?: string;
-  type?: SceneRow['type'];
+  group?: SceneRow['group'];
+  runMode?: SceneRow['run_mode'];
   outputTemplateId?: string | null;
   systemPrompt?: string;
   sceneModelJson?: string;
 };
 
+/** New custom scenes default to a menu action (i.e. appear in the AI bar). */
 export async function createScene(db: DB, input: CreateSceneInput): Promise<SceneRow> {
   const id = makeId();
   const ts = now();
   const name = input.name.trim() || '新场景';
   const icon = input.icon ?? '';
-  const type = input.type ?? 'chat';
+  const group = input.group ?? 'menu';
+  const runMode = input.runMode ?? 'polish';
   const outputTemplateId = input.outputTemplateId ?? null;
   const systemPrompt = input.systemPrompt ?? '';
   const sceneModelJson = input.sceneModelJson?.trim() ? input.sceneModelJson : '{}';
@@ -116,16 +81,17 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
   await run(
     db,
     `INSERT INTO scenes
-       (id, book_id, name, icon, type, output_kind, system_prompt, switches,
+       (id, book_id, name, icon, "group", run_mode, output_kind, system_prompt, switches,
         ai_config_id, output_template_id, scene_model_json, is_builtin,
         target_category_id, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'text', ?, '{}', NULL, ?, ?, 0, NULL, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 'text', ?, '{}', NULL, ?, ?, 0, NULL, ?, ?, ?)`,
     [
       id,
       input.bookId,
       name,
       icon,
-      type,
+      group,
+      runMode,
       systemPrompt,
       outputTemplateId,
       sceneModelJson,
@@ -140,7 +106,8 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
     book_id: input.bookId,
     name,
     icon,
-    type,
+    group,
+    run_mode: runMode,
     output_kind: 'text',
     system_prompt: systemPrompt,
     switches: '{}',
@@ -223,54 +190,10 @@ export async function deleteScene(db: DB, id: string): Promise<boolean> {
 }
 
 /**
- * "配置" Tab: menu usage is a multi-select. Selected scenes become `menu`;
- * deselected scenes that were menu fall back to `chat`. Selecting a scene
- * clears any category bindings elsewhere (one usage per scene).
- */
-export async function setUsageMenu(
-  db: DB,
-  bookId: string,
-  sceneIds: string[],
-): Promise<void> {
-  const selected = new Set(sceneIds);
-  const ts = now();
-  await db.transaction(async tx => {
-    const rows = await txAll<{ id: string; type: string }>(
-      tx,
-      'SELECT id, type FROM scenes WHERE book_id = ? OR book_id IS NULL',
-      [bookId],
-    );
-    for (const row of rows) {
-      if (selected.has(row.id) && row.type !== 'menu') {
-        await tx.execute('UPDATE scenes SET type = ?, updated_at = ? WHERE id = ?', [
-          'menu',
-          ts,
-          row.id,
-        ]);
-      } else if (!selected.has(row.id) && row.type === 'menu') {
-        await tx.execute('UPDATE scenes SET type = ?, updated_at = ? WHERE id = ?', [
-          'chat',
-          ts,
-          row.id,
-        ]);
-      }
-    }
-    if (selected.size > 0) {
-      const ids = [...selected];
-      // A scene used as a menu action can't also target a generator category.
-      await tx.execute(
-        `UPDATE scenes SET target_category_id = NULL, updated_at = ?
-          WHERE id IN (${ids.map(() => '?').join(', ')})`,
-        [ts, ...ids],
-      );
-    }
-  });
-}
-
-/**
  * "配置" Tab: point a generator scene at its target category (null = unbind).
  * One category has a single generator, so binding clears any other scene that
- * targeted the same category; binding also marks the scene `card_gen`.
+ * targeted the same category; binding moves the scene into the `card` group
+ * with the `cards` executor.
  */
 export async function setSceneTargetCategory(
   db: DB,
@@ -285,13 +208,18 @@ export async function setSceneTargetCategory(
         [ts, categoryId, sceneId],
       );
       await tx.execute(
-        "UPDATE scenes SET target_category_id = ?, type = 'card_gen', updated_at = ? WHERE id = ?",
+        `UPDATE scenes
+            SET target_category_id = ?, "group" = 'card', run_mode = 'cards', updated_at = ?
+          WHERE id = ?`,
         [categoryId, ts, sceneId],
       );
       return;
     }
+    // Unbinding returns the scene to the menu group / polish executor.
     await tx.execute(
-      'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE id = ?',
+      `UPDATE scenes
+          SET target_category_id = NULL, "group" = 'menu', run_mode = 'polish', updated_at = ?
+        WHERE id = ?`,
       [ts, sceneId],
     );
   });
@@ -306,22 +234,23 @@ export async function setBookIdeaScene(
   await db.transaction(async tx => {
     if (!sceneId) {
       await tx.execute(
-        "UPDATE scenes SET type = 'chat', updated_at = ? WHERE book_id IS NULL AND type = 'book_idea'",
+        `UPDATE scenes
+            SET "group" = 'menu', run_mode = 'polish', updated_at = ?
+          WHERE book_id IS NULL AND "group" = 'idea'`,
         [ts],
       );
       return;
     }
     await tx.execute(
-      "UPDATE scenes SET type = 'chat', updated_at = ? WHERE book_id IS NULL AND type = 'book_idea' AND id <> ?",
+      `UPDATE scenes
+          SET "group" = 'menu', run_mode = 'polish', updated_at = ?
+        WHERE book_id IS NULL AND "group" = 'idea' AND id <> ?`,
       [ts, sceneId],
     );
-    await tx.execute('UPDATE scenes SET type = ?, updated_at = ? WHERE id = ?', [
-      'book_idea',
-      ts,
-      sceneId,
-    ]);
     await tx.execute(
-      'UPDATE scenes SET target_category_id = NULL, updated_at = ? WHERE id = ?',
+      `UPDATE scenes
+          SET "group" = 'idea', run_mode = 'cards', target_category_id = NULL, updated_at = ?
+        WHERE id = ?`,
       [ts, sceneId],
     );
   });

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,9 +15,8 @@ import {
   listAllScenes,
   setBookIdeaScene,
   setSceneTargetCategory,
-  setUsageMenu,
 } from '../../db/repos/scenes';
-import type { CategoryRow, SceneRow } from '../../db/types';
+import type { CategoryRow, SceneGroup, SceneRow } from '../../db/types';
 import { previewText } from '../../lib/plaintext';
 import type { SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -27,13 +26,13 @@ import { SettingIcon } from './SettingsIcons';
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'SceneList'>;
 type TabKey = 'scenes' | 'config';
 
-const TYPE_LABEL: Record<SceneRow['type'], string> = {
-  menu: '菜单',
-  card_gen: '卡片',
-  book_idea: '灵感起书',
-  summary: '摘要',
-  chat: '',
-};
+const GROUPS: { key: SceneGroup; label: string }[] = [
+  { key: 'card', label: '卡片' },
+  { key: 'menu', label: '菜单' },
+  { key: 'idea', label: '灵感起书' },
+];
+
+const COLUMNS = 2;
 
 function LockIcon({ color, size = 15 }: { color: string; size?: number }) {
   return (
@@ -59,23 +58,10 @@ function LockIcon({ color, size = 15 }: { color: string; size?: number }) {
   );
 }
 
-function SceneTag({ scene }: { scene: SceneRow }) {
-  const label = TYPE_LABEL[scene.type];
-  if (!label) {
-    return null;
-  }
-  return (
-    <View style={styles.tags}>
-      <View style={styles.tag}>
-        <Text style={styles.tagText}>{label}</Text>
-      </View>
-    </View>
-  );
-}
-
 export function SceneListScreen() {
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
 
   const [tab, setTab] = useState<TabKey>('scenes');
@@ -104,19 +90,23 @@ export function SceneListScreen() {
     }, [load]),
   );
 
-  const menuIds = useMemo(
-    () => scenes.filter(scene => scene.type === 'menu').map(scene => scene.id),
-    [scenes],
-  );
+  const tileWidth = (width - spacing.lg * 2 - spacing.sm * (COLUMNS - 1)) / COLUMNS;
+
   const globalScenes = useMemo(() => scenes.filter(scene => scene.book_id === null), [scenes]);
-  /** Scenes that can be toggled as menu (AI-bar) actions: menu + plain chat. */
-  const menuSelectable = useMemo(
-    () => scenes.filter(scene => scene.type === 'menu' || scene.type === 'chat'),
+
+  /** Scene groups for the two-column grid; empty groups are skipped. */
+  const grouped = useMemo(
+    () =>
+      GROUPS.map(group => ({
+        ...group,
+        items: scenes.filter(scene => scene.group === group.key),
+      })).filter(group => group.items.length > 0),
     [scenes],
   );
-  /** Generator scenes selectable for a category (exclude summary/book idea). */
+
+  /** Generator scenes selectable for a category (exclude the summary executor). */
   const cardGeneratorScenes = useMemo(
-    () => scenes.filter(scene => scene.type !== 'summary' && scene.type !== 'book_idea'),
+    () => scenes.filter(scene => scene.run_mode !== 'summary'),
     [scenes],
   );
 
@@ -127,22 +117,6 @@ export function SceneListScreen() {
         .catch(error => console.log('[Moxia] update scene usage failed', error));
     },
     [load],
-  );
-
-  const toggleMenu = useCallback(
-    (scene: SceneRow) => {
-      if (!bookId) {
-        return;
-      }
-      const next = menuIds.includes(scene.id)
-        ? menuIds.filter(id => id !== scene.id)
-        : [...menuIds, scene.id];
-      run(async () => {
-        const db = await getDb();
-        await setUsageMenu(db, bookId, next);
-      });
-    },
-    [bookId, menuIds, run],
   );
 
   const chooseTargetCategory = useCallback(
@@ -194,7 +168,7 @@ export function SceneListScreen() {
   const bookIdeaItems: ActionSheetItem[] = [
     { label: '未设置', onPress: () => chooseBookIdea(null) },
     ...globalScenes
-      .filter(scene => scene.type !== 'summary')
+      .filter(scene => scene.run_mode !== 'summary')
       .map(scene => ({
         label: scene.name,
         onPress: () => chooseBookIdea(scene.id),
@@ -254,64 +228,52 @@ export function SceneListScreen() {
           <ScrollView
             contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
             showsVerticalScrollIndicator={false}>
-            {scenes.map(scene => {
-              const builtin = scene.is_builtin === 1;
-              return (
-                <Pressable
-                  key={scene.id}
-                  onPress={() => navigation.navigate('SceneEdit', { sceneId: scene.id })}
-                  onLongPress={() => {
-                    if (!builtin) {
-                      setDeleting(scene);
-                    }
-                  }}
-                  delayLongPress={350}
-                  style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-                  <View style={styles.cardHeader}>
-                    {builtin ? (
-                      <LockIcon color={colors.textMuted} />
-                    ) : (
-                      <SettingIcon name="scene" color={colors.accent} size={16} />
-                    )}
-                    <Text style={styles.cardName} numberOfLines={1}>
-                      {scene.name}
-                    </Text>
-                    <Text style={styles.cardScope}>
-                      {scene.book_id === null ? '全局' : '本书'}
-                    </Text>
-                    <SceneTag scene={scene} />
-                  </View>
-                  <Text style={styles.cardBody} numberOfLines={2}>
-                    {previewText(scene.system_prompt, 90) || '（提示词为空）'}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            {grouped.map(group => (
+              <View key={group.key} style={styles.group}>
+                <Text style={styles.groupTitle}>{group.label}</Text>
+                <View style={styles.grid}>
+                  {group.items.map(scene => {
+                    const builtin = scene.is_builtin === 1;
+                    return (
+                      <Pressable
+                        key={scene.id}
+                        onPress={() => navigation.navigate('SceneEdit', { sceneId: scene.id })}
+                        onLongPress={() => {
+                          if (!builtin) {
+                            setDeleting(scene);
+                          }
+                        }}
+                        delayLongPress={350}
+                        style={({ pressed }) => [
+                          styles.card,
+                          { width: tileWidth },
+                          pressed && styles.cardPressed,
+                        ]}>
+                        <View style={styles.cardHeader}>
+                          {builtin ? (
+                            <LockIcon color={colors.textMuted} />
+                          ) : (
+                            <SettingIcon name="scene" color={colors.accent} size={16} />
+                          )}
+                          <Text style={styles.cardName} numberOfLines={1}>
+                            {scene.name}
+                          </Text>
+                        </View>
+                        <Text style={styles.cardBody} numberOfLines={3}>
+                          {previewText(scene.system_prompt, 90) || '（提示词为空）'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
           </ScrollView>
         )
       ) : (
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
           showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionTitle}>AI 行（选中文字时出现）</Text>
-          {menuSelectable.map(scene => {
-            const checked = menuIds.includes(scene.id);
-            return (
-              <Pressable
-                key={scene.id}
-                onPress={() => toggleMenu(scene)}
-                style={({ pressed }) => [styles.checkRow, pressed && styles.cardPressed]}>
-                <View style={[styles.checkbox, checked && styles.checkboxOn]}>
-                  {checked ? <Text style={styles.checkMark}>✓</Text> : null}
-                </View>
-                <Text style={styles.checkLabel} numberOfLines={1}>
-                  {scene.name}
-                </Text>
-                {scene.is_builtin === 1 ? <LockIcon color={colors.textMuted} size={13} /> : null}
-              </Pressable>
-            );
-          })}
-
           <Text style={styles.sectionTitle}>卡片生成（每个场景输出到哪个分类）</Text>
           {cardGeneratorScenes.length === 0 ? (
             <Text style={styles.muted}>没有可用的生成场景。</Text>
@@ -343,7 +305,7 @@ export function SceneListScreen() {
             style={({ pressed }) => [styles.pickerRow, pressed && styles.cardPressed]}>
             <Text style={styles.pickerLabel}>灵感起书</Text>
             <Text style={styles.pickerValue} numberOfLines={1}>
-              {scenes.find(scene => scene.type === 'book_idea')?.name ?? '未设置'}
+              {scenes.find(scene => scene.group === 'idea')?.name ?? '未设置'}
             </Text>
             <Text style={styles.pickerChevron}>▾</Text>
           </Pressable>
@@ -446,6 +408,19 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
+  },
+  group: {
+    marginBottom: spacing.lg,
+  },
+  groupTitle: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+    marginBottom: spacing.sm,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   card: {
@@ -467,35 +442,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flexShrink: 1,
   },
-  cardScope: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-  },
-  tags: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginLeft: 'auto',
-  },
-  tag: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceAlt,
-  },
-  tagText: {
-    color: colors.text,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-  },
-  usageTag: {
-    backgroundColor: 'rgba(56,189,248,0.2)',
-  },
-  usageText: {
-    color: colors.accent,
-    fontSize: fontSize.xs,
-    fontWeight: '800',
-  },
   cardBody: {
     color: colors.textMuted,
     fontSize: fontSize.sm,
@@ -507,39 +453,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     fontWeight: '700',
     marginTop: spacing.lg,
-  },
-  checkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxOn: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  checkMark: {
-    color: colors.onAccent,
-    fontSize: fontSize.sm,
-    fontWeight: '800',
-  },
-  checkLabel: {
-    flex: 1,
-    color: colors.text,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
+    marginBottom: spacing.sm,
   },
   pickerRow: {
     flexDirection: 'row',
@@ -548,6 +462,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: spacing.md,
+    marginBottom: spacing.sm,
   },
   pickerLabel: {
     flex: 1,

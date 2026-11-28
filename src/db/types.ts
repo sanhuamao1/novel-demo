@@ -70,18 +70,25 @@ export type MdTemplateRow = {
   kind: TemplateKind;
   content: string;
   is_preset: number;
-  builtin_key: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
 };
+
+/** Where a scene is placed / grouped (user-changeable). */
+export type SceneGroup = 'menu' | 'card' | 'idea';
+/** How a scene executes when triggered (fixed by the preset). */
+export type SceneRunMode = 'polish' | 'summary' | 'cards';
 
 export type SceneRow = {
   id: string;
   book_id: string | null;
   name: string;
   icon: string;
-  type: 'menu' | 'card_gen' | 'book_idea' | 'summary' | 'chat';
+  /** Placement group: menu (AI bar) / card (card generator) / idea (book idea). */
+  group: SceneGroup;
+  /** Executor: polish (selection) / summary (chapter) / cards (JSON cards). */
+  run_mode: SceneRunMode;
   output_kind: 'text' | 'cards';
   system_prompt: string;
   switches: string;

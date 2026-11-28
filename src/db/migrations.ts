@@ -215,6 +215,21 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       "ALTER TABLE scenes ADD COLUMN scene_model_json TEXT NOT NULL DEFAULT '{}'",
     );
   },
+  // v6: split the overloaded `type` into `group` (placement: menu/card/idea)
+  // and `run_mode` (executor: polish/summary/cards). Dev-stage: presets are
+  // re-seeded from scratch, so no data backfill is performed here.
+  async (db: DB) => {
+    await db.execute(`ALTER TABLE scenes ADD COLUMN "group" TEXT NOT NULL DEFAULT 'menu'`);
+    await db.execute(
+      "ALTER TABLE scenes ADD COLUMN run_mode TEXT NOT NULL DEFAULT 'polish'",
+    );
+    await db.execute('ALTER TABLE scenes DROP COLUMN type');
+  },
+  // v7: presets are identified by their deterministic id (`preset_tpl_<key>`),
+  // so the redundant `builtin_key` column on templates is no longer needed.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE md_templates DROP COLUMN builtin_key');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -227,4 +242,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 7;

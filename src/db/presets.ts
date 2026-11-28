@@ -28,8 +28,9 @@ export type PresetTemplate = {
 export type PresetGlobalScene = {
   key: string;
   name: string;
-  type: 'menu' | 'card_gen' | 'book_idea' | 'summary' | 'chat';
-  /** `builtin_key` of the bound `kind='output'` template; null = none. */
+  group: 'menu' | 'card' | 'idea';
+  runMode: 'polish' | 'summary' | 'cards';
+  /** Preset key of the bound `kind='output'` template (see `presetTemplateId`); null = none. */
   outputTemplateKey: string | null;
   systemPrompt: string;
 };
@@ -37,8 +38,9 @@ export type PresetGlobalScene = {
 export type PresetBookScene = {
   key: string;
   name: string;
-  type: 'menu' | 'card_gen' | 'summary';
-  /** `builtin_key` of the bound `kind='output'` template; null = none. */
+  group: 'menu' | 'card' | 'idea';
+  runMode: 'polish' | 'summary' | 'cards';
+  /** Preset key of the bound `kind='output'` template (see `presetTemplateId`); null = none. */
   outputTemplateKey: string | null;
   systemPrompt: string;
 };
@@ -249,14 +251,16 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
   {
     key: 'polish',
     name: '润色',
-    type: 'menu',
+    group: 'menu',
+    runMode: 'polish',
     outputTemplateKey: 'output_text',
     systemPrompt: '你是小说润色助手，在不改变原意的前提下润色文字，只输出润色后的正文。',
   },
   {
     key: 'book_idea',
     name: '灵感起书',
-    type: 'book_idea',
+    group: 'idea',
+    runMode: 'cards',
     outputTemplateKey: 'output_cards',
     systemPrompt:
       '你是网文创作助手。请通过多轮问答了解题材、主角、冲突、基调与篇幅，' +
@@ -266,7 +270,8 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
   {
     key: 'summary',
     name: '生成摘要',
-    type: 'summary',
+    group: 'menu',
+    runMode: 'summary',
     outputTemplateKey: 'output_text',
     systemPrompt: SUMMARY_SCENE_PROMPT,
   },
@@ -320,28 +325,32 @@ export const BOOK_SCENES: PresetBookScene[] = [
   {
     key: 'char_gen',
     name: '人物生成',
-    type: 'card_gen',
+    group: 'card',
+    runMode: 'cards',
     outputTemplateKey: 'output_cards',
     systemPrompt: CHARACTER_GEN_PROMPT,
   },
   {
     key: 'place_gen',
     name: '地点生成',
-    type: 'card_gen',
+    group: 'card',
+    runMode: 'cards',
     outputTemplateKey: 'output_cards',
     systemPrompt: PLACE_GEN_PROMPT,
   },
   {
     key: 'org_gen',
     name: '组织生成',
-    type: 'card_gen',
+    group: 'card',
+    runMode: 'cards',
     outputTemplateKey: 'output_cards',
     systemPrompt: cardGenPrompt('org', '组织'),
   },
   {
     key: 'item_gen',
     name: '物品生成',
-    type: 'card_gen',
+    group: 'card',
+    runMode: 'cards',
     outputTemplateKey: 'output_cards',
     systemPrompt: cardGenPrompt('item', '物品'),
   },
@@ -353,7 +362,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * re-seeds so every install converges on the latest structure — no backfill.
  * Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 8;
+export const PRESET_VERSION = 9;
 
 /** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

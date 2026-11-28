@@ -450,19 +450,21 @@ export function ChapterEditorScreen() {
     },
   ];
 
-  const aiActions: AiAction[] = [
-    ...menuScenes.map(scene => ({
-      key: scene.id,
-      label: scene.name,
-      onPress: () => handleAiAction(scene.id),
-    })),
-    {
-      key: 'summary',
-      label: '摘要',
-      active: summaryOpen,
-      onPress: () => setSummaryOpen(current => !current),
-    },
-  ];
+  // Menu-group scenes drive the AI bar; each dispatches by its executor.
+  const aiActions: AiAction[] = menuScenes.map(scene =>
+    scene.run_mode === 'summary'
+      ? {
+          key: scene.id,
+          label: scene.name,
+          active: summaryOpen,
+          onPress: () => setSummaryOpen(current => !current),
+        }
+      : {
+          key: scene.id,
+          label: scene.name,
+          onPress: () => handleAiAction(scene.id),
+        },
+  );
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>

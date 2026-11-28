@@ -109,15 +109,16 @@ export async function createBookWithPresets(
         : null;
       await tx.execute(
         `INSERT INTO scenes
-           (id, book_id, name, icon, type, output_kind, system_prompt, switches,
+           (id, book_id, name, icon, "group", run_mode, output_kind, system_prompt, switches,
             ai_config_id, output_template_id, scene_model_json, is_builtin,
             target_category_id, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
+         VALUES (?, ?, ?, '', ?, ?, 'text', ?, '{}', NULL, ?, '{}', 1, NULL, ?, ?, ?)`,
         [
           sceneId,
           bookId,
           s.name,
-          s.type,
+          s.group,
+          s.runMode,
           s.systemPrompt,
           outputTemplateId,
           i,

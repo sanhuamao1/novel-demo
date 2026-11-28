@@ -247,8 +247,7 @@ CREATE TABLE md_templates (
   name TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'skeleton',       -- skeleton|prompt
   content TEXT NOT NULL DEFAULT '',
-  is_preset INTEGER NOT NULL DEFAULT 0,
-  builtin_key TEXT,                            -- character|place|org|item|world|work|outline|event|generic|(prompt 片段)
+  is_preset INTEGER NOT NULL DEFAULT 0,        -- 预设行 id 形如 preset_tpl_<key> / preset_prompt_<key>（不再有 builtin_key 列，迁移 v7 已删）
   sort REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -275,7 +274,8 @@ CREATE TABLE scenes (
   book_id TEXT REFERENCES books(id) ON DELETE CASCADE,   -- NULL = 全局场景
   name TEXT NOT NULL,
   icon TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL DEFAULT 'chat',           -- 仅用途：menu|card_gen|book_idea|chat（不参与拼装）
+  "group" TEXT NOT NULL DEFAULT 'menu',        -- v6：归属分组 menu|card|idea（可改，决定入口/分组）
+  run_mode TEXT NOT NULL DEFAULT 'polish',     -- v6：执行器 polish|summary|cards（固定，决定怎么跑）
   output_kind TEXT NOT NULL DEFAULT 'text',    -- 旧字段，保留不读（M7.5 起用 output_template_id）
   system_prompt TEXT NOT NULL DEFAULT '',      -- Markdown 指令；内含 [[c:id|名]] / [[t:id|名]] 关联
   switches TEXT NOT NULL DEFAULT '{}',         -- JSON 预留（v1 不实现）
@@ -288,6 +288,8 @@ CREATE TABLE scenes (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+-- 注：`group` / `run_mode` 由迁移 v6 引入（ADD COLUMN + DROP COLUMN type）；
+-- 初始 DDL 仍含旧 `type`，v6 后统一为新模型。
 
 -- 分类：book_id IS NULL 的行是全局预设模板，建书时复制
 -- 必须在 scenes / md_templates 之后创建（引用两者）
@@ -413,7 +415,7 @@ CREATE TABLE app_settings (
 
 **8 个预设分类**（`lore_categories`，`book_id IS NULL`）
 
-| builtin_key | name | placement | view | 单向 | 双向 | 描述 | scene_id |
+| key | name | placement | view | 单向 | 双向 | 描述 | scene_id |
 |---|---|---|---|---|---|---|---|
 | `work` | 作品 | lore | document | 0 | 0 | 0 | NULL |
 | `character` | 人物 | lore | card | 1 | 1 | 1 | 人物生成 |
@@ -936,7 +938,7 @@ assembleSystem(scene):
 **输出要求（替代旧 `output_kind`）**
 
 - 场景通过 `output_template_id` 绑定 `md_templates.kind='output'` 的模板；拼接时固定加 `## 输出要求` 标题，内容取模板正文；模板为空则整段省略。
-- 卡片回复解析（M8）看输出模板 `builtin_key`（`output_cards` / `output_text`），**不看文案**。
+- 卡片回复解析（M8）看绑定的输出模板 id 是否为内置「卡片」模板（`preset_tpl_output_cards`），**不看文案**。
 
 **预算与冻结**
 
@@ -992,7 +994,7 @@ async function send(session, input) {
   只输出正文，不要任何解释或前后缀。
   ```
 
-> 拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文；模板为空则整段省略。是否按卡片解析回复看模板 `builtin_key === 'output_cards'`（**不看文案**，用户可改文案而不影响解析）。
+> 拼接时 App **固定加 `## 输出要求` 标题**，内容取模板正文；模板为空则整段省略。是否按卡片解析回复看绑定的输出模板 id 是否为 `preset_tpl_output_cards`（**不看文案**，用户可改文案而不影响解析）。
 
 AI 返回：
 
@@ -1022,19 +1024,21 @@ AI 返回：
 - **作品卡与书名解耦**：改作品卡标题不再同步 `books.title`（书名只在书架重命名时改）。
 ### 11.5 场景与内置场景（M7.5 后）
 
-| builtin_key | 名称 | type（用途） | 归属 | 输出模板 | 提示词 `@` 关联 |
-|---|---|---|---|---|---|
-| `polish` | 润色 | menu | **全局** | 纯文本 | 无（示例可 `@` 作品） |
-| `char_gen` | 人物生成 | card_gen | 本书 | 卡片 | `@` 人物骨架 |
-| `place_gen` | 地点生成 | card_gen | 本书 | 卡片 | `@` 地点骨架 |
-| `org_gen` | 组织生成 | card_gen | 本书 | 卡片 | `@` 组织骨架 |
-| `item_gen` | 物品生成 | card_gen | 本书 | 卡片 | `@` 物品骨架 |
-| `book_idea` | 灵感起书 | book_idea | 全局 | 卡片 | `@` 9 份骨架 |
+| 预设 key | 名称 | group | run_mode | 归属 | 输出模板 | 提示词 `@` 关联 |
+|---|---|---|---|---|---|---|
+| `polish` | 润色 | menu | polish | **全局** | 纯文本 | 无（示例可 `@` 作品） |
+| `summary` | 生成摘要 | menu | summary | 全局 | 纯文本 | 无 |
+| `char_gen` | 人物生成 | card | cards | 本书 | 卡片 | `@` 人物骨架 |
+| `place_gen` | 地点生成 | card | cards | 本书 | 卡片 | `@` 地点骨架 |
+| `org_gen` | 组织生成 | card | cards | 本书 | 卡片 | `@` 组织骨架 |
+| `item_gen` | 物品生成 | card | cards | 本书 | 卡片 | `@` 物品骨架 |
+| `book_idea` | 灵感起书 | idea | cards | 全局 | 卡片 | `@` 9 份骨架 |
 
-- **润色为全局场景**（`book_id IS NULL`），所有书共用；建书时**不再复制**润色。
-- 建书时复制 4 个本书生成场景；全局场景（润色、灵感起书）各一份。
-- `type` **只表示用途**，不参与拼装；由场景管理「配置」Tab 写入。
-- 「自定义场景」M7.5 起**可新建**（`type` 初始 `chat`，未配置用途前仅普通对话可用）；内置不可删。
+- **润色/摘要为全局场景**（`book_id IS NULL`），所有书共用；建书时**不再复制**。
+- 建书时复制 4 个本书生成场景；全局场景（润色、摘要、灵感起书）各一份。
+- `group` 表示归属/入口（可改）；`run_mode` 表示执行器（固定）。`group='menu'` 即出现在章节 AI 行，按 `run_mode` 派发 polish / summary。
+- 全局内置场景靠固定 id（`preset_scene_<key>`）识别，未引入 `builtin_key` 列。
+- 「自定义场景」M7.5 起**可新建**（默认 `group='menu', run_mode='polish'`，即出现在章节 AI 行）；内置不可删。
 - 内置场景：名称/归属/输出类型/模型只读，**仅系统提示词可编辑**。
 - 骨架/卡片不再通过 `scene_templates/scene_cards` 绑定，改为提示词内 `@` 关联。
 
@@ -1152,7 +1156,7 @@ emit('chapter:changed', { chapterId })
 ## 12. 原生选中菜单（已弃用 → 标题栏下方固定 AI 行）
 
 > **最终形态（M8，2026-11-27）：不使用系统选中菜单。** 原生模块 `SelectionActionModule.kt` / `SelectionActionPackage.kt` / `src/native/selectionMenu.ts` **已删除**。
-> 改为章节编辑器**标题栏下方固定一行 AI 动作条** `features/chapters/EditorAiBar`：每个 `type='menu'` 场景一个 chip（当前「润色」），后续 AI 功能都加在此行。选区由 `<TextInput onSelectionChange>` 缓存到 `selectionRef`；点 chip 后取选中原文打开 `PolishPopover`。
+> 改为章节编辑器**标题栏下方固定一行 AI 动作条** `features/chapters/EditorAiBar`：每个 `group='menu'` 场景一个 chip，按 `run_mode` 派发——`polish` 打开 `PolishPopover`，`summary` 展开摘要面板。选区由 `<TextInput onSelectionChange>` 缓存到 `selectionRef`。
 >
 > **为何放弃系统菜单（据 Android 31 `FloatingToolbar.java` / `MenuBuilder.java` / `Editor.java` 源码核实）**
 > - `FloatingToolbar` 的排序比较器把 `android.R.id.textAssist`（问小爱/智能助手）**恒置第一**，任何自定义项都无法排在它前面。
@@ -1171,7 +1175,7 @@ emit('chapter:changed', { chapterId })
 > 3. 无法卸载——离开页面需能还原 callback。
 > 另外菜单场景查询必须包含**全局场景**（`book_id = ? OR book_id IS NULL`），否则全局「润色」查不到。
 
-目标（历史）：长按/选中文字后，系统菜单里直接出现场景名（`scenes.type='menu'`）。
+目标（历史）：长按/选中文字后，系统菜单里直接出现场景名（现为 `scenes.group='menu'`）。
 
 ### 12.1 Kotlin（约 60 行）
 
@@ -1235,7 +1239,7 @@ M0 PoC 顺序：
 
 ### 12.3 菜单内容
 
-由当前书 `scenes` 中 `type='menu'` 的全部场景生成，当前只有「润色」。点击 → 打开章节内 `PolishPopover`（不切 Tab、不建会话），选区自动填入。
+由当前书 `scenes` 中 `group='menu'` 的全部场景生成（润色、生成摘要等），按 `run_mode` 派发：`polish` 打开章节内 `PolishPopover`（不切 Tab、不建会话），`summary` 展开摘要面板。
 
 ### 12.4 M8 实现结论（已整体弃用，仅作踩坑记录）
 
@@ -1270,7 +1274,7 @@ type PolishState = {
 
 ### 11.9 摘要运行时（`ai/summaryRuntime.ts`）
 
-- 摘要是**内置全局场景** `summary`（`type='summary'`、`builtin_key='summary'`、`book_id IS NULL`、绑 `output_text`），用户可在 设置 · 场景 改提示词/模型/高级参数。
+- 摘要是**内置全局场景** `summary`（`group='menu'`、`run_mode='summary'`、`book_id IS NULL`、绑 `output_text`，固定 id `preset_scene_summary`），用户可在 设置 · 场景 改提示词/模型/高级参数。
 - 与润色同构：`buildSystem(db, sceneId)` 组装 system（含 `@` 关联与 `## 输出要求`）+ `chooseModel` + `applySceneModelOverrides`；`chatOnce` 非流式。
 - user = `章节标题 + 正文`（`buildSummaryMessages`，超 12k 静默截断）。
 - **场景不感知章节**：编辑器（调用方）决定"对哪一章"，传入标题+正文，生成后写回 `chapters.summary/summary_at`；入口为标题下方固定 AI 行的常驻「摘要」chip（展开内联面板）。
@@ -1376,7 +1380,7 @@ npx jest
 - `contextBuilder.ts`：模板段追加、卡片分组、关系行筛选、`cards` 格式约束注入、`buildSystem(null)` 返回空字符串
 - `sessionRuntime`：`findEmpty` 复用（保留 scene_id）、首条消息冻结 `system_snapshot` 与定标题、已锁定会话不重算 system、改场景内容不影响旧会话、标题三态（未命名/对话·摘要/分类或场景名·摘要）
 - `backup.ts`：id 重映射、版本校验
-- `blueprint.ts`：卡片集 JSON 容错解析、`builtin_key`/`id` 解析、建书事务外键重映射
+- 卡片集 JSON 容错解析（`lib/cards.ts`）、采纳落库（`lib/adoptCards.ts`）
 
 ---
 

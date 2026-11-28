@@ -438,7 +438,7 @@ export function AiTabScreen() {
       },
     },
     ...scenes
-      .filter(scene => scene.type !== 'summary')
+      .filter(scene => scene.run_mode !== 'summary')
       .map(scene => ({
         key: scene.id,
         label: scene.name,

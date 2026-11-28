@@ -36,7 +36,7 @@ export const MessageBubble = memo(function MessageBubbleView({
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
-  const isCards = meta.outputTemplateKey === 'output_cards';
+  const isCards = meta.isCards;
   const streaming = status === 'streaming';
   const parsedCards = useMemo(
     () => (isCards && !streaming && content.trim() ? parseCardsPayload(content) : null),

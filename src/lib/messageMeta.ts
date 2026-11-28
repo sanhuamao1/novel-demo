@@ -1,14 +1,14 @@
 /** Helpers for reading the `ai_messages.meta_json` envelope. */
 
 export type MessageMeta = {
-  /** `builtin_key` of the scene's bound output template (`output_cards` / `output_text`). */
-  outputTemplateKey: string | null;
+  /** True when the scene's bound output template renders JSON cards. */
+  isCards: boolean;
   sceneId: string | null;
   error: string | null;
 };
 
 const EMPTY: MessageMeta = {
-  outputTemplateKey: null,
+  isCards: false,
   sceneId: null,
   error: null,
 };
@@ -32,8 +32,13 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
     return EMPTY;
   }
   const source = parsed as Record<string, unknown>;
+  // `isCards` is the current field; older rows stored `outputTemplateKey`.
+  const isCards =
+    typeof source.isCards === 'boolean'
+      ? source.isCards
+      : source.outputTemplateKey === 'output_cards';
   return {
-    outputTemplateKey: asField(source.outputTemplateKey),
+    isCards,
     sceneId: asField(source.sceneId),
     error: asField(source.error),
   };

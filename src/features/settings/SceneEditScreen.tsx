@@ -31,6 +31,7 @@ import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
 import { buildSystemFromPrompt } from '../../ai/contextBuilder';
 import { getDb } from '../../db/db';
+import { presetTemplateId } from '../../db/presets';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { getItem, listItemTitles } from '../../db/repos/items';
 import { createScene, getScene, updateScene } from '../../db/repos/scenes';
@@ -218,9 +219,8 @@ export function SceneEditScreen() {
     setNameById(titles);
 
     if (!sceneId) {
-      // New custom scenes default to the "纯文本" output template.
-      const defaultOutput =
-        outputs.find(template => template.builtin_key === 'output_text')?.id ?? null;
+      // New custom scenes default to the built-in "纯文本" output template.
+      const defaultOutput = presetTemplateId('output_text');
       setOutputTemplateId(defaultOutput);
       baselineRef.current = {
         name: '',

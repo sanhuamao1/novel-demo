@@ -99,21 +99,30 @@ describe('readMessageMeta', () => {
     expect(
       readMessageMeta(
         JSON.stringify({
-          outputTemplateKey: 'output_cards',
+          isCards: true,
           sceneId: 's1',
           error: 'boom',
         }),
       ),
     ).toEqual({
-      outputTemplateKey: 'output_cards',
+      isCards: true,
       sceneId: 's1',
       error: 'boom',
     });
   });
 
+  it('derives isCards from legacy outputTemplateKey', () => {
+    expect(readMessageMeta(JSON.stringify({ outputTemplateKey: 'output_cards' })).isCards).toBe(
+      true,
+    );
+    expect(readMessageMeta(JSON.stringify({ outputTemplateKey: 'output_text' })).isCards).toBe(
+      false,
+    );
+  });
+
   it('falls back to empty fields for malformed or missing input', () => {
     const empty = {
-      outputTemplateKey: null,
+      isCards: false,
       sceneId: null,
       error: null,
     };
