@@ -104,7 +104,7 @@ npm i @op-engineering/op-sqlite@15.1.6 react-native-marked@8.3.4 `
 ### 3.4 数据库
 
 - [ ] `src/db/db.ts`：`open()` 单例 + `PRAGMA journal_mode/WAL, foreign_keys`
-- [ ] `src/db/migrations.ts`：`user_version` 驱动，`migrations[0]` = TECH §5.1 全量 DDL
+- [ ] `src/db/migrations.ts`：`user_version` 驱动，`migrations[0]` = 全量 DDL（见 `src/db/migrations.ts`）
 - [ ] `src/db/seed.ts`：8 预设分类 + 9 骨架模板 + 4 提示词片段 + 1 全局场景
 - [ ] `BootGate` 在启动时执行 migrate + seed，失败渲染错误页（重试 / 清空数据）
 - [ ] 启动打印 `user_version` 与各表条数，核对种子数量
@@ -374,7 +374,7 @@ npx react-native run-android
 > 详细实施：`docs/M8.md`（前置：M7.5 场景管理已完成）。**代码已实现（2026-11-27），真机验收项见 M8 §K。**
 
 - [x] `PolishPopover` + `ai/polishRuntime.ts`：上原文/下结果/输入框，覆盖式生成，中止，采纳 = 快照 + 替换选区 + 关闭，不落库
-- [x] 标题栏下方固定 AI 行（`EditorAiBar`）：每个菜单场景一个 chip + 常驻「摘要」chip + 选区捕获；系统选中菜单不参与（见 TECH §12）
+- [x] 标题栏下方固定 AI 行（`EditorAiBar`）：每个菜单场景一个 chip + 常驻「摘要」chip + 选区捕获；系统选中菜单不参与（见 原系统菜单方案（已废弃））
 - [x] `cards` 解析（`lib/cards.ts`）：只认 `{items:[...]}`，JSON 容错 + 字段别名
 - [x] 卡片回复渲染（展示部分）：`MessageBubble` 读 `meta_json.outputTemplateKey='output_cards'` → `CardReply`（标题可折叠、默认全展开、正文 Markdown/chip）；流式期间显示「正在生成卡片…」；非卡片助手气泡带复制图标
 - [x] 卡片回复采纳：逐张/全选 + 同名冲突（覆盖/另存/跳过 + 全部应用）+ 归属「场景绑定分类 → 卡片分类名称匹配 → 手选」（`lib/adoptCards.ts`）
@@ -432,7 +432,7 @@ npx react-native run-android
 | Markdown | react-native-marked + 占位符法处理关联语法 | TECH §9.2 |
 | 关系图 | react-native-svg 自绘 + GH 手势 | TECH §9.6 |
 | diff | diff@5.2.0（CJS） | TECH §2.1 |
-| 润色 | 一次性浮层，不落会话、不落库；入口＝标题栏下方固定 AI 行 | TECH §11.8 / §12 |
+| 润色 | 一次性浮层，不落会话、不落库；入口＝标题栏下方固定 AI 行 | TECH §11.8 |
 | 摘要 | 内置全局场景 `summary`（可改提示词/模型）；入口＝AI 行「摘要」chip 内联面板 | TECH §11.9 |
 | 反馈 | 顶部深色 `Toast`（替代系统 `Alert`）+ `ConfirmDialog`（二元）+ `ChoiceDialog`（N 选一） | TECH §11.10 |
 | 会话 | 空会话可复用；首条消息冻结 system 并锁场景 | TECH §11.3 |
@@ -445,7 +445,7 @@ npx react-native run-android
 | 风险 | 触发概率 | 回退方案 |
 |---|---|---|
 | reanimated 4 + worklets 版本冲突 | 中 | 退 reanimated 3.x，重新装 reorderable-list 兼容版本 |
-| 系统选中菜单不可控（`textAssist` 恒第一 / 默认项进「⋮」/ 负 order 崩溃 / 核心项不可移） | **已发生** | **已落地**：放弃系统菜单，改标题栏下方固定 AI 行（`EditorAiBar`），见 TECH §12 |
+| 系统选中菜单不可控（`textAssist` 恒第一 / 默认项进「⋮」/ 负 order 崩溃 / 核心项不可移） | **已发生** | **已落地**：放弃系统菜单，改标题栏下方固定 AI 行（`EditorAiBar`），见 原系统菜单方案（已废弃） |
 | `react-native-marked` 深色样式定制受限 | 中 | 自写极简 Markdown 渲染器（仅 `##`/`###`/列表/hr） |
 | op-sqlite 新架构问题 | 低 | 退 AsyncStorage + 文件分片（失去关系图查询便利） |
 | 大 base64 导出内存 | 中 | 强制走临时文件；再不行分卷导出 |
@@ -491,3 +491,5 @@ npx react-native run-android
 ```
 
 完成标志：真机出现 5 个空 Tab，切 Tab 后 TextInput 内容保留，`tsc`/`eslint` 全绿。
+
+

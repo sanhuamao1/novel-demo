@@ -589,15 +589,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 system = 无（messages 里不含 system 角色，只有 user / assistant 历史）
 ```
 
-**关联语法**
-
-| 类型 | 语法 | 说明 |
-|---|---|---|
-| 卡片 | `[[c:<id>\|<名称>]]` | 沿用 `lib/refs.ts` |
-| 模板（骨架） | `[[t:<id>\|<名称>]]` | 仅 `md_templates.kind='skeleton'` 可被 `@` |
-
-- 编辑/预览态显示为 chip；发给 AI 时 `[[...]]` **只留名称**。
-- 卡片正文内的 `[[c:]]` 同样转纯名（不展开被引正文）。
+**关联语法**：见 §9.1（`[[c:..]]` 卡片 / `[[t:..]]` 骨架，仅骨架可被 `@`）。发给 AI 时 `[[...]]` **只留名称**，不展开正文。
 
 **通用拼装算法**
 
@@ -634,12 +626,7 @@ assembleSystem(scene):
 - 正文放在反引号代码块里（自动加长围栏，正文含 ``` 也不会破坏结构）。
 - 重复 `@` 同一项只输出一次；已删除的卡片/模板跳过。
 - 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
-- `group` / `run_mode` 都不影响拼装：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与输出模板。
-
-**输出要求（替代旧 `output_kind`）**
-
-- 场景通过 `output_template_id` 绑定 `md_templates.kind='output'` 的模板；拼接时固定加 `## 输出要求` 标题，内容取模板正文；模板为空则整段省略。
-- 卡片回复解析（M8）看绑定的输出模板 id 是否为内置「卡片」模板（`preset_tpl_output_cards`），**不看文案**。
+- `group` / `run_mode` 都不影响拼装：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与输出模板。输出模板与卡片解析见 §11.4。
 
 **预算与冻结**
 
@@ -719,26 +706,9 @@ AI 返回：
 - **自定义场景可新建**：默认 `menu`/`polish`（直接进 AI 行）；内置不可删，名称/归属/输出类型只读，**仅系统提示词与模型可编辑**。
 - 上下文改为提示词内 `@` 关联，不再用 `scene_templates` / `scene_cards`。
 
-**场景管理（M7.5）**：设置 →「场景」→ `SceneListScreen`（Tab 场景：全部场景卡片，内置锁图标、用量>0 才显示；Tab 配置：菜单/卡片/灵感起书用途分配）→ `SceneEditScreen`（Tab 基础信息：名称/归属/输出类型/模型+高级参数；Tab 系统提示词：上方只读关联 chip、下方编辑/预览）。预览直接复用 `ai/contextBuilder.buildSystem`。场景级模型经 `scene_model_json` 覆盖厂商级（`ai_config_id` 旧列不再使用）。改提示词/输出模板后，AI Tab 用该场景**新建**会话才生效；已冻结会话读 `system_snapshot` 不受影响。
+**场景管理 UI**：`SceneListScreen`（分组宫格 + 配置）/ `SceneEditScreen`（基础信息 + 系统提示词），预览复用 `buildSystem`；UI 细节见 WIREFRAMES §25，行为见 PRODUCT §5.12。
 
-**润色的触发**
-
-- 选中文字后点章节标题栏下方**固定 AI 行**的「润色」→ 打开章节内 `PolishPopover`（不切 Tab、不建会话）→ 选区作为第一条 user 消息 → 立即流式。
-
-**卡片生成的触发（会话先建、场景后配）**
-
-1. 入口：分类列表页「＋ → AI 生成」，或 AI Tab「＋」。
-2. 会话管理器 `openSession()`：找本书 `turn_count = 0` 的空会话，有则复用（保留其 `scene_id`），无则新建（`scene_id = NULL`、`title = '未命名会话'`、`system_snapshot = NULL`）。
-3. 从分类页进入时预置 `scene_id` 为该分类的生成场景；用户可在输入行上方的场景 chip 改（未锁定前）。
-4. 输入方向文本 → 发送；发送时如首条消息则冻结 `system_snapshot` 并定标题。
-5. 采集冻结 system（提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`）→ 生成回复。
-
-**场景锁定与内容冻结**
-
-- 锁定条件：`turn_count > 0`。首条消息发送后，输入行上方的场景 chip 变为只读，点击无任何提示（需更换请新建会话）。
-- 内容冻结：首条消息时把拼好的 system 全量写入 `ai_sessions.system_snapshot`；后续每轮**只读快照**，不再重新采集。因此之后修改场景提示词或输出模板，**不影响进行中的会话**。
-- `scene_id IS NULL`（默认对话）：`system_snapshot` 为 NULL，请求 messages 中**不含 system**，只有 user/assistant 历史。
-- 模型可中途切换（场景级 `scene_model_json.configId` 或会话级覆盖），不影响 system 快照，每轮 `context_json.model` 记录实际值。
+**首条消息 = 锁定 + 冻结**：`openSession()` 复用空会话（保留 `scene_id`）或新建；首条消息时 `buildSystem(scene_id)` 拼好 system 写入 `system_snapshot` 并定标题，此后每轮只读快照（改场景/模板不影响进行中会话）。`scene_id IS NULL` 则不发送 system。模型可中途切换（`scene_model_json.configId` 或会话级），不影响快照。
 
 ### 11.6 采纳
 
@@ -746,7 +716,7 @@ AI 返回：
 |---|---|
 | 章节（润色） | `PolishPopover` 内点「采纳」→ `snapshotChapter('ai_adopt')` → 用生成文本替换选区 → 关闭浮层（不落会话、不走差异视图） |
 | 卡片（卡片生成/灵感起书） | `cards` 回复逐张/全选 → 新建 `lore_items`；同名提示覆盖/另存/跳过；保存走 9.4 事务（含改名同步） |
-| 全文章节（快照对比） | 见 §8/§11.7，`DiffScreen` 只读对比，整章回滚 |
+| 全文章节（快照对比） | 见 §11.7，`DiffScreen` 只读对比，整章回滚 |
 
 > `DiffScreen` v1 仅用于**快照对比**（无勾选、仅整章回滚）；AI 润色采纳不经差异视图。
 
@@ -827,107 +797,6 @@ emit('chapter:changed', { chapterId })
 - `oldText === newText` → 显示「没有差异」空态。
 - 回滚本身不改变章节状态、不触发摘要更新。
 - 折叠状态只影响视图，不影响数据。
-
----
-
-## 12. 原生选中菜单（已弃用 → 标题栏下方固定 AI 行）
-
-> **最终形态（M8，2026-11-27）：不使用系统选中菜单。** 原生模块 `SelectionActionModule.kt` / `SelectionActionPackage.kt` / `src/native/selectionMenu.ts` **已删除**。
-> 改为章节编辑器**标题栏下方固定一行 AI 动作条** `features/chapters/EditorAiBar`：每个 `group='menu'` 场景一个 chip，按 `run_mode` 派发——`polish` 打开 `PolishPopover`，`summary` 展开摘要面板。选区由 `<TextInput onSelectionChange>` 缓存到 `selectionRef`。
->
-> **为何放弃系统菜单（据 Android 31 `FloatingToolbar.java` / `MenuBuilder.java` / `Editor.java` 源码核实）**
-> - `FloatingToolbar` 的排序比较器把 `android.R.id.textAssist`（问小爱/智能助手）**恒置第一**，任何自定义项都无法排在它前面。
-> - 比较器按 `showAsAction` 分档：`SHOW_AS_ACTION_ALWAYS` → 普通项 → `SHOW_AS_ACTION_NEVER`（默认）；且 `layoutMainPanelItems` 遇到 `requiresOverflow()`（= NEVER）的项就 `break`，全进「⋮」溢出。默认 `menu.add` 不设 `showAsAction`，故自定义项默认被塞进 ⋮。
-> - `MenuBuilder.getOrdering` 对 order 高 16 位做「分类」校验；**负 order → `IllegalArgumentException` 崩溃**（MIUI 实测）。
-> - 系统剪切/复制/粘贴/全选与第三方 `ACTION_PROCESS_TEXT`（词典/翻译）无法移除。
-> - 结论：系统菜单能满足「可用」，但无法保证「自定义项在最前 / 干净可控」，故整体放弃，改用应用内常驻入口。
->
-> **JS/选区注意**：RN 的 `TextInput` 无读取原生选区的 API，只能靠 `onSelectionChange` 缓存；`start===end`（光标）时**不要清空**缓存，否则用户点按钮时选区被收起会丢失目标。`handleChangeText`（编辑）与采纳后才清空。
->
-> 以下 §12.1–§12.4 为历史设计/踩坑记录，**不再实现**。
-
-> 历史（M0/M8 前）注意三处缺陷：
-> 1. `findReactEditText` 只返回**第一个** `ReactEditText`（正文不生效）——需遍历全部输入框；
-> 2. `install()` 每次都包一层 `customSelectionActionModeCallback`，重复调用会**重复添加菜单项**——需幂等；
-> 3. 无法卸载——离开页面需能还原 callback。
-> 另外菜单场景查询必须包含**全局场景**（`book_id = ? OR book_id IS NULL`），否则全局「润色」查不到。
-
-目标（历史）：长按/选中文字后，系统菜单里直接出现场景名（现为 `scenes.group='menu'`）。
-
-### 12.1 Kotlin（约 60 行）
-
-```kotlin
-// android/app/src/main/java/com/moxia/app/SelectionActionModule.kt
-class SelectionActionModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
-  override fun getName() = "SelectionAction"
-
-  @ReactMethod
-  fun install(actionsJson: String) {
-    val actions = JSONArray(actionsJson)
-    val activity = currentActivity ?: return
-    activity.runOnUiThread {
-      val editText = findReactEditText(activity.window.decorView) ?: return@runOnUiThread
-      val original = editText.customSelectionActionModeCallback
-      editText.customSelectionActionModeCallback = object : ActionMode.Callback {
-        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-          original?.onCreateActionMode(mode, menu) ?: run { }
-          actions.forEachIndexed { i, a ->
-            menu.add(Menu.NONE, MENU_ID_BASE + i, Menu.NONE, a.getString("label"))
-              .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-          }
-          return true
-        }
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) =
-          original?.onPrepareActionMode(mode, menu) ?: false
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-          val idx = item.itemId - MENU_ID_BASE
-          if (idx < 0 || idx >= actions.length()) return original?.onActionItemClicked(mode, item) ?: false
-          val action = actions.optJSONObject(idx) ?: return false
-          emit("MoxiaSelection", Arguments.createMap().apply {
-            putString("actionId", action.getString("id"))
-            putString("text", editText.text.substring(editText.selectionStart, editText.selectionEnd))
-            putInt("start", editText.selectionStart)
-            putInt("end", editText.selectionEnd)
-          })
-          mode.finish()
-          return true
-        }
-        override fun onDestroyActionMode(mode: ActionMode) { original?.onDestroyActionMode(mode) }
-      }
-    }
-  }
-  // findReactEditText: 递归 decorView，命中 com.facebook.react.views.textinput.ReactEditText
-}
-```
-
-- 注册 `SelectionActionPackage` 并在 `MainApplication.kt` 里 `add(SelectionActionPackage())`。
-- JS 侧 `src/native/selectionMenu.ts`：`NativeModules.SelectionAction.install(JSON.stringify(scenes))` + `DeviceEventEmitter.addListener('MoxiaSelection', …)`；场景变化时重新 `install`。
-
-### 12.2 已知不确定性
-
-`ReactEditText` 自身也会设置 `customSelectionActionModeCallback`（粘贴/分享等），直接覆盖有冲突风险。
-
-M0 PoC 顺序：
-1. **包装**（首选）：保存原 callback，先调原实现再 `menu.add`，`onActionItemClicked` 未命中时回落原实现（见上面代码）。
-2. 直接覆盖：测剪切/复制/粘贴是否仍正常。
-3. 降级：编辑器键盘上方浮动工具条（`KeyboardAvoidingView` + 选中状态监听），仅丢失「在系统菜单内」的形态。
-
-**M0 结论（真机已验证）**：采用①包装方案**通过**。长按选中出现「润色」自定义项；系统项（剪切/复制/粘贴/翻译/搜索/分享/朗读等）保留且正常，属预期；「润色」回调携带选中原文与选区。无需降级。
-
-### 12.3 菜单内容
-
-由当前书 `scenes` 中 `group='menu'` 的全部场景生成（润色、生成摘要等），按 `run_mode` 派发：`polish` 打开章节内 `PolishPopover`（不切 Tab、不建会话），`summary` 展开摘要面板。
-
-### 12.4 M8 实现结论（已整体弃用，仅作踩坑记录）
-
-> **实测结论**：`order=0` 虽不崩溃，但默认 `menu.add` 不带 `showAsAction`（= `SHOW_AS_ACTION_NEVER`）会被 `FloatingToolbar` 归入「⋮」溢出，**排不到前面**；改用 `SHOW_AS_ACTION_ALWAYS` 又依赖 ROM 是否尊重（MIUI 不可靠）。加上 `textAssist`（问小爱）恒占首位、`ACTION_PROCESS_TEXT`（翻译等）不可移，最终**放弃系统菜单**，改应用内固定 AI 行。以下为放弃前的技术记录：
-
-- **自定义项顺序**：`menu.add(Menu.NONE, itemId, CUSTOM_ORDER, label)`，`CUSTOM_ORDER = 0`（**非负**）。⚠️ **禁止负 order**——高 16 位变 0xFFFF 会 `IllegalArgumentException`（MIUI 实测崩溃）。但 order 仅在同档内生效，无法越过 `textAssist` 与溢出分档。
-- **清理智能项**：对每个 `ReactEditText` 调用 `setTextClassifier(TextClassifier.NO_OP)`（API 26+，记录原值并在 `uninstall()` 还原，`onCreateActionMode` 再防御性设置一次），去掉「搜索 / 翻译 / 分享 / 智能选择」等分类项。
-- **保留项**：剪切 / 复制 / 粘贴 / 全选（系统核心项）与第三方 `ACTION_PROCESS_TEXT` 动作（词典/翻译 App）无法移除，属 Android 限制。
-- **幂等与还原**：每个 `ReactEditText` 仅包一层（`WeakHashMap`），刷新时清旧项（`ownedItemIds`）再按当前 actions 重建；`uninstall()` 还原 callback 与 classifier。
-- **保存回调**：点击后携带 `{ actionId, text, start, end }`，JS 侧对照编辑器当前文本重新定位选区（见 M8 §L.1）。
-- **JS 桥**：原生 `@ReactMethod` 为 void，`install/uninstall` 返回值不可 `.catch`（用 `ignoreError` 仅在真 Promise 时处理）。
 
 ### 11.8 润色运行时（`ai/polishRuntime.ts`）
 
@@ -1059,17 +928,3 @@ npx jest
 - `backup.ts`：id 重映射、版本校验
 - 卡片集 JSON 容错解析（`lib/cards.ts`）、采纳落库（`lib/adoptCards.ts`）
 
----
-
-## 16. M0 任务清单（可直接执行，✅ 已完成真机验证）
-
-1. ✅ 改名改包名（§3.1），`MainActivity` 组件名 `Moxia`。
-2. ✅ 装依赖分三批（§2.3），每批后 `run-android`。
-3. ✅ `App.tsx` 换成 `GestureHandlerRootView > SafeAreaProvider > BootGate > 4 Tab 骨架`，验证保活（切 Tab 后 TextInput 内容仍在）。
-4. ✅ `src/db` 建库 + `migrations[0]` 全量 DDL + `seed`，启动打印 `user_version` 与预设数量（实测 分类 8/8 · 模板 13/13 · 场景 1/1）。
-5. ✅ PoC ①：原生选中菜单（包装方案，通过）。
-6. ✅ PoC ②：`reorderable-list` 拖拽静态列表（通过；改动后需 `--reset-cache` 整包重载）。
-7. ✅ `react-native-marked` 渲染 `##`/列表 Markdown（注意其浅色模式硬编码白底，需覆盖 FlatList 背景）。
-8. ✅ PoC ③：`react-native-svg` + GH 画 3 节点 2 边，拖动与缩放（通过）。
-9. ✅ SSE：真端点跑通流式（DeepSeek，通过；输入需 `trim`）。
-10. PoC 页保留在「设置 → PoC 实验台」，进入 M1 后可按需删除。
