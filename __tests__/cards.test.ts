@@ -2,7 +2,7 @@
  * @format
  */
 
-import { parseCardsPayload } from '../src/lib/cards';
+import { parseCardsPayload, sanitizeCardMarkdown } from '../src/lib/cards';
 import { readMessageMeta } from '../src/lib/messageMeta';
 
 describe('parseCardsPayload', () => {
@@ -121,6 +121,43 @@ describe('readMessageMeta', () => {
     expect(readMessageMeta('')).toEqual(empty);
     expect(readMessageMeta('not json')).toEqual(empty);
     expect(readMessageMeta('null')).toEqual(empty);
+  });
+});
+
+describe('sanitizeCardMarkdown', () => {
+  it('drops lines that copied the "pick one" menu (multiple □)', () => {
+    const md = '## 封面\n- 角色类型：□ 主角　□ 配角　□ 反派\n- 核心矛盾：复仇';
+    expect(sanitizeCardMarkdown(md)).toBe('## 封面\n- 核心矛盾：复仇');
+  });
+
+  it('unchecks a single chosen □ but keeps the value', () => {
+    expect(sanitizeCardMarkdown('- 情感表达：□ 笨拙')).toBe('- 情感表达： 笨拙');
+  });
+
+  it('drops lines with unfilled placeholders', () => {
+    const md = '- 能力：\n  - {{能力1}}\n  - 过目不忘';
+    expect(sanitizeCardMarkdown(md)).toBe('- 能力：\n  - 过目不忘');
+  });
+
+  it('removes empty section headings left behind by dropped menu lines', () => {
+    const md = '## 原型\n- □ 英雄　□ 导师\n## 经历\n- 少年失怙';
+    expect(sanitizeCardMarkdown(md)).toBe('## 经历\n- 少年失怙');
+  });
+
+  it('collapses blank runs and trims the result', () => {
+    expect(sanitizeCardMarkdown('\n\n## 一\n\n\n- 内容\n\n')).toBe('## 一\n\n- 内容');
+  });
+
+  it('sanitizes AI card bodies during parsing', () => {
+    const result = parseCardsPayload(
+      JSON.stringify({
+        items: [{ title: '林野', contentMd: '- 角色类型：□ 主角　□ 配角\n- 身份：医生' }],
+      }),
+    );
+    expect(result).toEqual({
+      ok: true,
+      cards: [{ categoryName: '', title: '林野', contentMd: '- 身份：医生' }],
+    });
   });
 });
 

@@ -46,6 +46,65 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function isHeading(line: string): boolean {
+  return /^#{1,6}\s/.test(line.trim());
+}
+
+function isBlank(line: string): boolean {
+  return line.trim().length === 0;
+}
+
+/**
+ * Last-resort cleanup for AI card bodies that copied the skeleton's menu:
+ *   - drop lines with unfilled `{{...}}` placeholders
+ *   - drop lines that kept multiple `□` (a menu, not an answer)
+ *   - uncheck a lone `□` (the model picked one)
+ *   - drop empty section headings and collapse blank lines
+ * User-authored content never passes through here.
+ */
+export function sanitizeCardMarkdown(md: string): string {
+  const kept: string[] = [];
+  for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/\{\{[^}]*\}\}/.test(line)) {
+      continue;
+    }
+    const boxes = (line.match(/□/g) ?? []).length;
+    if (boxes > 1) {
+      continue;
+    }
+    kept.push(boxes === 1 ? line.replace(/□/g, '').replace(/[ \t]+$/, '') : line);
+  }
+
+  const withoutEmptyHeadings: string[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    if (isHeading(kept[i])) {
+      let j = i + 1;
+      while (j < kept.length && isBlank(kept[j])) {
+        j += 1;
+      }
+      if (j >= kept.length || isHeading(kept[j])) {
+        continue;
+      }
+    }
+    withoutEmptyHeadings.push(kept[i]);
+  }
+
+  const collapsed: string[] = [];
+  for (const line of withoutEmptyHeadings) {
+    if (isBlank(line) && collapsed.length > 0 && isBlank(collapsed[collapsed.length - 1])) {
+      continue;
+    }
+    collapsed.push(line);
+  }
+  while (collapsed.length > 0 && isBlank(collapsed[0])) {
+    collapsed.shift();
+  }
+  while (collapsed.length > 0 && isBlank(collapsed[collapsed.length - 1])) {
+    collapsed.pop();
+  }
+  return collapsed.join('\n');
+}
+
 function normalizeCard(entry: unknown): ParsedCard | null {
   if (!entry || typeof entry !== 'object') {
     return null;
@@ -55,7 +114,9 @@ function normalizeCard(entry: unknown): ParsedCard | null {
     source.categoryName ?? source.categoryId ?? source.category,
   ).trim();
   const title = asString(source.title).trim();
-  const contentMd = asString(source.contentMd ?? source.content).trim();
+  const contentMd = sanitizeCardMarkdown(
+    asString(source.contentMd ?? source.content).trim(),
+  );
   if (!title && !contentMd) {
     return null;
   }
