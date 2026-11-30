@@ -9,19 +9,17 @@ import { applySceneModelOverrides } from './conversationStore';
 import { buildSystem } from './contextBuilder';
 import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './summaryMessages';
 
-export {
-  SUMMARY_MAX_CONTENT,
-  SUMMARY_SYSTEM_PROMPT,
-  buildSummaryMessages,
-  truncateSummaryContent,
-} from './summaryMessages';
+export { SUMMARY_SYSTEM_PROMPT, buildSummaryMessages } from './summaryMessages';
 
 /**
  * One-shot, non-streaming chapter summary. Runs against the built-in global
- * 「生成摘要」 scene (`type='summary'`), so its system prompt / model / output
- * template are user-editable exactly like other scenes. The chapter to
- * summarize is provided by the caller (the editor) — a scene never knows about
- * chapters.
+ * 「生成摘要」 scene (`role='summary'`), so its system prompt / model / output
+ * template / "前置环境" are user-editable exactly like other scenes.
+ *
+ * The chapter body is injected via the scene's `context_json` (default
+ * `['chapter']`) rather than being hard-coded into the user message. The
+ * chapter to summarize is provided by the caller (the editor) — a scene never
+ * knows about chapters by itself.
  */
 export async function generateSummary(input: {
   chapterTitle: string;
@@ -46,10 +44,12 @@ export async function generateSummary(input: {
   }
 
   const system = scene
-    ? (await buildSystem(db, scene.id)) ?? SUMMARY_SYSTEM_PROMPT
+    ? (await buildSystem(db, scene.id, {
+        chapter: { title: input.chapterTitle, content: input.content },
+      })) ?? SUMMARY_SYSTEM_PROMPT
     : SUMMARY_SYSTEM_PROMPT;
 
-  const messages = buildSummaryMessages(input.chapterTitle, input.content, system);
+  const messages = buildSummaryMessages(system);
   const requestConfig = {
     ...applySceneModelOverrides(config, sceneModel),
     model: choice.model,

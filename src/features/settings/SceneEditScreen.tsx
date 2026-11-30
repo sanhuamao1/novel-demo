@@ -37,7 +37,13 @@ import { getItem, listItemTitles } from '../../db/repos/items';
 import { createScene, getScene, updateScene } from '../../db/repos/scenes';
 import { getTemplate, listByKind } from '../../db/repos/templates';
 import type { AiConfigRow, SceneRole, SceneRow } from '../../db/types';
-import { outputTemplateKeyOf } from '../../lib/sceneRole';
+import { entryGroupOf, outputTemplateKeyOf } from '../../lib/sceneRole';
+import {
+  listSceneContextOptions,
+  parseSceneContexts,
+  serializeSceneContexts,
+  type SceneContextOption,
+} from '../../lib/sceneContexts';
 import {
   REASONING_EFFORTS,
   getProvider,
@@ -116,6 +122,8 @@ export function SceneEditScreen() {
   const [name, setName] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [role, setRole] = useState<SceneRole>('polish');
+  const [contextKeys, setContextKeys] = useState<string[]>([]);
+  const [contextOptions, setContextOptions] = useState<SceneContextOption[]>([]);
   const [configId, setConfigId] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [temperature, setTemperature] = useState('');
@@ -141,7 +149,13 @@ export function SceneEditScreen() {
   const pendingCursorRef = useRef<Sel | null>(null);
   const inputRef = useRef<TextInputInstance | null>(null);
   const allowLeaveRef = useRef(false);
-  const baselineRef = useRef({ name: '', prompt: '', role: 'polish' as SceneRole, model: '{}' });
+  const baselineRef = useRef({
+    name: '',
+    prompt: '',
+    role: 'polish' as SceneRole,
+    model: '{}',
+    context: '[]',
+  });
 
   const builtin = scene?.is_builtin === 1;
   const canEditBasics = canEditSceneField(scene, 'name');
@@ -219,7 +233,14 @@ export function SceneEditScreen() {
     if (!sceneId) {
       // New custom scenes default to the menu `polish` role.
       setRole('polish');
-      baselineRef.current = { name: '', prompt: '', role: 'polish', model: '{}' };
+      setContextKeys([]);
+      baselineRef.current = {
+        name: '',
+        prompt: '',
+        role: 'polish',
+        model: '{}',
+        context: '[]',
+      };
       setLoading(false);
       return;
     }
@@ -227,11 +248,13 @@ export function SceneEditScreen() {
     const row = await getScene(db, sceneId);
     if (row) {
       const sceneModel = parseSceneModel(row.scene_model_json);
+      const contexts = parseSceneContexts(row.context_json);
       setScene(row);
       setName(row.name);
       setSystemPrompt(row.system_prompt);
       promptRef.current = row.system_prompt;
       setRole(row.role);
+      setContextKeys(contexts);
       setConfigId(sceneModel.configId ?? null);
       setModel(sceneModel.model ?? null);
       setTemperature(sceneModel.temperature === undefined ? '' : String(sceneModel.temperature));
@@ -244,6 +267,7 @@ export function SceneEditScreen() {
         prompt: row.system_prompt,
         role: row.role,
         model: serializeSceneModel(sceneModel),
+        context: serializeSceneContexts(contexts),
       };
     }
     setLoading(false);
@@ -256,23 +280,59 @@ export function SceneEditScreen() {
     });
   }, [load]);
 
+  // Selectable "前置环境" options depend on the entry group (role) and whether
+  // the scene is per-book (global scenes never offer per-book categories).
+  useEffect(() => {
+    let active = true;
+    const bookScoped = !scene || scene.book_id !== null;
+    getDb()
+      .then(db =>
+        listSceneContextOptions(db, { bookId, group: entryGroupOf(role), bookScoped }),
+      )
+      .then(options => {
+        if (active) {
+          setContextOptions(options);
+        }
+      })
+      .catch(error => console.log('[Moxia] load scene contexts failed', error));
+    return () => {
+      active = false;
+    };
+  }, [bookId, role, scene]);
+
+  const toggleContext = useCallback((key: string, next: boolean) => {
+    setContextKeys(prev =>
+      next ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter(item => item !== key),
+    );
+  }, []);
+
   const currentModel = useMemo(
     () => serializeSceneModel(buildModel()),
     [buildModel],
   );
 
+  const contextJson = useMemo(
+    () => serializeSceneContexts(contextKeys),
+    [contextKeys],
+  );
+
   const isDirty = useCallback(() => {
     const baseline = baselineRef.current;
     if (scene?.is_builtin === 1) {
-      return promptRef.current !== baseline.prompt || currentModel !== baseline.model;
+      return (
+        promptRef.current !== baseline.prompt ||
+        currentModel !== baseline.model ||
+        contextJson !== baseline.context
+      );
     }
     return (
       name.trim() !== baseline.name ||
       promptRef.current !== baseline.prompt ||
       role !== baseline.role ||
-      currentModel !== baseline.model
+      currentModel !== baseline.model ||
+      contextJson !== baseline.context
     );
-  }, [name, role, currentModel, scene?.is_builtin]);
+  }, [name, role, currentModel, contextJson, scene?.is_builtin]);
 
   const persist = useCallback(async () => {
     const trimmed = name.trim();
@@ -288,6 +348,7 @@ export function SceneEditScreen() {
       system_prompt: promptRef.current,
       role,
       scene_model_json: currentModel,
+      context_json: contextJson,
     };
     if (isNew) {
       await createScene(db, {
@@ -296,6 +357,7 @@ export function SceneEditScreen() {
         role,
         systemPrompt: promptRef.current,
         sceneModelJson: currentModel,
+        contexts: contextKeys,
       });
     } else if (scene) {
       await updateScene(db, scene.id, patch);
@@ -305,8 +367,9 @@ export function SceneEditScreen() {
       prompt: promptRef.current,
       role,
       model: currentModel,
+      context: contextJson,
     };
-  }, [name, bookId, currentModel, isNew, scene, role]);
+  }, [name, bookId, currentModel, contextJson, contextKeys, isNew, scene, role]);
 
   const save = useCallback(async () => {
     if (saving) {
@@ -664,6 +727,34 @@ export function SceneEditScreen() {
               <Text style={styles.selectorText}>{roleLabel}</Text>
               <Text style={styles.chevron}>▾</Text>
             </Pressable>
+          )}
+
+          <Text style={styles.label}>前置环境</Text>
+          {contextOptions.length === 0 ? (
+            <View style={styles.lockedField}>
+              <Text style={styles.lockedText}>该用途没有可用的前置环境。</Text>
+            </View>
+          ) : (
+            <View style={styles.contextGroup}>
+              {contextOptions.map(option => {
+                const checked = contextKeys.includes(option.key);
+                return (
+                  <View key={option.key} style={styles.contextRow}>
+                    <Text style={styles.contextLabel}>{option.label}</Text>
+                    <Switch
+                      value={checked}
+                      onValueChange={next => toggleContext(option.key, next)}
+                      trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
+                      thumbColor={colors.text}
+                    />
+                  </View>
+                );
+              })}
+              <Text style={styles.contextHint}>
+                勾选后运行时会把对应内容塞入系统提示词（系统提示词预览不含前置环境）。
+                「当前章」仅在章节编辑器里生效。
+              </Text>
+            </View>
           )}
 
           <Text style={styles.label}>模型</Text>
@@ -1061,6 +1152,32 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '600',
+  },
+  contextGroup: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    backgroundColor: colors.surface,
+  },
+  contextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.xs,
+  },
+  contextLabel: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '600',
+  },
+  contextHint: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    lineHeight: 18,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
   },
   segment: {
     flexDirection: 'row',

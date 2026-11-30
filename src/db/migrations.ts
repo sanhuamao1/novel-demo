@@ -247,6 +247,13 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       'ALTER TABLE lore_categories ADD COLUMN card_gen_scene_id TEXT REFERENCES scenes(id) ON DELETE SET NULL',
     );
   },
+  // v9: a scene declares which runtime context it wants injected into its
+  // system prompt ("前置环境"): `'chapter'` (the current chapter) and/or
+  // document-category ids (作品/世界观/自定义文档). Stored as a JSON string
+  // array of keys. See lib/sceneContexts.ts. Dev-stage: re-seeded, no backfill.
+  async (db: DB) => {
+    await db.execute("ALTER TABLE scenes ADD COLUMN context_json TEXT NOT NULL DEFAULT '[]'");
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -259,4 +266,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;

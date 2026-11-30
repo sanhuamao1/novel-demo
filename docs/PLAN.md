@@ -323,7 +323,7 @@ npx react-native run-android
 
 - [x] `AiTabScreen`：气泡列表；头部标题 + 搜索 + [＋]；场景/模型 chip 位于输入行上方（两态、锁定后静默）
 - [x] `SessionSwitcherSheet`：单列、只列 `turn_count > 0`、搜索/置顶/重命名/删除
-- [x] 场景/模型 Popover（锚定 chip，向上展开）：场景首项「默认对话（不配置）」+ 本书场景 + 置灰自定义；模型按厂商分组
+- [x] 场景/模型 Popover（锚定 chip，向上展开）：场景为联级两列 `CascadePopover`（默认对话 / 生成器→卡片场景 / 灵感起书）；模型按厂商分组
 - [x] 未读红点（`unread`）+ 进入清除
 
 **验收**：点＋ → 空会话 → 选场景 → 输入 → 流式返回文本；再点＋ 复用同一空会话；发过消息后 chip 只读（点击无提示）。

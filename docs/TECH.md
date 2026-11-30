@@ -150,7 +150,7 @@ src/
     aiProviders.ts aiRequest.ts sse.ts
     diff.ts
   theme/tokens.ts
-  components/                通用 UI（Button/TextField/Toast/Popover/Dialog…
+  components/                通用 UI（Button/TextField/Toast/Popover/CascadePopover/Dialog…
                              MarkdownView/RefChip/RefPicker/RelationGraph…
                              MessageBubble/CardReply/DiffView…）
   features/
@@ -183,8 +183,8 @@ src/
 
 - **迁移**：`migrations[]` 索引 i 对应 `user_version` i+1（v1 建全集，v2–v8 增量 `ALTER`）。启动时循环执行并写回 `user_version`。
 - **建表顺序（受 FK 约束）**：`books → chapters → chapter_snapshots → md_templates → ai_configs → scenes → lore_categories → lore_items → scene_templates → scene_cards → ai_sessions → ai_messages → app_settings`。
-- **场景用途**：`scenes.role` 单字段（`polish/summary/card/idea`），入口/执行/输出模板全由其推导（`lib/sceneRole.ts`，对照见 `DATA.md` §6.8）。分类拥有生成场景：`lore_categories.card_gen_scene_id`。
-- **废弃保留（不读写）**：`scene_templates` / `scene_cards` 表（历史遗留，v8 已删除 scenes 上的死列 `output_kind`/`ai_config_id`/`switches`/`output_template_id`/`target_category_id`）。
+- **场景用途**：`scenes.role` 单字段（`polish/summary/card/idea`），入口/执行/输出模板全由其推导（`lib/sceneRole.ts`，对照见 `DATA.md` §6.7）。上下文输入另由 `scenes.context_json`（前置环境）声明（见 `DATA.md` 的 `scenes` 表「前置环境」小节）。分类拥有生成场景：`lore_categories.card_gen_scene_id`。
+- **废弃保留（不读写）**：`scene_templates` / `scene_cards` 表（历史遗留，v8 已删除 scenes 上的死列 `output_kind`/`ai_config_id`/`switches`/`output_template_id`/`target_category_id`；v9 新增 `context_json`）。
 - **开发期策略**：不写数据回填迁移；行结构变更递增 `PRESET_VERSION` 触发清库重播种（保留 `ai_configs`）。
 
 ### 5.2 预设数据（`seed.ts` / `presets.ts`）
@@ -580,7 +580,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 
 ### 11.2 提示词拼接（`ai/contextBuilder.ts`）
 
-> M7.5 起拼装模型改为「提示词正文 + `## 关联内容`（由 `@` 推导）+ `## 输出要求`（按 role 推导的输出模板）」。`role` / legacy `scene_templates` / `scene_cards` 均**不参与**拼装（role 只决定用哪份输出模板）。
+> M7.5 起拼装模型改为「提示词正文 + `## 前置环境`（由 `context_json` 推导）+ `## 关联内容`（由 `@` 推导）+ `## 输出要求`（按 role 推导的输出模板）」。`role` / legacy `scene_templates` / `scene_cards` 均**不直接参与**拼装（role 只决定用哪份输出模板；上下文改由 `context_json` 声明）。
 
 **默认对话（`scene_id IS NULL`）**
 
@@ -598,10 +598,24 @@ assembleSystem(scene):
 
   ① 正文 = system_prompt，其中 [[c:..]] / [[t:..]] → 名称
 
-  ② 收集正文中的关联（首次出现顺序、去重，卡片与模板混合排序）
+  ② 前置环境（由 scene.context_json 经 lib/sceneContexts.resolveContextBlocks 解析；
+     拿不到就跳过：无当前章 / 分类不存在 / 卡片属于别的书 / 正文为空）：
+     ## 前置环境
+
+     ### 当前章 · <章节标题>        ← key='chapter'，正文按 12000 字符截断
+     ```
+     <章节正文>
+     ```
+
+     ### <文档分类名>               ← key=文档分类 id（作品/世界观/自定义 document）
+     ```
+     <该分类唯一文档卡正文>
+     ```
+
+  ③ 收集正文中的关联（首次出现顺序、去重，卡片与模板混合排序）
      → 卡片 refs、模板 refs
 
-  ③ 有任一关联时追加（条目按正文首次出现顺序，一条一块）：
+  ④ 有任一关联时追加（条目按正文首次出现顺序，一条一块）：
      ## 关联内容
 
      ### <分类名> · <卡片标题>
@@ -614,7 +628,7 @@ assembleSystem(scene):
      <模板内容>
      ```
 
-  ④ 输出模板内容非空时追加（模板由 role 推导）：
+  ⑤ 输出模板内容非空时追加（模板由 role 推导）：
      ## 输出要求
      <按 role 选出的输出模板正文>
 
@@ -625,7 +639,8 @@ assembleSystem(scene):
 - 正文放在反引号代码块里（自动加长围栏，正文含 ``` 也不会破坏结构）。
 - 重复 `@` 同一项只输出一次；已删除的卡片/模板跳过。
 - 原有「关系文本自动附带（`selectRelations`）」**取消**——需要关系上下文就 `@` 相关卡片（关系仍可体现在卡片正文里）。
-- `role` 不改变拼装算法：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词与（由 role 选出的）输出模板。输出模板与卡片解析见 §11.4。
+- `role` 不改变拼装算法：润色、摘要、卡片生成都是同一套算法，差异只来自各自的提示词、前置环境与（由 role 选出的）输出模板。输出模板与卡片解析见 §11.4。
+- **前置环境由 `scene.context_json` 驱动**：`buildSystem(db, sceneId, runtime)` 读场景配置 → `resolveContextBlocks` 解析（`chapter` 来自运行时的当前章；文档分类 id 按当前书查唯一文档卡）→ 缺失项静默跳过。这样摘要等场景不再把章节硬塞进 user 消息；没有 runtime 的入口（如 AI Tab）会自动省略 `chapter`。
 
 **预算与冻结**
 
@@ -698,15 +713,15 @@ AI 返回：
 - **作品卡与书名解耦**：改作品卡标题不再同步 `books.title`（书名只在书架重命名时改）。
 ### 11.5 场景与内置场景（M7.5 后）
 
-> 内置场景清单、`role` 取值与入口/执行/输出对照见 `DATA.md` §6.7–6.8。本节只讲机制。
+> 内置场景清单、`role` 取值与入口/执行/输出对照见 `DATA.md` §6.7；上下文输入见 `DATA.md` 的 `scenes` 表「前置环境」小节。本节只讲机制。
 
 - **单字段 `role`**：`polish/summary/card/idea`，入口/执行/输出模板/卡片解析全由它推导（`lib/sceneRole.ts`）。
 - **全局 vs 本书**：润色/摘要/灵感起书为全局（`book_id IS NULL`），建书不复制；人物/地点/组织/物品生成为本书场景，建书时各复制一份并把自身写回分类 `card_gen_scene_id`。
 - **分类拥有生成器**：分类用 `card_gen_scene_id` 指向一个 role=`card` 的场景；分类页「＋→AI 生成」按它预选场景。场景由 `card` 改回 `polish` 时清空引用它的分类绑定。
-- **自定义场景可新建**：默认 role=`polish`（进章节 AI 行）；可在场景编辑页改用途为「菜单动作」或「卡片生成」。内置不可删，名称/归属/role 只读，**仅系统提示词与模型可编辑**。
-- 上下文改为提示词内 `@` 关联，不再用 `scene_templates` / `scene_cards`。
+- **自定义场景可新建**：默认 role=`polish`（进章节 AI 行）；可在场景编辑页改用途为「菜单动作」或「卡片生成」。内置不可删，名称/归属/role 只读，**系统提示词、模型与前置环境（`context_json`）可编辑**。
+- 上下文改为提示词内 `@` 关联 + 场景「前置环境」（`context_json`：当前章 / 文档分类），不再用 `scene_templates` / `scene_cards`。
 
-**场景管理 UI**：`SceneListScreen`（按 role 分组宫格，无「配置」Tab）/ `SceneEditScreen`（基础信息含「用途」选择 + 系统提示词），预览复用 `buildSystem`；UI 细节见 WIREFRAMES §25，行为见 PRODUCT §5.12。
+**场景管理 UI**：`SceneListScreen`（按 role 分组宫格，无「配置」Tab）/ `SceneEditScreen`（基础信息含「用途」和「前置环境」勾选 + 系统提示词），预览复用 `buildSystem`（预览不含前置环境）；UI 细节见 WIREFRAMES §25，行为见 PRODUCT §5.12。
 
 **首条消息 = 锁定 + 冻结**：`openSession()` 复用空会话（保留 `scene_id`）或新建；首条消息时 `buildSystem(scene_id)` 拼好 system 写入 `system_snapshot` 并定标题，此后每轮只读快照（改场景/模板不影响进行中会话）。`scene_id IS NULL` 则不发送 system。模型可中途切换（`scene_model_json.configId` 或会话级），不影响快照。
 
@@ -813,17 +828,17 @@ type PolishState = {
 // 每次「发送」/「换一组」：清空 result → 用同一 system + user 重新流式，覆盖 result
 ```
 
-- `system` 取 `ai/contextBuilder.buildSystem(db, sceneId)`（M7.5 起统一拼装：正文转名 + `## 关联内容` + `## 输出要求`，与场景预览一致），**不是**只取 `scene.system_prompt`；消息依次为 `system`（若有）→ 选区原文 `user` → 可选补充方向 `user`。
+- `system` 取 `ai/contextBuilder.buildSystem(db, sceneId, runtime)`（M7.5 起统一拼装：正文转名 + `## 前置环境` + `## 关联内容` + `## 输出要求`，与场景预览一致），**不是**只取 `scene.system_prompt`；若场景勾了「当前章」，运行时读 `getChapter` 传入 `runtime.chapter`。消息依次为 `system`（若有）→ 选区原文 `user` → 可选补充方向 `user`。
 - 结果只写入 `state.result`，**不落库、不建快照**；「采纳」时才 `snapshotChapter('ai_adopt')` + 替换选区 + 关闭浮层。
 - 可中止；关闭浮层即丢弃 state（无历史记录）。
 - 复用 `lib/sse.ts`，不依赖 `conversationStore`。
 
 ### 11.9 摘要运行时（`ai/summaryRuntime.ts`）
 
-- 摘要是**内置全局场景** `summary`（`role='summary'`、`book_id IS NULL`、固定 id `preset_scene_summary`；输出模板由 role 推导为纯文本），用户可在 设置 · 场景 改提示词/模型/高级参数。
-- 与润色同构：`buildSystem(db, sceneId)` 组装 system（含 `@` 关联与 `## 输出要求`）+ `chooseModel` + `applySceneModelOverrides`；`chatOnce` 非流式。
-- user = `章节标题 + 正文`（`buildSummaryMessages`，超 12k 静默截断）。
-- **场景不感知章节**：编辑器（调用方）决定"对哪一章"，传入标题+正文，生成后写回 `chapters.summary/summary_at`；入口为标题下方固定 AI 行的常驻「摘要」chip（展开内联面板）。
+- 摘要是**内置全局场景** `summary`（`role='summary'`、`book_id IS NULL`、固定 id `preset_scene_summary`、`context_json` 默认 `['chapter']`；输出模板由 role 推导为纯文本），用户可在 设置 · 场景 改提示词/模型/高级参数/前置环境。
+- 与润色同构：`buildSystem(db, sceneId, { chapter })` 组装 system（含 `## 前置环境` 章节、`@` 关联与 `## 输出要求`）+ `chooseModel` + `applySceneModelOverrides`；`chatOnce` 非流式。
+- user = 一句最小指令（`buildSummaryMessages(system)`，正文不再放入 user 消息）。
+- **场景不感知章节**：编辑器（调用方）决定"对哪一章"，把标题+正文作为 `runtime.chapter` 传入，生成后写回 `chapters.summary/summary_at`；入口为标题下方固定 AI 行的常驻「摘要」chip（展开内联面板）。
 - `SUMMARY_SYSTEM_PROMPT` 仅作为内置场景缺失时的兜底文案（来源 `presets.SUMMARY_SCENE_PROMPT`）。
 
 ### 11.10 反馈与动效（Toast / 对话框 / 生成中）

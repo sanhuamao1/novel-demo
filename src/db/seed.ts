@@ -33,9 +33,18 @@ export async function seed(db: DB): Promise<void> {
     await db.execute(
       `INSERT OR IGNORE INTO scenes
         (id, book_id, name, icon, role, system_prompt, scene_model_json,
-         is_builtin, sort, created_at, updated_at)
-       VALUES (?, NULL, ?, '', ?, ?, '{}', 1, ?, ?, ?)`,
-      [presetSceneId(s.key), s.name, s.role, s.systemPrompt, i, ts, ts],
+         context_json, is_builtin, sort, created_at, updated_at)
+       VALUES (?, NULL, ?, '', ?, ?, '{}', ?, 1, ?, ?, ?)`,
+      [
+        presetSceneId(s.key),
+        s.name,
+        s.role,
+        s.systemPrompt,
+        JSON.stringify(s.contexts ?? []),
+        i,
+        ts,
+        ts,
+      ],
     );
   }
 }

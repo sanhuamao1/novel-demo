@@ -32,6 +32,8 @@ export type PresetGlobalScene = {
   name: string;
   role: PresetSceneRole;
   systemPrompt: string;
+  /** "前置环境" keys injected into the system prompt at runtime. */
+  contexts?: string[];
 };
 
 export type PresetBookScene = {
@@ -39,6 +41,7 @@ export type PresetBookScene = {
   name: string;
   role: PresetSceneRole;
   systemPrompt: string;
+  contexts?: string[];
 };
 
 /** 8 preset categories (PRODUCT §3.1 / TECH §5.2). */
@@ -236,6 +239,8 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
     name: '生成摘要',
     role: 'summary',
     systemPrompt: SUMMARY_SCENE_PROMPT,
+    // Summaries read the current chapter itself; no selection is needed.
+    contexts: ['chapter'],
   },
 ];
 
@@ -316,7 +321,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * re-seeds so every install converges on the latest structure — no backfill.
  * Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 11;
+export const PRESET_VERSION = 12;
 
 /** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

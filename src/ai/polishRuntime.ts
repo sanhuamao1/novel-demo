@@ -1,12 +1,34 @@
 import { listConfigs } from '../db/repos/aiConfigs';
+import { getChapter } from '../db/repos/chapters';
 import { getScene } from '../db/repos/scenes';
 import { getLastUsedModel } from '../db/repos/settings';
 import { getDb } from '../db/db';
 import { streamChat } from '../lib/sse';
 import { chooseModel, parseSceneModel } from '../lib/sceneModel';
+import {
+  CHAPTER_CONTEXT_KEY,
+  parseSceneContexts,
+  type RuntimeContext,
+} from '../lib/sceneContexts';
 import { applySceneModelOverrides } from './conversationStore';
 import { buildSystem } from './contextBuilder';
 import { buildPolishMessages } from './polishMessages';
+
+/** Only load the chapter when the scene actually opted into the `chapter` context. */
+async function buildRuntimeContext(
+  db: Awaited<ReturnType<typeof getDb>>,
+  scene: { context_json: string } | null,
+  args: PolishArgs,
+): Promise<RuntimeContext> {
+  const keys = scene ? parseSceneContexts(scene.context_json) : [];
+  if (!keys.includes(CHAPTER_CONTEXT_KEY) || !args.chapterId) {
+    return {};
+  }
+  const chapter = await getChapter(db, args.chapterId);
+  return chapter
+    ? { chapter: { title: chapter.title, content: chapter.content } }
+    : {};
+}
 
 export type PolishArgs = {
   bookId: string;
@@ -60,7 +82,9 @@ export function runPolish(args: PolishArgs): () => void {
         throw new Error('请先在设置 · AI 配置里添加模型');
       }
 
-      const system = scene ? await buildSystem(db, args.sceneId) : null;
+      const system = scene
+        ? await buildSystem(db, args.sceneId, await buildRuntimeContext(db, scene, args))
+        : null;
       if (cancelled) {
         return;
       }

@@ -95,6 +95,8 @@ export type SceneRow = {
   role: SceneRole;
   system_prompt: string;
   scene_model_json: string;
+  /** JSON array of context keys injected into the system prompt ("前置环境"). */
+  context_json: string;
   is_builtin: number;
   sort: number;
   created_at: number;

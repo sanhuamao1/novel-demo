@@ -122,12 +122,29 @@
 | `role` | TEXT | **用途**：`polish` / `summary` / `card` / `idea`。入口、执行、输出格式、输出模板全部由它推导（见 §6.7） | 写（内置只读） |
 | `system_prompt` | TEXT | 系统提示词（可含 `[[c:..]]` / `[[t:..]]`） | 写 |
 | `scene_model_json` | TEXT | 场景级模型覆盖（见 §4） | 写 |
+| `context_json` | TEXT | **前置环境**：运行时注入系统提示词的上下文来源（JSON 字符串数组，见下方「scenes.context_json」小节） | 写（内置也可改） |
 | `is_builtin` | INTEGER | 是否内置（不可删） | 只读 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
 > **已删除列**（v8 起）：`group` / `run_mode` / `output_template_id` / `target_category_id`，以及历史死列 `output_kind` / `ai_config_id` / `switches`。全部由 `role` 推导或改由分类侧承载（`lore_categories.card_gen_scene_id`）。
 > **role 决定输出模板**：`polish`/`summary` → 纯文本模板；`card`/`idea` → 卡片模板。改模板页的「输出模板」即同时影响所有同格式场景。
+> **role 与前置环境分工**（v9 起）：`role` 只决定入口分组 / 执行方式 / 结果去向 / 输出模板；**系统提示词里注入哪些上下文由 `context_json` 决定**，不再由 role 隐含（例如「摘要」不再硬编码把章节塞进 user 消息）。见下方「scenes.context_json」小节。
+
+### scenes.context_json（前置环境，v9）
+
+`context_json` 是字符串数组，每个元素是一种运行时上下文来源：
+
+| key | 含义 | 来源 | 可选范围 |
+|---|---|---|---|
+| `chapter` | 当前章（标题 + 正文） | 章节编辑器在运行时提供 | 仅 `menu` 分组 |
+| 文档分类 id | 作品 / 世界观 / 自定义 `view='document'` 分类 | 按当前书动态查分类，再取其唯一文档卡正文 | `menu` + `card` 的**本书场景** |
+
+- 候选由 `lib/sceneContexts.listSceneContextOptions` 动态生成：**不硬编码**作品/世界观，直接用当前书的 document 分类（改名不影响，因为存的是分类 id）。
+- **全局场景**（`book_id IS NULL`）不提供文档分类（分类是书级的）；只有 `menu` 可勾 `chapter`。
+- `idea`（灵感起书）不提供任何前置环境。
+- 运行时 `contextBuilder.buildSystem(db, sceneId, runtime)` 读取 `context_json` → `resolveContextBlocks` 解析；**拿不到就跳过**（无当前章、分类不存在、卡片属于别的书、正文为空），不会报错。
+- 章节正文按 `CONTEXT_MAX_CHARS = 12000` 截断后注入。
 
 ### lore_categories
 
@@ -257,6 +274,10 @@ type SceneModelJson = {
   thinking?: { type: 'enabled' | 'disabled' };
   reasoning_effort?: 'low' | 'high' | 'max'; // thinking=enabled 时
 };
+
+// scenes.context_json（前置环境：运行时注入系统提示词的上下文来源）
+type SceneContexts = string[];       // 例如 ["chapter", "<document-category-id>"]
+// 'chapter' = 当前章；其余为 view='document' 的分类 id（作品/世界观/自定义）
 
 // ai_configs.models_json
 type ModelsJson = string[];          // 例如 ["deepseek-flash","deepseek-v4-pro"]
@@ -394,7 +415,8 @@ type CardsPayload = { items: CardItem[] };
 - **全局**（润色/摘要/灵感起书）：`book_id IS NULL`，冷启动播种（§6.2），建书不复制。
 - **本书生成器**（人物/地点/组织/物品）：建书时复制（§6.1），随机 id，并把自身写回分类 `card_gen_scene_id`。
 - 入口 / 执行 / 输出全部由 `role` 推导（§6.7）。
-- 自定义场景默认 `role='polish'`；内置不可删，名称/归属/role 只读，仅系统提示词与模型可改。
+- **前置环境默认**（见 `scenes` 表的「前置环境」小节）：`summary` 默认 `['chapter']`（摘要读当前章）；其余场景默认 `[]`。内置场景也允许在编辑页改 `context_json`。
+- 自定义场景默认 `role='polish'`；内置不可删，名称/归属/role 只读，系统提示词、模型与前置环境可改。
 
 ### 6.7 `role` 用途 → 入口 / 执行 / 输出 / 模板 对照
 
@@ -411,6 +433,8 @@ type CardsPayload = { items: CardItem[] };
 - 「灵感起书」本质是卡片生成的一个全局特例（执行/输出与 `card` 相同），单独成组只为区分入口（书架「AI 起书」）并排除出分类生成器候选。
 - **分类生成器候选 = role `card` 的场景**（内置 4 个 + 自定义卡片生成器）；分类用 `card_gen_scene_id` 指向其中之一。
 - 场景由 `card` 改回 `polish` 时，自动清空引用它的分类的 `card_gen_scene_id`。
+- **role 不含上下文**：章节正文等输入改由 `context_json`（前置环境）注入，`role` 仍决定入口、结果去向与输出模板（例如 `summary` 仍写回 `chapters.summary`）。`polish` 仍要求选区作为 user 输入；`summary` 等无需选区。
+- **AI Tab 场景选择器**按入口分组为两列联级（`components/CascadePopover`）：左列仅「默认对话 / 生成器 / 灵感起书」——「默认对话」= `scene_id=null`，`role='card'` 收进「生成器」父级（点击在右侧列展开），`role='idea'` 单列「灵感起书」；`polish`/`summary` 不在 AI Tab 列出。
 
 
 

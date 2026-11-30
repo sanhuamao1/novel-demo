@@ -5,6 +5,7 @@ import { queryAll } from '../db/sql';
 import { findRefs, type Ref } from '../lib/refs';
 import { parseRelations, serializeRelations } from '../lib/relations';
 import { outputTemplateKeyOf } from '../lib/sceneRole';
+import { parseSceneContexts, resolveContextBlocks, type RuntimeContext } from '../lib/sceneContexts';
 import { presetTemplateId } from '../db/presets';
 
 export type SceneSystemCard = {
@@ -25,6 +26,8 @@ export type RelatedItem =
 
 export type SceneSystemInput = {
   scene: { system_prompt: string } | null;
+  /** "前置环境" blocks resolved against runtime data, in config order. */
+  contexts?: { label: string; content: string }[];
   /** Cards/templates in first-appearance order (already de-duplicated). */
   related?: RelatedItem[];
   /** Body of the bound `kind='output'` template (heading optional). */
@@ -91,7 +94,8 @@ function relatedLabel(item: RelatedItem): string {
 
 /**
  * Pure assembly:
- *   body → `## 关联内容` (one `### <分类> · <标题>` block per item, in
+ *   body → `## 前置环境` (one `### <label>` block per resolved context, content
+ *   fenced) → `## 关联内容` (one `### <分类> · <标题>` block per item, in
  *   first-appearance order, content fenced) → `## 输出要求`.
  * `scene = null` means the default (system-less) chat.
  */
@@ -105,6 +109,17 @@ export function assembleSystem(input: SceneSystemInput): string | null {
   const body = inlineRefToName(scene.system_prompt).trim();
   if (body) {
     parts.push(body);
+  }
+
+  const contexts = (input.contexts ?? []).filter(context => context.content.trim());
+  if (contexts.length > 0) {
+    const blocks = contexts
+      .map(context => {
+        const content = inlineRefToName(context.content).trim();
+        return `### ${context.label}\n${fenced(content)}`;
+      })
+      .join('\n\n');
+    parts.push(`## 前置环境\n\n${blocks}`);
   }
 
   const related = input.related ?? [];
@@ -199,6 +214,7 @@ export async function buildSystemFromPrompt(
   db: DB,
   systemPrompt: string,
   outputTemplateId: string | null | undefined,
+  contexts: { label: string; content: string }[] = [],
 ): Promise<string | null> {
   const refs = uniqueRefsInOrder(systemPrompt);
   const cardIds = refs.filter(ref => ref.kind === 'card').map(ref => ref.id);
@@ -237,11 +253,24 @@ export async function buildSystemFromPrompt(
     output = template?.content ?? null;
   }
 
-  return assembleSystem({ scene: { system_prompt: systemPrompt }, related, output });
+  return assembleSystem({
+    scene: { system_prompt: systemPrompt },
+    contexts,
+    related,
+    output,
+  });
 }
 
-/** Collects the scene prompt/refs from the DB, then assembles the system prompt. */
-export async function buildSystem(db: DB, sceneId: string | null): Promise<string | null> {
+/**
+ * Collects the scene prompt/refs from the DB, resolves its "前置环境"
+ * (`context_json`) against the runtime data, then assembles the system prompt.
+ * Missing runtime sources (e.g. no current chapter in the AI Tab) are skipped.
+ */
+export async function buildSystem(
+  db: DB,
+  sceneId: string | null,
+  runtime: RuntimeContext = {},
+): Promise<string | null> {
   if (!sceneId) {
     return null;
   }
@@ -249,7 +278,13 @@ export async function buildSystem(db: DB, sceneId: string | null): Promise<strin
   if (!scene) {
     return null;
   }
+  const contexts = await resolveContextBlocks(
+    db,
+    scene.book_id,
+    parseSceneContexts(scene.context_json),
+    runtime,
+  );
   // Output template is derived from the scene role (shared per output format).
   const outputTemplateId = presetTemplateId(outputTemplateKeyOf(scene.role));
-  return buildSystemFromPrompt(db, scene.system_prompt, outputTemplateId);
+  return buildSystemFromPrompt(db, scene.system_prompt, outputTemplateId, contexts);
 }

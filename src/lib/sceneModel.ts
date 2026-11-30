@@ -18,7 +18,8 @@ export type SceneEditableField =
   | 'icon'
   | 'system_prompt'
   | 'role'
-  | 'scene_model_json';
+  | 'scene_model_json'
+  | 'context_json';
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -102,8 +103,9 @@ export function isEmptySceneModel(value: SceneModelJson): boolean {
 
 /**
  * Built-in scenes can edit their system prompt plus the model/parameter
- * overrides (`scene_model_json`). Name, icon and output type stay locked.
- * Custom scenes are fully editable; `null` means a new (not-yet-created) scene.
+ * overrides (`scene_model_json`) and their "前置环境" selection
+ * (`context_json`). Name, icon and output type stay locked. Custom scenes are
+ * fully editable; `null` means a new (not-yet-created) scene.
  */
 export function canEditSceneField(
   scene: { is_builtin: number } | null | undefined,
@@ -112,7 +114,7 @@ export function canEditSceneField(
   if (!scene) {
     return true;
   }
-  if (field === 'system_prompt' || field === 'scene_model_json') {
+  if (field === 'system_prompt' || field === 'scene_model_json' || field === 'context_json') {
     return true;
   }
   return scene.is_builtin !== 1;

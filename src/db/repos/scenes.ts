@@ -59,6 +59,7 @@ export type CreateSceneInput = {
   role?: SceneRole;
   systemPrompt?: string;
   sceneModelJson?: string;
+  contexts?: string[];
 };
 
 /** New custom scenes default to the menu `polish` role (appear in the AI bar). */
@@ -70,15 +71,28 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
   const role = input.role ?? 'polish';
   const systemPrompt = input.systemPrompt ?? '';
   const sceneModelJson = input.sceneModelJson?.trim() ? input.sceneModelJson : '{}';
+  const contextJson = JSON.stringify(input.contexts ?? []);
   const sort = await nextSort(db, 'scenes', 'book_id = ?', [input.bookId]);
 
   await run(
     db,
     `INSERT INTO scenes
        (id, book_id, name, icon, role, system_prompt, scene_model_json,
-        is_builtin, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-    [id, input.bookId, name, icon, role, systemPrompt, sceneModelJson, sort, ts, ts],
+        context_json, is_builtin, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    [
+      id,
+      input.bookId,
+      name,
+      icon,
+      role,
+      systemPrompt,
+      sceneModelJson,
+      contextJson,
+      sort,
+      ts,
+      ts,
+    ],
   );
 
   return {
@@ -89,6 +103,7 @@ export async function createScene(db: DB, input: CreateSceneInput): Promise<Scen
     role,
     system_prompt: systemPrompt,
     scene_model_json: sceneModelJson,
+    context_json: contextJson,
     is_builtin: 0,
     sort,
     created_at: ts,
@@ -102,6 +117,7 @@ export type ScenePatch = Partial<{
   system_prompt: string;
   role: SceneRole;
   scene_model_json: string;
+  context_json: string;
 }>;
 
 const PATCH_COLUMNS: Record<keyof ScenePatch, string> = {
@@ -110,6 +126,7 @@ const PATCH_COLUMNS: Record<keyof ScenePatch, string> = {
   system_prompt: 'system_prompt',
   role: 'role',
   scene_model_json: 'scene_model_json',
+  context_json: 'context_json',
 };
 
 const FIELD_BY_PATCH: Record<keyof ScenePatch, SceneEditableField> = {
@@ -118,6 +135,7 @@ const FIELD_BY_PATCH: Record<keyof ScenePatch, SceneEditableField> = {
   system_prompt: 'system_prompt',
   role: 'role',
   scene_model_json: 'scene_model_json',
+  context_json: 'context_json',
 };
 
 /**
