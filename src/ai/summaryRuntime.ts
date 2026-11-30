@@ -44,9 +44,12 @@ export async function generateSummary(input: {
   }
 
   const system = scene
-    ? (await buildSystem(db, scene.id, {
-        chapter: { title: input.chapterTitle, content: input.content },
-      })) ?? SUMMARY_SYSTEM_PROMPT
+    ? (await buildSystem(
+        db,
+        scene.id,
+        { chapter: { title: input.chapterTitle, content: input.content } },
+        'oneshot',
+      )) ?? SUMMARY_SYSTEM_PROMPT
     : SUMMARY_SYSTEM_PROMPT;
 
   const messages = buildSummaryMessages(system);

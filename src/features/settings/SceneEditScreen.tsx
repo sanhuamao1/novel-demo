@@ -31,13 +31,13 @@ import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
 import { buildSystemFromPrompt } from '../../ai/contextBuilder';
 import { getDb } from '../../db/db';
-import { presetTemplateId } from '../../db/presets';
+import { SESSION_PROTOCOL } from '../../db/prompts';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { getItem, listItemTitles } from '../../db/repos/items';
 import { createScene, getScene, updateScene } from '../../db/repos/scenes';
 import { getTemplate, listByKind } from '../../db/repos/templates';
 import type { AiConfigRow, SceneRole, SceneRow } from '../../db/types';
-import { entryGroupOf, outputTemplateKeyOf } from '../../lib/sceneRole';
+import { entryGroupOf } from '../../lib/sceneRole';
 import {
   listSceneContextOptions,
   parseSceneContexts,
@@ -448,10 +448,10 @@ export function SceneEditScreen() {
     let active = true;
     setPreview(null);
     const sourcePrompt = scene ? scene.system_prompt : systemPrompt;
-    const sourceOutput = presetTemplateId(outputTemplateKeyOf(role));
+    const protocol = role === 'polish' || role === 'summary' ? null : SESSION_PROTOCOL;
     (async () => {
       const db = await getDb();
-      const assembled = await buildSystemFromPrompt(db, sourcePrompt, sourceOutput);
+      const assembled = await buildSystemFromPrompt(db, sourcePrompt, protocol);
       if (active) {
         setPreview(assembled ?? '');
       }

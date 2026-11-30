@@ -1,40 +1,23 @@
-import { useCallback, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import {
-  FlatList,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { useCallback, useState, type ReactNode } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
-import { Popover, type PopoverItem } from '../../components/Popover';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
   deleteTemplate,
   listWithUsage,
-  type TemplateKind,
   type TemplateWithUsage,
 } from '../../db/repos/templates';
-import { previewText } from '../../lib/plaintext';
 import { AiIcon, LoreIcon } from '../../nav/TabIcons';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'TemplateList'>;
-
-type Anchor = { x: number; y: number; w: number; h: number };
-
-const KIND_TABS: { key: TemplateKind; label: string }[] = [
-  { key: 'skeleton', label: '骨架' },
-  { key: 'output', label: '输出模板' },
-];
 
 /** Small pill summarising one usage type as an icon + count (no emoji). */
 function UsagePill({ icon, count }: { icon: ReactNode; count: number }) {
@@ -49,13 +32,9 @@ function UsagePill({ icon, count }: { icon: ReactNode; count: number }) {
 export function TemplateListScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
-  const { width } = useWindowDimensions();
   const toast = useToast();
-  const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [templates, setTemplates] = useState<TemplateWithUsage[]>([]);
-  const [kind, setKind] = useState<TemplateKind>('skeleton');
-  const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
   const [deleting, setDeleting] = useState<TemplateWithUsage | null>(null);
 
   const load = useCallback(async () => {
@@ -70,21 +49,9 @@ export function TemplateListScreen() {
     }, [load]),
   );
 
-  const visible = useMemo(
-    () => templates.filter(template => template.kind === kind),
-    [templates, kind],
-  );
-
-  const handleCreate = useCallback(
-    (nextKind: TemplateKind) => {
-      navigation.navigate('TemplateEdit', { kind: nextKind });
-    },
-    [navigation],
-  );
-
-  const openAddPopover = useCallback(() => {
-    addRef.current?.measureInWindow((x, y, w, h) => setAddAnchor({ x, y, w, h }));
-  }, []);
+  const handleCreate = useCallback(() => {
+    navigation.navigate('TemplateEdit', {});
+  }, [navigation]);
 
   const handleDelete = useCallback(async () => {
     if (!deleting) {
@@ -111,12 +78,6 @@ export function TemplateListScreen() {
     [toast],
   );
 
-  // Output templates are fixed (文本/卡片) and derived by scene role, so they
-  // cannot be created by the user; only skeleton templates are new.
-  const addItems: PopoverItem[] = [
-    { key: 'skeleton', label: '骨架', onPress: () => handleCreate('skeleton') },
-  ];
-
   const renderItem = ({ item }: { item: TemplateWithUsage }) => {
     const hasUsage = item.categories.length > 0 || item.scenes.length > 0;
     return (
@@ -128,11 +89,6 @@ export function TemplateListScreen() {
         <Text style={styles.name} numberOfLines={1}>
           {item.name}
         </Text>
-        {item.kind === 'output' ? (
-          <Text style={styles.preview} numberOfLines={2}>
-            {previewText(item.content, 80)}
-          </Text>
-        ) : null}
         {hasUsage ? (
           <View style={styles.pills}>
             {item.categories.length > 0 ? (
@@ -157,38 +113,17 @@ export function TemplateListScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
-        <Text style={styles.title}>Markdown 模板</Text>
-        <Pressable
-          ref={addRef}
-          onPress={openAddPopover}
-          hitSlop={10}
-          style={styles.addButton}>
+        <Text style={styles.title}>骨架模板</Text>
+        <Pressable onPress={handleCreate} hitSlop={10} style={styles.addButton}>
           <Text style={styles.addButtonText}>＋</Text>
         </Pressable>
       </View>
 
-      <View style={styles.tabs}>
-        {KIND_TABS.map(tab => {
-          const active = tab.key === kind;
-          return (
-            <Pressable
-              key={tab.key}
-              onPress={() => setKind(tab.key)}
-              style={[styles.tab, active && styles.tabActive]}>
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {visible.length === 0 ? (
-        <EmptyState
-          title={kind === 'skeleton' ? '还没有骨架模板' : '还没有输出模板'}
-          body="点击右上角 ＋ 新建。"
-        />
+      {templates.length === 0 ? (
+        <EmptyState title="还没有骨架模板" body="点击右上角 ＋ 新建。" />
       ) : (
         <FlatList
-          data={visible}
+          data={templates}
           keyExtractor={item => item.id}
           renderItem={renderItem}
           numColumns={2}
@@ -197,18 +132,6 @@ export function TemplateListScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
-
-      <Popover
-        visible={addAnchor !== null}
-        items={addItems}
-        onClose={() => setAddAnchor(null)}
-        top={addAnchor ? addAnchor.y + addAnchor.h + 6 : 0}
-        right={
-          addAnchor
-            ? Math.max(spacing.lg, width - (addAnchor.x + addAnchor.w))
-            : spacing.lg
-        }
-      />
 
       <ConfirmDialog
         visible={deleting !== null}
@@ -254,29 +177,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 20,
   },
-  tabs: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  tab: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-  },
-  tabActive: {
-    backgroundColor: colors.accent,
-  },
-  tabText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  tabTextActive: {
-    color: colors.onAccent,
-  },
   list: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
@@ -299,12 +199,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '700',
-  },
-  preview: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    lineHeight: 18,
-    marginTop: spacing.xs,
   },
   pills: {
     flexDirection: 'row',

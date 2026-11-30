@@ -1,12 +1,10 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { getScene } from '../db/repos/scenes';
-import { getTemplate } from '../db/repos/templates';
 import { queryAll } from '../db/sql';
 import { findRefs, type Ref } from '../lib/refs';
 import { parseRelations, serializeRelations } from '../lib/relations';
-import { outputTemplateKeyOf } from '../lib/sceneRole';
+import { SESSION_PROTOCOL } from '../db/prompts';
 import { parseSceneContexts, resolveContextBlocks, type RuntimeContext } from '../lib/sceneContexts';
-import { presetTemplateId } from '../db/presets';
 
 export type SceneSystemCard = {
   categoryName: string;
@@ -30,8 +28,8 @@ export type SceneSystemInput = {
   contexts?: { label: string; content: string }[];
   /** Cards/templates in first-appearance order (already de-duplicated). */
   related?: RelatedItem[];
-  /** Body of the bound `kind='output'` template (heading optional). */
-  output?: string | null;
+  /** Output-protocol block (sessions only); appended under `## 输出要求`. */
+  protocol?: string | null;
 };
 
 /** Replace every `[[c:..]]` / `[[t:..]]` with its display name. */
@@ -82,10 +80,6 @@ function fenced(content: string): string {
   return `${fence}\n${content.trim()}\n${fence}`;
 }
 
-function outputBody(content: string): string {
-  return content.replace(/^\s*##\s*输出要求\s*(?:\r?\n|$)/, '').trim();
-}
-
 function relatedLabel(item: RelatedItem): string {
   return item.kind === 'card'
     ? `${item.categoryName} · ${item.title}`
@@ -100,7 +94,7 @@ function relatedLabel(item: RelatedItem): string {
  * `scene = null` means the default (system-less) chat.
  */
 export function assembleSystem(input: SceneSystemInput): string | null {
-  const { scene, output } = input;
+  const { scene, protocol } = input;
   if (!scene) {
     return null;
   }
@@ -134,11 +128,8 @@ export function assembleSystem(input: SceneSystemInput): string | null {
     parts.push(`## 关联内容\n\n${blocks}`);
   }
 
-  if (output) {
-    const normalized = outputBody(output);
-    if (normalized) {
-      parts.push(`## 输出要求\n${normalized}`);
-    }
+  if (protocol && protocol.trim()) {
+    parts.push(`## 输出要求\n${protocol.trim()}`);
   }
 
   return parts.join('\n\n');
@@ -213,7 +204,7 @@ async function loadTemplates(
 export async function buildSystemFromPrompt(
   db: DB,
   systemPrompt: string,
-  outputTemplateId: string | null | undefined,
+  protocol: string | null,
   contexts: { label: string; content: string }[] = [],
 ): Promise<string | null> {
   const refs = uniqueRefsInOrder(systemPrompt);
@@ -247,36 +238,41 @@ export async function buildSystemFromPrompt(
     }
   }
 
-  let output: string | null = null;
-  if (outputTemplateId) {
-    const template = await getTemplate(db, outputTemplateId);
-    output = template?.content ?? null;
-  }
-
   return assembleSystem({
     scene: { system_prompt: systemPrompt },
     contexts,
     related,
-    output,
+    protocol,
   });
+}
+
+export type BuildSystemMode = 'session' | 'oneshot';
+
+function protocolBlock(protocol: string | null): string | null {
+  return protocol ? `## 输出要求\n${protocol}` : null;
 }
 
 /**
  * Collects the scene prompt/refs from the DB, resolves its "前置环境"
  * (`context_json`) against the runtime data, then assembles the system prompt.
- * Missing runtime sources (e.g. no current chapter in the AI Tab) are skipped.
+ *
+ * `mode='session'` appends the shared output protocol (so default chat can also
+ * answer with question/cards envelopes). `mode='oneshot'` (polish / summary)
+ * leaves it out and relies on the scene prompt to request plain text.
  */
 export async function buildSystem(
   db: DB,
   sceneId: string | null,
   runtime: RuntimeContext = {},
+  mode: BuildSystemMode = 'session',
 ): Promise<string | null> {
+  const protocol = mode === 'session' ? SESSION_PROTOCOL : null;
   if (!sceneId) {
-    return null;
+    return protocolBlock(protocol);
   }
   const scene = await getScene(db, sceneId);
   if (!scene) {
-    return null;
+    return protocolBlock(protocol);
   }
   const contexts = await resolveContextBlocks(
     db,
@@ -284,7 +280,5 @@ export async function buildSystem(
     parseSceneContexts(scene.context_json),
     runtime,
   );
-  // Output template is derived from the scene role (shared per output format).
-  const outputTemplateId = presetTemplateId(outputTemplateKeyOf(scene.role));
-  return buildSystemFromPrompt(db, scene.system_prompt, outputTemplateId, contexts);
+  return buildSystemFromPrompt(db, scene.system_prompt, protocol, contexts);
 }

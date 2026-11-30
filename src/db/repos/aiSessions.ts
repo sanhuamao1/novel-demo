@@ -4,19 +4,28 @@ import { now, queryAll, queryOne, run } from '../sql';
 import type { AiSessionRow } from '../types';
 
 export type CreateSessionInput = {
-  bookId: string;
+  /** `null` = global scope (book-idea sessions, not tied to a book). */
+  bookId: string | null;
   sceneId?: string | null;
   title?: string;
 };
 
-export async function findEmpty(db: DB, bookId: string): Promise<AiSessionRow | null> {
+/** SQL fragment + params for a session scope (`null` → `book_id IS NULL`). */
+function scopeClause(bookId: string | null): { sql: string; params: string[] } {
+  return bookId === null
+    ? { sql: 'book_id IS NULL', params: [] }
+    : { sql: 'book_id = ?', params: [bookId] };
+}
+
+export async function findEmpty(db: DB, bookId: string | null): Promise<AiSessionRow | null> {
+  const scope = scopeClause(bookId);
   return queryOne<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE book_id = ? AND turn_count = 0
+      WHERE ${scope.sql} AND turn_count = 0
       ORDER BY created_at DESC, id DESC
       LIMIT 1`,
-    [bookId],
+    scope.params,
   );
 }
 
@@ -57,15 +66,25 @@ export async function createSession(
   };
 }
 
-/** Sessions shown in the switcher: only those that have sent at least a turn. */
-export async function listSessions(db: DB, bookId: string): Promise<AiSessionRow[]> {
+/** Sessions shown in a switcher: only those that have sent at least a turn. */
+export async function listSessions(db: DB, bookId: string | null): Promise<AiSessionRow[]> {
+  const scope = scopeClause(bookId);
   return queryAll<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE book_id = ? AND turn_count > 0
+      WHERE ${scope.sql} AND turn_count > 0
       ORDER BY pinned DESC, last_message_at DESC, created_at DESC`,
-    [bookId],
+    scope.params,
   );
+}
+
+/** Count of global (book-idea) sessions that have at least one turn. */
+export async function countGlobalSessions(db: DB): Promise<number> {
+  const row = await queryOne<{ n: number }>(
+    db,
+    'SELECT COUNT(*) AS n FROM ai_sessions WHERE book_id IS NULL AND turn_count > 0',
+  );
+  return Number(row?.n ?? 0);
 }
 
 export async function getSession(db: DB, id: string): Promise<AiSessionRow | null> {

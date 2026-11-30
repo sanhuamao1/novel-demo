@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { parseCardsPayload } from '../lib/cards';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { readMessageMeta } from '../lib/messageMeta';
+import { parseReply, type AnswerPayload, type ReplyQuestion } from '../lib/reply';
 import type { CategoryLite } from '../lib/adoptCards';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
@@ -9,6 +9,7 @@ import { CardReply, type AdoptEntry } from './CardReply';
 import { CopyButton } from './CopyButton';
 import { GeneratingIndicator } from './GeneratingIndicator';
 import { MarkdownBlock } from './MarkdownView';
+import { QuestionCard } from './QuestionCard';
 
 type Props = {
   role: 'user' | 'assistant' | 'system';
@@ -19,6 +20,14 @@ type Props = {
   categories?: CategoryLite[];
   adopted?: boolean;
   onAdopt?: (entries: AdoptEntry[]) => void;
+  /** Question reply support. */
+  questionAnswered?: boolean;
+  questionAnswerText?: string;
+  onAnswerQuestion?: (question: ReplyQuestion, payload: AnswerPayload) => void;
+  onReroll?: (question: ReplyQuestion) => void;
+  /** `idea` renders card replies as a blueprint summary instead of adoptable cards. */
+  variant?: 'chat' | 'idea';
+  onOpenBlueprint?: () => void;
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -30,14 +39,19 @@ export const MessageBubble = memo(function MessageBubbleView({
   categories,
   adopted,
   onAdopt,
+  questionAnswered,
+  questionAnswerText,
+  onAnswerQuestion,
+  onReroll,
+  variant = 'chat',
+  onOpenBlueprint,
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
-  const isCards = meta.isCards;
   const streaming = status === 'streaming';
-  const parsedCards = useMemo(
-    () => (isCards && !streaming && content.trim() ? parseCardsPayload(content) : null),
-    [isCards, streaming, content],
+  const reply = useMemo(
+    () => (!streaming && content.trim() ? parseReply(content) : null),
+    [streaming, content],
   );
 
   if (isUser) {
@@ -52,26 +66,62 @@ export const MessageBubble = memo(function MessageBubbleView({
     );
   }
 
-  const cards =
-    parsedCards && parsedCards.ok && parsedCards.cards.length > 0 ? parsedCards.cards : null;
+  const isWide =
+    reply?.type === 'cards' || reply?.type === 'question';
+
+  const streamingLabel =
+    meta.type === 'cards'
+      ? '正在生成卡片'
+      : meta.type === 'question'
+        ? '正在思考'
+        : '正在生成';
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
-      <View style={[styles.bubble, styles.assistantBubble, cards && styles.cardsBubble]}>
-        {cards ? (
-          <CardReply
-            cards={cards}
-            itemNameById={itemNameById}
-            categories={categories ?? []}
-            adopted={adopted}
-            onAdopt={onAdopt}
+      <View style={[styles.bubble, styles.assistantBubble, isWide && styles.wideBubble]}>
+        {streaming ? (
+          <GeneratingIndicator label={streamingLabel} />
+        ) : reply && reply.type === 'question' && onAnswerQuestion ? (
+          <QuestionCard
+            question={reply}
+            answered={questionAnswered}
+            answerText={questionAnswerText}
+            onAnswer={payload => onAnswerQuestion(reply, payload)}
+            onReroll={onReroll ? () => onReroll(reply) : undefined}
           />
-        ) : isCards && streaming ? (
-          <GeneratingIndicator label="正在生成卡片" />
+        ) : reply && reply.type === 'cards' ? (
+          variant === 'idea' ? (
+            <View style={styles.blueprint}>
+              <Text style={styles.blueprintTitle}>已生成蓝图</Text>
+              <Text style={styles.blueprintMeta}>{reply.items.length} 张卡片</Text>
+              {reply.items.slice(0, 6).map((card, index) => (
+                <Text key={`${index}-${card.title}`} style={styles.blueprintItem} numberOfLines={1}>
+                  · {card.categoryName ? `${card.categoryName} · ` : ''}
+                  {card.title}
+                </Text>
+              ))}
+              {reply.items.length > 6 ? (
+                <Text style={styles.blueprintItem}>…</Text>
+              ) : null}
+              {onOpenBlueprint ? (
+                <Pressable onPress={onOpenBlueprint} style={styles.blueprintButton}>
+                  <Text style={styles.blueprintButtonText}>查看蓝图 / 创建作品</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : (
+            <CardReply
+              cards={reply.items}
+              itemNameById={itemNameById}
+              categories={categories ?? []}
+              adopted={adopted}
+              onAdopt={onAdopt}
+            />
+          )
+        ) : reply && reply.type === 'text' && reply.content ? (
+          <MarkdownBlock value={reply.content} itemNameById={itemNameById} selectable />
         ) : content.trim() ? (
           <MarkdownBlock value={content} itemNameById={itemNameById} selectable />
-        ) : streaming ? (
-          <GeneratingIndicator label="正在生成" />
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}
@@ -82,10 +132,9 @@ export const MessageBubble = memo(function MessageBubbleView({
             {meta.error ? `生成失败：${meta.error}` : '生成失败'}
           </Text>
         ) : null}
-        {/* Plain-text replies (including card-parse fallbacks) can be copied. */}
-        {!streaming && !cards && content.trim() ? (
+        {!streaming && reply?.type === 'text' && reply.content ? (
           <View style={styles.actions}>
-            <CopyButton text={content} />
+            <CopyButton text={reply.content} />
           </View>
         ) : null}
       </View>
@@ -118,7 +167,7 @@ const styles = StyleSheet.create({
   assistantBubble: {
     backgroundColor: colors.surface,
   },
-  cardsBubble: {
+  wideBubble: {
     flexGrow: 1,
     maxWidth: '90%',
   },
@@ -148,5 +197,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     marginTop: spacing.xs,
+  },
+  blueprint: {
+    gap: spacing.xs,
+  },
+  blueprintTitle: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '800',
+  },
+  blueprintMeta: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+  },
+  blueprintItem: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+  },
+  blueprintButton: {
+    marginTop: spacing.sm,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+  },
+  blueprintButtonText: {
+    color: colors.onAccent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
   },
 });

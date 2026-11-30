@@ -99,30 +99,26 @@ describe('readMessageMeta', () => {
     expect(
       readMessageMeta(
         JSON.stringify({
-          isCards: true,
+          type: 'cards',
           sceneId: 's1',
           error: 'boom',
         }),
       ),
     ).toEqual({
-      isCards: true,
+      type: 'cards',
       sceneId: 's1',
       error: 'boom',
     });
   });
 
-  it('derives isCards from legacy outputTemplateKey', () => {
-    expect(readMessageMeta(JSON.stringify({ outputTemplateKey: 'output_cards' })).isCards).toBe(
-      true,
-    );
-    expect(readMessageMeta(JSON.stringify({ outputTemplateKey: 'output_text' })).isCards).toBe(
-      false,
-    );
+  it('defaults to text for an unknown or missing type', () => {
+    expect(readMessageMeta(JSON.stringify({ type: 'bogus' })).type).toBe('text');
+    expect(readMessageMeta(JSON.stringify({ type: 'question' })).type).toBe('question');
   });
 
   it('falls back to empty fields for malformed or missing input', () => {
     const empty = {
-      isCards: false,
+      type: 'text',
       sceneId: null,
       error: null,
     };
@@ -155,6 +151,23 @@ describe('sanitizeCardMarkdown', () => {
 
   it('collapses blank runs and trims the result', () => {
     expect(sanitizeCardMarkdown('\n\n## 一\n\n\n- 内容\n\n')).toBe('## 一\n\n- 内容');
+  });
+
+  it('strips fill-in hints from headings', () => {
+    const md =
+      '### 4.1 叙事功能原型（最多选 3 项）\n- 英雄：推动者\n' +
+      '### 4.2 内在动机原型（最多选 3 项）\n- 战士：征服\n' +
+      '- 核心关键词（参考勾选或改写，5–7 个）：\n  - 先画地图再走路';
+    expect(sanitizeCardMarkdown(md)).toBe(
+      '### 4.1 叙事功能原型\n- 英雄：推动者\n' +
+        '### 4.2 内在动机原型\n- 战士：征服\n' +
+        '- 核心关键词：\n  - 先画地图再走路',
+    );
+  });
+
+  it('keeps legit parenthetical headings untouched', () => {
+    const md = '## 简介（第一人称）\n正文';
+    expect(sanitizeCardMarkdown(md)).toBe('## 简介（第一人称）\n正文');
   });
 
   it('sanitizes AI card bodies during parsing', () => {

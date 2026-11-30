@@ -1,0 +1,172 @@
+/**
+ * @format
+ */
+
+import { streamChat, type ChatConfig, type ChatMessage } from '../src/lib/sse';
+
+const config: ChatConfig = {
+  base_url: 'https://example.test/v1',
+  api_key: 'k',
+  model: 'm',
+  temperature: 0.8,
+  max_tokens: 64,
+  extra_json: '{}',
+};
+const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+
+function frame(content: string): string {
+  return `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+}
+
+const DONE_FRAME = 'data: [DONE]\n\n';
+
+class MockXHR {
+  static last: MockXHR | null = null;
+  readyState = 0;
+  status = 0;
+  responseText = '';
+  timeout = 0;
+  onreadystatechange: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  ontimeout: (() => void) | null = null;
+  aborted = false;
+
+  constructor() {
+    MockXHR.last = this;
+  }
+  open() {}
+  setRequestHeader() {}
+  send() {}
+  abort() {
+    this.aborted = true;
+  }
+  emit(readyState: number, responseText: string, status = 200) {
+    this.readyState = readyState;
+    this.responseText = responseText;
+    this.status = status;
+    this.onreadystatechange?.();
+  }
+}
+
+function run(onDelta: (d: string) => void, onDone: () => void, onError: (e: Error) => void) {
+  return streamChat({ config, messages, onDelta, onDone, onError });
+}
+
+describe('streamChat SSE parsing', () => {
+  const original = (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+
+  beforeEach(() => {
+    (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = MockXHR;
+    MockXHR.last = null;
+  });
+
+  afterEach(() => {
+    (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = original;
+  });
+
+  it('assembles progressive chunks and finishes on [DONE]', () => {
+    const deltas: string[] = [];
+    let done = false;
+    run(
+      d => deltas.push(d),
+      () => {
+        done = true;
+      },
+      () => {},
+    );
+    const xhr = MockXHR.last!;
+    xhr.emit(3, frame('AB'));
+    xhr.emit(3, frame('AB') + frame('CD'));
+    xhr.emit(4, frame('AB') + frame('CD') + DONE_FRAME);
+    expect(deltas.join('')).toBe('ABCD');
+    expect(done).toBe(true);
+  });
+
+  it('recovers the full tail when only the final body is complete', () => {
+    // Simulates lossy incremental delivery: nothing streamed incrementally, the
+    // full body only shows up at readyState DONE.
+    const deltas: string[] = [];
+    let done = false;
+    run(
+      d => deltas.push(d),
+      () => {
+        done = true;
+      },
+      () => {},
+    );
+    const xhr = MockXHR.last!;
+    const body = frame('{"type":"question",') + frame('"topic":"x"}') + DONE_FRAME;
+    xhr.emit(4, body);
+    expect(deltas.join('')).toBe('{"type":"question","topic":"x"}');
+    expect(done).toBe(true);
+  });
+
+  it('recovers a dropped tail even if incremental stopped mid-JSON', () => {
+    const deltas: string[] = [];
+    let done = false;
+    run(
+      d => deltas.push(d),
+      () => {
+        done = true;
+      },
+      () => {},
+    );
+    const xhr = MockXHR.last!;
+    const full = frame('"这本书主要') + frame('面向的目标读者群体"}') + DONE_FRAME;
+    // Incremental only delivered the first frame's partial text.
+    xhr.emit(3, frame('"这本书主要'));
+    xhr.emit(4, full);
+    expect(deltas.join('')).toBe('"这本书主要面向的目标读者群体"}');
+    expect(done).toBe(true);
+  });
+
+  it('errors on an HTTP failure status', () => {
+    let error: Error | null = null;
+    run(
+      () => {},
+      () => {},
+      e => {
+        error = e;
+      },
+    );
+    const xhr = MockXHR.last!;
+    xhr.emit(4, 'nope', 500);
+    expect(error).toBeTruthy();
+    expect((error as unknown as Error).message).toContain('HTTP 500');
+  });
+
+  it('surfaces the provider error message on 429', () => {
+    let error: Error | null = null;
+    run(
+      () => {},
+      () => {},
+      e => {
+        error = e;
+      },
+    );
+    const xhr = MockXHR.last!;
+    const body = JSON.stringify({
+      error: { code: '', message: '您已达到免费用户的 API 速率限制。', type: 'AgnesAI_error' },
+    });
+    xhr.emit(4, body, 429);
+    expect(error).toBeTruthy();
+    const message = (error as unknown as Error).message;
+    expect(message).toContain('HTTP 429');
+    expect(message).toContain('速率限制');
+  });
+
+  it('errors when the stream closes with no content and no [DONE]', () => {
+    let error: Error | null = null;
+    run(
+      () => {},
+      () => {},
+      e => {
+        error = e;
+      },
+    );
+    const xhr = MockXHR.last!;
+    xhr.emit(4, '');
+    expect(error).toBeTruthy();
+  });
+});
+

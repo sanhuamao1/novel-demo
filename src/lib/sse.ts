@@ -1,4 +1,3 @@
-import EventSource from 'react-native-sse';
 import type { AiConfigRow } from '../db/types';
 import {
   bodyFor,
@@ -49,7 +48,71 @@ export function isConnectionError(error: unknown): boolean {
   return error instanceof Error && (error as StreamError).reason === 'connection';
 }
 
-/** Streams an OpenAI-compatible chat completion; returns an idempotent abort. */
+/** Extract `choices[0].delta.content` from one SSE `data:` payload. */
+function contentFromData(data: string): string | null {
+  try {
+    const payload = JSON.parse(data) as { choices?: { delta?: { content?: unknown } }[] };
+    const content = payload?.choices?.[0]?.delta?.content;
+    return typeof content === 'string' ? content : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extract a human message from an API error body, if present. */
+function errorMessageFromBody(body: string): string | null {
+  const text = (body ?? '').trim();
+  if (!text) {
+    return null;
+  }
+  try {
+    const data = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown };
+    if (data && typeof data === 'object') {
+      if (typeof data.error === 'string' && data.error.trim()) {
+        return data.error.trim();
+      }
+      if (data.error && typeof data.error === 'object' && typeof data.error.message === 'string') {
+        return data.error.message.trim();
+      }
+      if (typeof data.message === 'string' && data.message.trim()) {
+        return data.message.trim();
+      }
+    }
+  } catch {
+    // not JSON — fall through
+  }
+  return null;
+}
+
+/**
+ * Rebuild the full assistant text from an entire SSE body. Used at stream end so
+ * a dropped tail in incremental delivery is recovered from the raw response.
+ */
+function recoverFullContent(text: string): string {
+  let out = '';
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) {
+      continue;
+    }
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') {
+      continue;
+    }
+    const content = contentFromData(data);
+    if (content) {
+      out += content;
+    }
+  }
+  return out;
+}
+
+/**
+ * Streams an OpenAI-compatible chat completion over XHR, parsing SSE frames
+ * ourselves. On completion the full response body is re-parsed so the final
+ * content is always complete (the incremental chunks are only for live UX).
+ * Returns an idempotent abort.
+ */
 export function streamChat({
   config,
   messages,
@@ -60,7 +123,12 @@ export function streamChat({
   let finished = false;
   let firstTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  let es: EventSource | null = null;
+  let xhr: XMLHttpRequest | null = null;
+
+  let processed = 0; // chars of responseText already pulled
+  let pending = ''; // unconsumed text (may hold a partial event)
+  let emitted = ''; // content already delivered via onDelta
+  let sawDone = false;
 
   const clearTimers = () => {
     if (firstTimer) {
@@ -73,21 +141,17 @@ export function streamChat({
     }
   };
 
-  const close = () => {
-    try {
-      es?.close();
-    } catch {
-      // ignore
-    }
-  };
-
-  const finish = () => {
+  const finish = (): boolean => {
     if (finished) {
       return false;
     }
     finished = true;
     clearTimers();
-    close();
+    try {
+      xhr?.abort();
+    } catch {
+      // ignore
+    }
     return true;
   };
 
@@ -101,75 +165,152 @@ export function streamChat({
     if (idleTimer) {
       clearTimeout(idleTimer);
     }
-    idleTimer = setTimeout(
-      () => fail(makeError('AI 响应超时', 'timeout')),
-      IDLE_TIMEOUT,
-    );
+    idleTimer = setTimeout(() => fail(makeError('AI 响应超时', 'timeout')), IDLE_TIMEOUT);
   };
 
-  let source: EventSource;
-  try {
-    source = new EventSource(endpointFor(config), {
-      method: 'POST',
-      headers: headersFor(config),
-      body: bodyFor(config, messages, true),
-      pollingInterval: 0,
-      timeout: 0,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '无法建立连接';
-    throw makeError(`AI 请求失败：${message}`, 'connection');
+  const emitDelta = (delta: string) => {
+    if (delta.length === 0) {
+      return;
+    }
+    if (firstTimer) {
+      clearTimeout(firstTimer);
+      firstTimer = null;
+    }
+    resetIdle();
+    emitted += delta;
+    onDelta(delta);
+  };
+
+  const handleData = (data: string) => {
+    const trimmed = data.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (trimmed === '[DONE]') {
+      sawDone = true;
+      return;
+    }
+    const content = contentFromData(trimmed);
+    if (content) {
+      emitDelta(content);
+    }
+  };
+
+  // Consume every complete SSE event (`...\n\n`) currently in `pending`.
+  const drain = () => {
+    let index = pending.indexOf('\n\n');
+    while (index !== -1 && !sawDone) {
+      const block = pending.slice(0, index);
+      pending = pending.slice(index + 2);
+      const dataLines: string[] = [];
+      for (const line of block.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data:')) {
+          dataLines.push(trimmed.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length > 0) {
+        handleData(dataLines.join('\n'));
+      }
+      index = pending.indexOf('\n\n');
+    }
+  };
+
+  // Pull any newly received response text and process complete events.
+  const pull = () => {
+    if (finished || !xhr) {
+      return;
+    }
+    const text = xhr.responseText ?? '';
+    if (text.length > processed) {
+      pending += text.slice(processed);
+      processed = text.length;
+      drain();
+    }
+    if (sawDone) {
+      finishTail();
+    }
+  };
+
+  // Append any trailing partial event, then recover the full text from the raw
+  // body so a dropped tail is never lost.
+  const finishTail = () => {
+    const trailing = pending.trim();
+    pending = '';
+    if (trailing && !sawDone) {
+      const dataLines: string[] = [];
+      for (const line of trailing.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data:')) {
+          dataLines.push(trimmed.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length > 0) {
+        handleData(dataLines.join('\n'));
+      }
+    }
+    const full = recoverFullContent(xhr?.responseText ?? '');
+    if (full.length > emitted.length && full.startsWith(emitted)) {
+      const tail = full.slice(emitted.length);
+      emitted = full;
+      onDelta(tail);
+    }
+    if (finish()) {
+      onDone();
+    }
+  };
+
+  xhr = new XMLHttpRequest();
+  xhr.open('POST', endpointFor(config), true);
+  const headers = headersFor(config);
+  xhr.setRequestHeader('Accept', 'text/event-stream');
+  for (const [key, value] of Object.entries(headers)) {
+    xhr.setRequestHeader(key, value);
   }
-  es = source;
+  xhr.timeout = 0;
 
-  firstTimer = setTimeout(
-    () => fail(makeError('AI 响应超时', 'timeout')),
-    FIRST_TOKEN_TIMEOUT,
-  );
-
-  source.addEventListener('message', event => {
-    if (finished) {
+  xhr.onreadystatechange = () => {
+    if (finished || !xhr) {
       return;
     }
-    if (event.data === '[DONE]') {
-      if (finish()) {
-        onDone();
+    const status = xhr.status;
+    const httpError = status !== 0 && (status < 200 || status >= 400);
+    if (xhr.readyState >= 2 && httpError) {
+      // Surface the provider's own message (e.g. rate-limit / quota) when present.
+      const detail = errorMessageFromBody(xhr.responseText ?? '');
+      fail(
+        makeError(
+          detail ? `AI 请求失败（HTTP ${status}）：${detail}` : `AI 请求失败（HTTP ${status}）`,
+          'connection',
+          status,
+        ),
+      );
+      return;
+    }
+    if (xhr.readyState >= 3) {
+      pull();
+    }
+    if (xhr.readyState === 4 && !finished) {
+      if (emitted.length > 0 || sawDone) {
+        finishTail();
+      } else {
+        const detail = errorMessageFromBody(xhr.responseText ?? '');
+        fail(makeError(detail ? `AI 未返回内容：${detail}` : 'AI 连接中断，未收到内容', 'connection'));
       }
-      return;
     }
-    let delta: unknown;
-    try {
-      const payload = JSON.parse(event.data ?? '') as {
-        choices?: { delta?: { content?: unknown } }[];
-      };
-      delta = payload?.choices?.[0]?.delta?.content;
-    } catch {
-      return;
-    }
-    if (typeof delta === 'string' && delta.length > 0) {
-      if (firstTimer) {
-        clearTimeout(firstTimer);
-        firstTimer = null;
-      }
-      resetIdle();
-      onDelta(delta);
-    }
-  });
+  };
 
-  source.addEventListener('error', event => {
-    if (finished) {
-      return;
-    }
-    const status = 'xhrStatus' in event ? event.xhrStatus : undefined;
-    const detail = 'message' in event && event.message ? `：${event.message}` : '';
-    fail(
-      makeError(
-        `AI 请求失败${status ? `（HTTP ${status}）` : ''}${detail}`,
-        'connection',
-        status,
-      ),
-    );
-  });
+  xhr.onerror = () => fail(makeError('AI 请求失败：网络错误', 'connection'));
+  xhr.ontimeout = () => fail(makeError('AI 响应超时', 'timeout'));
+
+  try {
+    xhr.send(bodyFor(config, messages, true));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : '无法建立连接';
+    throw makeError(`AI 请求失败：${detail}`, 'connection');
+  }
+
+  firstTimer = setTimeout(() => fail(makeError('AI 响应超时', 'timeout')), FIRST_TOKEN_TIMEOUT);
 
   return () => {
     finish();

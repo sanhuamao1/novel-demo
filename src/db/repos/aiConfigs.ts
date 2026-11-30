@@ -1,6 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { serializeModels, type ProviderKey } from '../../lib/aiProviders';
+import { parseModels, serializeModels, type ProviderKey } from '../../lib/aiProviders';
 import { nextSort, now, queryAll, queryOne } from '../sql';
 import type { AiConfigRow } from '../types';
 
@@ -35,6 +35,12 @@ export async function getFirstConfig(db: DB): Promise<AiConfigRow | null> {
     db,
     'SELECT * FROM ai_configs ORDER BY sort ASC, created_at ASC LIMIT 1',
   );
+}
+
+/** True when at least one provider has a usable model configured. */
+export async function isAiConfigured(db: DB): Promise<boolean> {
+  const configs = await listConfigs(db);
+  return configs.some(config => parseModels(config.models_json).length > 0);
 }
 
 export async function createConfig(db: DB, input: AiConfigInput): Promise<AiConfigRow> {

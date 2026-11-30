@@ -108,13 +108,14 @@ export async function createBookWithPresets(
         `INSERT INTO scenes
            (id, book_id, name, icon, role, system_prompt, scene_model_json,
             context_json, is_builtin, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, '{}', ?, 1, ?, ?, ?)`,
+         VALUES (?, ?, ?, '', ?, ?, ?, ?, 1, ?, ?, ?)`,
         [
           sceneId,
           bookId,
           s.name,
           s.role,
           s.systemPrompt,
+          JSON.stringify(s.sceneModel ?? {}),
           JSON.stringify(s.contexts ?? []),
           i,
           ts,
@@ -145,6 +146,3 @@ export async function createBookWithPresets(
 
   return bookId;
 }
-
-/** Skeleton template ids used by card editing in M2/M3 — re-exported for reuse. */
-export const SKELETON_TEMPLATE_IDS = SKELETONS.map(s => presetTemplateId(s.key));

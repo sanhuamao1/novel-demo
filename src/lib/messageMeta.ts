@@ -1,14 +1,16 @@
 /** Helpers for reading the `ai_messages.meta_json` envelope. */
 
+import type { ReplyType } from './reply';
+
 export type MessageMeta = {
-  /** True when the scene's bound output template renders JSON cards. */
-  isCards: boolean;
+  /** Reply kind recorded when the message finished streaming. */
+  type: ReplyType;
   sceneId: string | null;
   error: string | null;
 };
 
 const EMPTY: MessageMeta = {
-  isCards: false,
+  type: 'text',
   sceneId: null,
   error: null,
 };
@@ -17,7 +19,7 @@ function asField(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
-/** Safely parse `meta_json`; malformed / missing input yields an empty meta. */
+/** Safely parse `meta_json`; malformed / missing input yields empty fields. */
 export function readMessageMeta(raw: string | null | undefined): MessageMeta {
   if (!raw) {
     return EMPTY;
@@ -32,13 +34,10 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
     return EMPTY;
   }
   const source = parsed as Record<string, unknown>;
-  // `isCards` is the current field; older rows stored `outputTemplateKey`.
-  const isCards =
-    typeof source.isCards === 'boolean'
-      ? source.isCards
-      : source.outputTemplateKey === 'output_cards';
+  const type =
+    source.type === 'cards' || source.type === 'question' ? source.type : 'text';
   return {
-    isCards,
+    type,
     sceneId: asField(source.sceneId),
     error: asField(source.error),
   };

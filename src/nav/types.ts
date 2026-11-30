@@ -2,6 +2,15 @@ export type RootStackParamList = {
   Shelf: undefined;
   Main: undefined;
   BookForm: undefined;
+  BookIdea: { sessionId?: string } | undefined;
+  Blueprint: { messageId: string };
+  // Debug/config screens reachable from the shelf (same components as Settings).
+  AiConfigList: undefined;
+  AiConfigEdit: { configId?: string };
+  SceneList: undefined;
+  SceneEdit: { sceneId?: string } | undefined;
+  TemplateList: undefined;
+  TemplateEdit: { templateId?: string };
 };
 
 export type TabParamList = {
@@ -32,7 +41,7 @@ export type LoreStackParamList = {
 export type SettingsStackParamList = {
   SettingsHome: undefined;
   TemplateList: undefined;
-  TemplateEdit: { templateId?: string; kind?: 'skeleton' | 'output' };
+  TemplateEdit: { templateId?: string };
   SceneList: undefined;
   SceneEdit: { sceneId?: string } | undefined;
   AiConfigList: undefined;

@@ -58,6 +58,7 @@ import {
 import { adoptCards, type ConflictPolicy } from '../../lib/adoptCards';
 import type { AdoptEntry } from '../../components/CardReply';
 import { chooseModel, parseSceneModel } from '../../lib/sceneModel';
+import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
@@ -165,7 +166,6 @@ export function AiTabScreen() {
     await loadMeta();
     setLoading(false);
     stickToBottomRef.current = true;
-    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
     if (presetSceneId) {
       navigation.setParams({ sceneId: undefined });
     }
@@ -220,12 +220,14 @@ export function AiTabScreen() {
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
       }
       if (delta.status !== 'streaming') {
+        // Reload from DB so the final `meta_json` (type / error) takes effect.
         getDb()
-          .then(db => getSession(db, sessionId))
-          .then(row => {
+          .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
+          .then(([row, rows]) => {
             if (row) {
               setSession(row);
             }
+            setMessages(rows);
           })
           .catch(error => console.log('[Moxia] refresh session failed', error));
       }
@@ -281,34 +283,63 @@ export function AiTabScreen() {
     }
   }, [session]);
 
-  const handleSend = useCallback(async () => {
-    if (!session || !bookId) {
-      return;
-    }
-    const text = input.trim();
-    if (!text || streaming) {
-      return;
-    }
-    try {
-      await send(session, text);
-      setInput('');
-      const db = await getDb();
-      const [rows, row] = await Promise.all([
-        listMessages(db, session.id),
-        getSession(db, session.id),
-      ]);
-      setMessages(rows);
-      if (row) {
-        setSession(row);
+  const submitText = useCallback(
+    async (raw: string) => {
+      if (!session || !bookId) {
+        return;
       }
-      requestAnimationFrame(() => {
-        stickToBottomRef.current = true;
-        listRef.current?.scrollToEnd({ animated: true });
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '请稍后重试。');
+      const text = raw.trim();
+      if (!text || streaming) {
+        return;
+      }
+      try {
+        await send(session, text);
+        const db = await getDb();
+        const [rows, row] = await Promise.all([
+          listMessages(db, session.id),
+          getSession(db, session.id),
+        ]);
+        setMessages(rows);
+        if (row) {
+          setSession(row);
+        }
+        requestAnimationFrame(() => {
+          stickToBottomRef.current = true;
+          listRef.current?.scrollToEnd({ animated: true });
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '请稍后重试。');
+      }
+    },
+    [session, bookId, streaming, toast],
+  );
+
+  const handleSend = useCallback(async () => {
+    const text = input.trim();
+    if (!text) {
+      return;
     }
-  }, [session, bookId, input, streaming, toast]);
+    setInput('');
+    await submitText(text);
+  }, [input, submitText]);
+
+  const handleAnswerQuestion = useCallback(
+    (question: ReplyQuestion, payload: Parameters<typeof formatAnswer>[1]) => {
+      submitText(formatAnswer(question, payload)).catch(error =>
+        console.log('[Moxia] answer question failed', error),
+      );
+    },
+    [submitText],
+  );
+
+  const handleRerollQuestion = useCallback(
+    (question: ReplyQuestion) => {
+      submitText(`换个方向，重新给「${question.topic}」这题的选项`).catch(error =>
+        console.log('[Moxia] reroll question failed', error),
+      );
+    },
+    [submitText],
+  );
 
   const handleStop = useCallback(() => {
     if (session) {
@@ -328,8 +359,12 @@ export function AiTabScreen() {
       setMessages(rows);
       setStreaming(false);
       setInput('');
+      stickToBottomRef.current = true;
       await setUnread(db, target.id, 0);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      requestAnimationFrame(() => {
+        listRef.current?.scrollToEnd({ animated: false });
+        inputRef.current?.focus();
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '请稍后重试。');
     }
@@ -347,11 +382,9 @@ export function AiTabScreen() {
       setSession(target);
       setMessages(rows);
       setStreaming(false);
+      stickToBottomRef.current = true;
       await setUnread(db, target.id, 0);
-      requestAnimationFrame(() => {
-        stickToBottomRef.current = true;
-        listRef.current?.scrollToEnd({ animated: false });
-      });
+      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
     } catch (error) {
       console.log('[Moxia] select session failed', error);
     }
@@ -429,7 +462,6 @@ export function AiTabScreen() {
   const sceneRoots: CascadeRoot[] = useMemo(() => {
     const currentSceneId = session?.scene_id ?? null;
     const cardScenes = scenes.filter(scene => scene.role === 'card');
-    const ideaScene = scenes.find(scene => scene.role === 'idea') ?? null;
 
     const selectScene = (sceneId: string | null) => {
       handleSceneSelect(sceneId).catch(error =>
@@ -456,15 +488,6 @@ export function AiTabScreen() {
           active: currentSceneId === scene.id,
           onPress: () => selectScene(scene.id),
         })),
-      });
-    }
-
-    if (ideaScene) {
-      roots.push({
-        key: 'idea',
-        label: '灵感起书',
-        active: currentSceneId === ideaScene.id,
-        onPress: () => selectScene(ideaScene.id),
       });
     }
 
@@ -595,8 +618,15 @@ export function AiTabScreen() {
     [],
   );
 
+  const handleContentSizeChange = useCallback(() => {
+    // Fires after layout, so this reliably lands at the bottom on first show.
+    if (stickToBottomRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
   const renderMessage = useCallback(
-    ({ item }: { item: AiMessageRow }) => {
+    ({ item, index }: { item: AiMessageRow; index: number }) => {
       return (
         <MessageBubble
           role={item.role}
@@ -611,10 +641,24 @@ export function AiTabScreen() {
               console.log('[Moxia] adopt cards failed', error),
             );
           }}
+          questionAnswered={questionAnswered(messages, index)}
+          questionAnswerText={messages
+            .slice(index + 1)
+            .find(message => message.role === 'user')?.content}
+          onAnswerQuestion={handleAnswerQuestion}
+          onReroll={handleRerollQuestion}
         />
       );
     },
-    [itemNameById, categories, adoptedMessageIds, handleAdoptCards],
+    [
+      itemNameById,
+      categories,
+      adoptedMessageIds,
+      handleAdoptCards,
+      messages,
+      handleAnswerQuestion,
+      handleRerollQuestion,
+    ],
   );
 
   return (
@@ -658,6 +702,7 @@ export function AiTabScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
             onScroll={handleListScroll}
+            onContentSizeChange={handleContentSizeChange}
             scrollEventThrottle={16}
           />
         )}

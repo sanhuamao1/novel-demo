@@ -31,7 +31,9 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Props = {
   visible: boolean;
+  /** `null` = global scope (book-idea history). */
   bookId: string | null;
+  scope?: 'book' | 'global';
   sceneNames: Map<string, string>;
   activeSessionId: string | null;
   onSelect: (session: AiSessionRow) => void;
@@ -45,6 +47,7 @@ type Anchor = { x: number; y: number; w: number; h: number };
 export function SessionSwitcherSheet({
   visible,
   bookId,
+  scope = 'book',
   sceneNames,
   activeSessionId,
   onSelect,
@@ -82,13 +85,13 @@ export function SessionSwitcherSheet({
   }, [visible]);
 
   const load = useCallback(async () => {
-    if (!bookId) {
+    if (scope === 'book' && !bookId) {
       setSessions([]);
       return;
     }
     const db = await getDb();
     setSessions(await listSessions(db, bookId));
-  }, [bookId]);
+  }, [bookId, scope]);
 
   useEffect(() => {
     if (!visible) {
@@ -185,7 +188,7 @@ export function SessionSwitcherSheet({
     : [];
 
   const renderItem = ({ item }: { item: AiSessionRow }) => {
-    const sceneName = sceneNames.get(item.scene_id ?? '') ?? '对话';
+    const sceneName = sceneNames.get(item.scene_id ?? '') ?? (scope === 'global' ? '起书' : '对话');
     const active = item.id === activeSessionId;
     return (
       <Pressable
@@ -235,11 +238,11 @@ export function SessionSwitcherSheet({
             onPress={() => {}}>
             <View style={styles.handle} />
             <View style={styles.headerRow}>
-              <Text style={styles.sheetTitle}>会话</Text>
+              <Text style={styles.sheetTitle}>{scope === 'global' ? '起书历史' : '会话'}</Text>
               <SearchInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="搜索会话"
+                placeholder={scope === 'global' ? '搜索记录' : '搜索会话'}
                 autoCorrect={false}
                 style={styles.search}
               />
@@ -252,7 +255,9 @@ export function SessionSwitcherSheet({
                 <ActivityIndicator color={colors.accent} />
               </View>
             ) : filtered.length === 0 ? (
-              <Text style={styles.empty}>还没有已发消息的会话</Text>
+              <Text style={styles.empty}>
+                {scope === 'global' ? '还没有起书记录' : '还没有已发消息的会话'}
+              </Text>
             ) : (
               <FlatList
                 data={filtered}

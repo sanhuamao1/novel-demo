@@ -64,7 +64,7 @@ export type LoreItemRow = {
   updated_at: number;
 };
 
-export type TemplateKind = 'skeleton' | 'output';
+export type TemplateKind = 'skeleton';
 
 export type MdTemplateRow = {
   id: string;

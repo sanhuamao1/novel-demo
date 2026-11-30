@@ -1,7 +1,15 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
+import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
+import { SceneEditScreen } from '../features/settings/SceneEditScreen';
+import { SceneListScreen } from '../features/settings/SceneListScreen';
 import { BookFormScreen } from '../features/shelf/BookFormScreen';
+import { BookIdeaScreen } from '../features/shelf/BookIdeaScreen';
+import { BlueprintPreviewScreen } from '../features/shelf/BlueprintPreviewScreen';
 import { ShelfScreen } from '../features/shelf/ShelfScreen';
+import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
+import { TemplateListScreen } from '../features/templates/TemplateListScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
 import { MainTabs } from './MainTabs';
@@ -29,6 +37,14 @@ export function RootNavigator() {
       <Stack.Screen name="Shelf" component={ShelfScreen} />
       <Stack.Screen name="Main" component={MainTabs} />
       <Stack.Screen name="BookForm" component={BookFormScreen} />
+      <Stack.Screen name="BookIdea" component={BookIdeaScreen} />
+      <Stack.Screen name="Blueprint" component={BlueprintPreviewScreen} />
+      <Stack.Screen name="AiConfigList" component={AiConfigListScreen} />
+      <Stack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
+      <Stack.Screen name="SceneList" component={SceneListScreen} />
+      <Stack.Screen name="SceneEdit" component={SceneEditScreen} />
+      <Stack.Screen name="TemplateList" component={TemplateListScreen} />
+      <Stack.Screen name="TemplateEdit" component={TemplateEditScreen} />
     </Stack.Navigator>
   );
 }

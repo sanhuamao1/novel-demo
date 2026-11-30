@@ -1,6 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { nextSort, now, queryAll, run } from '../sql';
+import { nextSort, now, queryAll, queryOne, run } from '../sql';
 import type { AiMessageRole, AiMessageRow, AiMessageStatus } from '../types';
 
 export type CreateMessageInput = {
@@ -18,6 +18,10 @@ export async function listMessages(db: DB, sessionId: string): Promise<AiMessage
     'SELECT * FROM ai_messages WHERE session_id = ? ORDER BY sort ASC, created_at ASC',
     [sessionId],
   );
+}
+
+export async function getMessage(db: DB, id: string): Promise<AiMessageRow | null> {
+  return queryOne<AiMessageRow>(db, 'SELECT * FROM ai_messages WHERE id = ?', [id]);
 }
 
 export async function createMessage(

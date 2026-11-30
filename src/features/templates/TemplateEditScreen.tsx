@@ -49,13 +49,10 @@ export function TemplateEditScreen() {
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { templateId, kind } = route.params;
+  const { templateId } = route.params ?? {};
   const isNew = !templateId;
 
-  const defaultName = useMemo(
-    () => (kind === 'output' ? '新建输出模板' : '新建骨架'),
-    [kind],
-  );
+  const defaultName = '新建骨架';
 
   const [template, setTemplate] = useState<MdTemplateRow | null>(null);
   const [name, setName] = useState(defaultName);
@@ -116,7 +113,7 @@ export function TemplateEditScreen() {
     if (isNew) {
       await createTemplate(db, {
         name: trimmedName,
-        kind: kind ?? 'skeleton',
+        kind: 'skeleton',
         content: contentRef.current,
       });
     } else if (template) {
@@ -127,7 +124,7 @@ export function TemplateEditScreen() {
       });
     }
     originalRef.current = { name: trimmedName, content: contentRef.current };
-  }, [isNew, kind, template]);
+  }, [isNew, template]);
 
   const save = useCallback(async () => {
     if (saving) {

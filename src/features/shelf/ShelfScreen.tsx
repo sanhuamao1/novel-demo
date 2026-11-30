@@ -19,8 +19,10 @@ import { PromptDialog } from '../../components/PromptDialog';
 import { useToast } from '../../components/Toast';
 import { AiIcon } from '../../nav/TabIcons';
 import { getDb } from '../../db/db';
+import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { deleteBook, listBooks, renameBook } from '../../db/repos/books';
 import type { BookWithStats } from '../../db/types';
+import { SessionSwitcherSheet } from '../ai/SessionSwitcherSheet';
 import { BOOK_STATUS_LABEL, formatWordCount } from '../../lib/format';
 import { relativeTime } from '../../lib/time';
 import type { RootStackParamList } from '../../nav/types';
@@ -30,6 +32,8 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<RootStackParamList, 'Shelf'>;
 
 const COVER_COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#ef4444'];
+
+const EMPTY_SCENE_NAMES: Map<string, string> = new Map();
 
 /** Simple plus glyph for the empty-shelf "手动新建" card. */
 function PlusGlyph({ color, size = 20 }: { color: string; size?: number }) {
@@ -62,8 +66,34 @@ export function ShelfScreen() {
   const [menuBook, setMenuBook] = useState<BookWithStats | null>(null);
   const [renaming, setRenaming] = useState<BookWithStats | null>(null);
   const [deleting, setDeleting] = useState<BookWithStats | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
 
   const cardWidth = (width - spacing.lg * 2 - spacing.md) / 2;
+
+  /** Route to AI config first when no provider/model is configured. */
+  const ensureAi = useCallback(async (): Promise<boolean> => {
+    const db = await getDb();
+    if (await isAiConfigured(db)) {
+      return true;
+    }
+    toast.info('请先配置一个 AI 模型。');
+    navigation.navigate('AiConfigList');
+    return false;
+  }, [navigation, toast]);
+
+  const openBookIdea = useCallback(async () => {
+    if (await ensureAi()) {
+      navigation.navigate('BookIdea');
+    }
+  }, [ensureAi, navigation]);
+
+  const debugItems: ActionSheetItem[] = [
+    { label: '起书历史', onPress: () => setHistoryOpen(true) },
+    { label: 'AI 配置', onPress: () => navigation.navigate('AiConfigList') },
+    { label: '场景编辑', onPress: () => navigation.navigate('SceneList') },
+    { label: '骨架模板', onPress: () => navigation.navigate('TemplateList') },
+  ];
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -153,26 +183,34 @@ export function ShelfScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.lg }]}>
       <View style={styles.header}>
         <Text style={styles.title}>书架</Text>
-        {books.length > 0 ? (
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="AI 起书"
-              style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-              <AiIcon color={colors.accent} size={20} />
-            </Pressable>
-            <Pressable
-              onPress={() => navigation.navigate('BookForm')}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="新建作品"
-              style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-              <PlusGlyph color={colors.accent} size={20} />
-            </Pressable>
-          </View>
-        ) : null}
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => {
+              openBookIdea().catch(error => console.log('[Moxia] open book idea failed', error));
+            }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="AI 起书"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+            <AiIcon color={colors.accent} size={20} />
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.navigate('BookForm')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="新建作品"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+            <PlusGlyph color={colors.accent} size={20} />
+          </Pressable>
+          <Pressable
+            onPress={() => setDebugOpen(true)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="更多"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+            <Text style={styles.moreGlyph}>⋯</Text>
+          </Pressable>
+        </View>
       </View>
 
       {loading ? (
@@ -195,7 +233,9 @@ export function ShelfScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
+            onPress={() => {
+              openBookIdea().catch(error => console.log('[Moxia] open book idea failed', error));
+            }}
             style={({ pressed }) => [styles.emptyCard, pressed && styles.cardPressed]}>
             <View style={[styles.emptyIconWrap, styles.emptyIconSecondary]}>
               <AiIcon color={colors.accent} size={18} />
@@ -224,6 +264,27 @@ export function ShelfScreen() {
         title={menuBook?.title}
         items={menuItems}
         onClose={() => setMenuBook(null)}
+      />
+
+      <ActionSheet
+        visible={debugOpen}
+        items={debugItems}
+        onClose={() => setDebugOpen(false)}
+      />
+
+      <SessionSwitcherSheet
+        visible={historyOpen}
+        bookId={null}
+        scope="global"
+        sceneNames={EMPTY_SCENE_NAMES}
+        activeSessionId={null}
+        onSelect={session => {
+          setHistoryOpen(false);
+          navigation.navigate('BookIdea', { sessionId: session.id });
+        }}
+        onChanged={() => {}}
+        onActiveDeleted={() => setHistoryOpen(false)}
+        onClose={() => setHistoryOpen(false)}
       />
 
       <PromptDialog
@@ -272,6 +333,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
+  },
+  moreGlyph: {
+    color: colors.textMuted,
+    fontSize: 22,
+    fontWeight: '800',
+    lineHeight: 24,
   },
   title: {
     color: colors.text,

@@ -104,9 +104,7 @@ export async function createTemplate(
 ): Promise<MdTemplateRow> {
   const id = makeId();
   const ts = now();
-  const name =
-    input.name.trim() ||
-    (input.kind === 'skeleton' ? '新建骨架' : '新建输出模板');
+  const name = input.name.trim() || '新建骨架';
   const content = input.content ?? '';
   const sort = await nextSort(db, 'md_templates', '1 = 1');
   await run(

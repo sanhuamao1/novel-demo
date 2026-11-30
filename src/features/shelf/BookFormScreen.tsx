@@ -9,6 +9,7 @@ import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
 import { AiIcon } from '../../nav/TabIcons';
 import { getDb } from '../../db/db';
+import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { createBookWithPresets } from '../../db/createBook';
 import type { BookStatus } from '../../db/types';
 import { BOOK_STATUS_LABEL, BOOK_STATUS_OPTIONS } from '../../lib/format';
@@ -28,6 +29,16 @@ export function BookFormScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   const canSubmit = title.trim().length > 0 && !submitting;
+
+  const openBookIdea = useCallback(async () => {
+    const db = await getDb();
+    if (!(await isAiConfigured(db))) {
+      toast.info('请先配置一个 AI 模型。');
+      navigation.navigate('AiConfigList');
+      return;
+    }
+    navigation.navigate('BookIdea');
+  }, [navigation, toast]);
 
   const handleCreate = useCallback(async () => {
     if (!canSubmit) {
@@ -53,7 +64,9 @@ export function BookFormScreen() {
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title}>新建作品</Text>
         <Pressable
-          onPress={() => toast.info('AI 帮我起书将在后续版本提供。')}
+          onPress={() => {
+            openBookIdea().catch(error => console.log('[Moxia] open book idea failed', error));
+          }}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="AI 起书">

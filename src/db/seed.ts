@@ -1,7 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import {
   GLOBAL_SCENES,
-  OUTPUT_TEMPLATES,
   SKELETONS,
   presetSceneId,
   presetTemplateId,
@@ -16,7 +15,7 @@ import {
 export async function seed(db: DB): Promise<void> {
   const ts = Date.now();
 
-  const templates = [...SKELETONS, ...OUTPUT_TEMPLATES];
+  const templates = SKELETONS;
   for (let i = 0; i < templates.length; i++) {
     const t = templates[i];
     const id = presetTemplateId(t.key);
@@ -34,12 +33,13 @@ export async function seed(db: DB): Promise<void> {
       `INSERT OR IGNORE INTO scenes
         (id, book_id, name, icon, role, system_prompt, scene_model_json,
          context_json, is_builtin, sort, created_at, updated_at)
-       VALUES (?, NULL, ?, '', ?, ?, '{}', ?, 1, ?, ?, ?)`,
+       VALUES (?, NULL, ?, '', ?, ?, ?, ?, 1, ?, ?, ?)`,
       [
         presetSceneId(s.key),
         s.name,
         s.role,
         s.systemPrompt,
+        JSON.stringify(s.sceneModel ?? {}),
         JSON.stringify(s.contexts ?? []),
         i,
         ts,
@@ -52,7 +52,6 @@ export async function seed(db: DB): Promise<void> {
 export const SEED_EXPECTED = {
   categories: 0,
   skeletons: SKELETONS.length,
-  outputs: OUTPUT_TEMPLATES.length,
-  templates: SKELETONS.length + OUTPUT_TEMPLATES.length,
+  templates: SKELETONS.length,
   scenes: GLOBAL_SCENES.length,
 };

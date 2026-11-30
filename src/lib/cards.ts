@@ -1,9 +1,9 @@
 /**
- * Cards payload parsing for the AI "cards" output format.
+ * Cards payload parsing for the AI `cards` reply type.
  *
- * The `## 输出要求` template for `output_cards` asks the model to return a
- * single JSON object `{ "items": [ ... ] }`. Only that shape is supported —
- * a single card must also live inside `items`.
+ * The model returns a single JSON object `{ "items": [ ... ] }` (wrapped in
+ * the unified reply protocol's `{ type: 'cards', items }`). Only that shape is
+ * supported — a single card must also live inside `items`.
  */
 
 export type ParsedCard = {
@@ -54,6 +54,19 @@ function isBlank(line: string): boolean {
   return line.trim().length === 0;
 }
 
+/** Parenthetical fill-in hints the model copies from skeletons. */
+const HINT_BODY = '选|勾选|参考|一句话|字数|必填|可多选|留空|可选';
+
+/** Strip hint parentheses at the end of a heading, e.g.「（最多选 3 项）」. */
+function stripHeadingHint(line: string): string {
+  return line.replace(new RegExp(`[（(][^）)]*(?:${HINT_BODY})[^）)]*[）)]\\s*$`), '').replace(/[ \t]+$/, '');
+}
+
+/** Strip hint parentheses sitting right before a colon, e.g.「关键词（5–7 个）：」. */
+function stripLabelHint(line: string): string {
+  return line.replace(new RegExp(`[（(][^）)]*(?:${HINT_BODY})[^）)]*[）)]\\s*(?=：)`), '');
+}
+
 /**
  * Last-resort cleanup for AI card bodies that copied the skeleton's menu:
  *   - drop lines with unfilled `{{...}}` placeholders
@@ -72,7 +85,8 @@ export function sanitizeCardMarkdown(md: string): string {
     if (boxes > 1) {
       continue;
     }
-    kept.push(boxes === 1 ? line.replace(/□/g, '').replace(/[ \t]+$/, '') : line);
+    const next = boxes === 1 ? line.replace(/□/g, '').replace(/[ \t]+$/, '') : line;
+    kept.push(stripLabelHint(isHeading(next) ? stripHeadingHint(next) : next).replace(/[ \t]+$/, ''));
   }
 
   const withoutEmptyHeadings: string[] = [];

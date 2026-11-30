@@ -159,7 +159,7 @@ describe('assembleSystem with 前置环境', () => {
         scene: { system_prompt: '摘要规则' },
         contexts: [{ label: '当前章 · 第一章', content: '章节正文' }],
         related: [{ kind: 'template', name: '骨架', content: '模板正文' }],
-        output: '只输出正文。',
+        protocol: '只输出正文。',
       }) ?? '';
 
     expect(out).toContain('## 前置环境');

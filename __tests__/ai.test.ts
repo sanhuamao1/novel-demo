@@ -108,21 +108,21 @@ describe('assembleSystem', () => {
     expect(text).toContain('````\n```\ncode\n```\n````');
   });
 
-  it('appends a single output requirement section from the bound template', () => {
+  it('appends a single output requirement section from the protocol', () => {
     const out =
       assembleSystem({
         scene: { system_prompt: '生成' },
-        output: '## 输出要求\n只输出正文。',
+        protocol: '只输出正文。',
       }) ?? '';
     expect(out).toContain('## 输出要求\n只输出正文。');
     expect(out.match(/## 输出要求/g)).toHaveLength(1);
   });
 
-  it('omits empty related content and output sections', () => {
+  it('omits empty related content and protocol sections', () => {
     const out = assembleSystem({
       scene: { system_prompt: '生成' },
       related: [],
-      output: '   ',
+      protocol: '   ',
     });
     expect(out).toBe('生成');
   });

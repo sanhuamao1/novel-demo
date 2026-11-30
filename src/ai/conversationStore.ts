@@ -27,7 +27,7 @@ import {
   type ExtraBody,
 } from '../lib/aiProviders';
 import { chooseModel, parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
-import { isCardsRole } from '../lib/sceneRole';
+import { isBrokenReply, parseReply } from '../lib/reply';
 import {
   chatOnce,
   isConnectionError,
@@ -129,9 +129,9 @@ export function applySceneModelOverrides(
   };
 }
 
-/** Reuse the book's empty session when possible, otherwise create a fresh one. */
+/** Reuse the empty session for a scope when possible, otherwise create one. */
 export async function openSession(
-  bookId: string,
+  bookId: string | null,
   presetSceneId: string | null = null,
 ): Promise<AiSessionRow> {
   const db = await getDb();
@@ -146,6 +146,7 @@ export async function openSession(
   return createSession(db, { bookId, sceneId: presetSceneId });
 }
 
+/** Append a user message and stream the assistant reply. */
 export async function send(session: AiSessionRow, input: string): Promise<void> {
   const text = input.trim();
   if (!text) {
@@ -172,8 +173,7 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
   }
 
   const baseMeta = {
-    // Card parsing follows the scene role (card/idea → cards, else text).
-    isCards: scene ? isCardsRole(scene.role) : false,
+    type: 'text' as const,
     sceneId: current.scene_id,
   };
 
@@ -207,6 +207,11 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
       continue;
     }
     if (message.role === 'system' || !message.content) {
+      continue;
+    }
+    // Drop truncated/broken JSON replies from earlier turns — feeding them back
+    // makes the model imitate the broken output and stop early.
+    if (message.role === 'assistant' && isBrokenReply(message.content)) {
       continue;
     }
     messages.push({ role: message.role, content: message.content });
@@ -254,17 +259,14 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     runtime.abort = null;
     runtimes.delete(current.id);
     try {
+      const replyType = parseReply(runtime.buffer).type;
+      const meta = {
+        ...baseMeta,
+        type: replyType,
+        ...(errorMessage ? { error: errorMessage } : {}),
+      };
       await updateContent(db, assistant.id, runtime.buffer);
-      if (errorMessage) {
-        await setStatus(
-          db,
-          assistant.id,
-          status,
-          JSON.stringify({ ...baseMeta, error: errorMessage }),
-        );
-      } else {
-        await setStatus(db, assistant.id, status);
-      }
+      await setStatus(db, assistant.id, status, JSON.stringify(meta));
       await touch(db, current.id, runtime.turnCount + 1);
     } catch (error) {
       console.log('[Moxia] finalize AI message failed', error);

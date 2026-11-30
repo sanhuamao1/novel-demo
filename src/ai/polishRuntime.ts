@@ -83,7 +83,7 @@ export function runPolish(args: PolishArgs): () => void {
       }
 
       const system = scene
-        ? await buildSystem(db, args.sceneId, await buildRuntimeContext(db, scene, args))
+        ? await buildSystem(db, args.sceneId, await buildRuntimeContext(db, scene, args), 'oneshot')
         : null;
       if (cancelled) {
         return;
