@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -10,6 +11,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookTitle } from '../../components/BookTitle';
+import { ChevronIcon } from '../../components/CopyIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
@@ -26,16 +28,19 @@ type RootNav = NativeStackNavigationProp<RootStackParamList>;
 type GridItem = {
   key: string;
   label: string;
-  /** Accent number shown inline next to the label (lore-tile style). */
+  /** Accent number shown inline next to the label. */
   count?: string;
-  /** Muted secondary line (e.g. the current book title). */
-  sub?: string;
   icon: SettingIconName;
   danger?: boolean;
   onPress: () => void;
 };
 
-const COLUMNS = 4;
+type Section = {
+  title: string;
+  items: GridItem[];
+};
+
+const COLUMNS = 2;
 
 export function SettingsHomeScreen() {
   const insets = useSafeAreaInsets();
@@ -76,101 +81,114 @@ export function SettingsHomeScreen() {
 
   const itemWidth = (width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
 
-  const items: GridItem[] = [
+  const sections: Section[] = [
     {
-      key: 'shelf',
-      label: '书架',
-      icon: 'book',
-      onPress: () => rootNavigation.navigate('Shelf'),
+      title: '写作资源',
+      items: [
+        {
+          key: 'scenes',
+          label: '场景',
+          count: `${sceneCount}`,
+          icon: 'scene',
+          onPress: () => navigation.navigate('SceneList'),
+        },
+        {
+          key: 'templates',
+          label: '模板',
+          count: `${templateCount}`,
+          icon: 'template',
+          onPress: () => navigation.navigate('TemplateList'),
+        },
+        {
+          key: 'ai',
+          label: 'AI',
+          count: `${configCount}`,
+          icon: 'ai',
+          onPress: () => navigation.navigate('AiConfigList'),
+        },
+      ],
     },
     {
-      key: 'scenes',
-      label: '场景',
-      count: `${sceneCount}`,
-      icon: 'scene',
-      onPress: () => navigation.navigate('SceneList'),
-    },
-    {
-      key: 'templates',
-      label: '模板',
-      count: `${templateCount}`,
-      icon: 'template',
-      onPress: () => navigation.navigate('TemplateList'),
-    },
-    {
-      key: 'ai',
-      label: 'AI',
-      count: `${configCount}`,
-      icon: 'ai',
-      onPress: () => navigation.navigate('AiConfigList'),
-    },
-    {
-      key: 'versions',
-      label: '版本',
-      icon: 'version',
-      onPress: () => comingSoon('版本管理'),
-    },
-    {
-      key: 'export',
-      label: '导出',
-      icon: 'export',
-      onPress: () => comingSoon('导出'),
-    },
-    {
-      key: 'import',
-      label: '导入',
-      icon: 'import',
-      onPress: () => comingSoon('导入'),
-    },
-    {
-      key: 'delete',
-      label: '删除',
-      icon: 'delete',
-      danger: true,
-      onPress: () => comingSoon('删除本书'),
-    },
-    {
-      key: 'about',
-      label: '关于',
-      icon: 'info',
-      onPress: () => comingSoon('关于'),
+      title: '书籍与数据',
+      items: [
+        {
+          key: 'export',
+          label: '导出',
+          icon: 'export',
+          onPress: () => comingSoon('导出'),
+        },
+        {
+          key: 'import',
+          label: '导入',
+          icon: 'import',
+          onPress: () => comingSoon('导入'),
+        },
+      ],
     },
   ];
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
-        <BookTitle />
+        <Pressable
+          onPress={() => rootNavigation.navigate('Shelf')}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="切换作品"
+          style={({ pressed }) => [styles.titleRow, pressed && styles.titleRowPressed]}>
+          <BookTitle style={styles.title} />
+          <ChevronIcon color={colors.textMuted} size={18} open={true} />
+        </Pressable>
+        <View style={styles.headerSpacer} />
+        <Pressable
+          onPress={() => comingSoon('关于')}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="关于">
+          <SettingIcon name="info" size={22} color={colors.textMuted} />
+        </Pressable>
       </View>
-      <View style={styles.grid}>
-        {items.map(item => (
-          <Pressable
-            key={item.key}
-            onPress={item.onPress}
-            style={({ pressed }) => [
-              styles.tile,
-              { width: itemWidth, height: itemWidth },
-              pressed && styles.tilePressed,
-            ]}>
-            <SettingIcon
-              name={item.icon}
-              size={26}
-              color={item.danger ? colors.danger : colors.accent}
-            />
-            <View style={styles.tileMeta}>
-              <Text style={styles.tileName} numberOfLines={1}>
-                {item.label}
-              </Text>
-              {item.count ? <Text style={styles.tileCount}>{item.count}</Text> : null}
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.xl }}
+        showsVerticalScrollIndicator={false}>
+        {sections.map(section => (
+          <View key={section.title} style={styles.section}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <View style={styles.grid}>
+              {section.items.map(item => (
+                <Pressable
+                  key={item.key}
+                  onPress={item.onPress}
+                  style={({ pressed }) => [
+                    styles.item,
+                    { width: itemWidth },
+                    pressed && styles.itemPressed,
+                  ]}>
+                  <View
+                    style={[
+                      styles.itemIconWrap,
+                      item.danger ? styles.itemIconWrapDanger : styles.itemIconWrapPrimary,
+                    ]}>
+                    <SettingIcon
+                      name={item.icon}
+                      size={18}
+                      color={item.danger ? colors.danger : colors.accent}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.itemName, item.danger && styles.itemDanger]}
+                    numberOfLines={1}>
+                    {item.label}
+                  </Text>
+                  {item.count ? <Text style={styles.itemCount}>{item.count}</Text> : null}
+                  <View style={styles.itemSpacer} />
+                  <ChevronIcon color={colors.textMuted} size={16} open={false} />
+                </Pressable>
+              ))}
             </View>
-            {item.sub ? (
-              <Text style={styles.tileSub} numberOfLines={1}>
-                {item.sub}
-              </Text>
-            ) : null}
-          </Pressable>
+          </View>
         ))}
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -182,45 +200,82 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingBottom: spacing.lg,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 1,
+  },
+  titleRowPressed: {
+    opacity: 0.6,
+  },
+  title: {
+    flexShrink: 1,
+  },
+  headerSpacer: {
+    flex: 1,
+  },
+  section: {
+    marginBottom: spacing.xl,
+  },
+  sectionTitle: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginBottom: spacing.sm,
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
+    columnGap: spacing.md,
+    rowGap: spacing.md,
   },
-  tile: {
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  itemPressed: {
+    opacity: 0.85,
+  },
+  itemIconWrap: {
+    width: 32,
+    height: 32,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
-    gap: 2,
   },
-  tilePressed: {
-    opacity: 0.8,
+  itemIconWrapPrimary: {
+    backgroundColor: 'rgba(56,189,248,0.14)',
   },
-  tileMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 6,
-    maxWidth: '100%',
+  itemIconWrapDanger: {
+    backgroundColor: 'rgba(239,68,68,0.14)',
   },
-  tileName: {
+  itemName: {
     color: colors.text,
-    fontSize: fontSize.xs,
+    fontSize: fontSize.md,
     fontWeight: '700',
     flexShrink: 1,
   },
-  tileCount: {
+  itemDanger: {
+    color: colors.danger,
+  },
+  itemCount: {
     color: colors.accent,
-    fontSize: fontSize.xs,
+    fontSize: fontSize.sm,
     fontWeight: '800',
   },
-  tileSub: {
-    color: colors.textMuted,
-    fontSize: 10,
-    maxWidth: '100%',
+  itemSpacer: {
+    flex: 1,
   },
 });

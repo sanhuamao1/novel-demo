@@ -193,9 +193,17 @@ export async function getDocumentItem(db: DB, categoryId: string): Promise<LoreI
 
 /**
  * Document categories must always have exactly one card. If the row is missing
- * (e.g. legacy data), create it so the grid entry is never a dead end.
+ * (e.g. legacy data), create it so the grid entry is never a dead end. Card-type
+ * categories are not backfilled here — returns `null` for them so callers never
+ * fabricate a phantom card named after the category.
  */
-export async function ensureDocumentItem(db: DB, category: CategoryRow): Promise<LoreItemRow> {
+export async function ensureDocumentItem(
+  db: DB,
+  category: CategoryRow,
+): Promise<LoreItemRow | null> {
+  if (category.view !== 'document') {
+    return null;
+  }
   const existing = await getDocumentItem(db, category.id);
   if (existing) {
     return existing;

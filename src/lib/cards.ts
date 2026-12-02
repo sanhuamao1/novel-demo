@@ -55,7 +55,7 @@ function isBlank(line: string): boolean {
 }
 
 /** Parenthetical fill-in hints the model copies from skeletons. */
-const HINT_BODY = '选|勾选|参考|一句话|字数|必填|可多选|留空|可选';
+const HINT_BODY = '选|勾选|参考|一句话|字以内|字数|必填|可多选|留空|可选';
 
 /** Strip hint parentheses at the end of a heading, e.g.「（最多选 3 项）」. */
 function stripHeadingHint(line: string): string {

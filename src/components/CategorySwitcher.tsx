@@ -1,36 +1,17 @@
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CategoryRow } from '../db/types';
 import { iconFor } from '../lib/categoryIcon';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
 
-type Props = {
-  categories: CategoryRow[];
-  activeId: string;
-  counts: Record<string, number>;
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-  onChange: (id: string) => void;
-};
+const COLUMNS = 5;
 
-const COLUMNS = 4;
-
-function ChevronDown({ color }: { color: string }) {
+function Chevron({ color, open }: { color: string; open: boolean }) {
   return (
     <Svg width={14} height={14} viewBox="0 0 24 24">
       <Path
-        d="M6 9l6 6 6-6"
+        d={open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}
         fill="none"
         stroke={color}
         strokeWidth={2}
@@ -41,88 +22,112 @@ function ChevronDown({ color }: { color: string }) {
   );
 }
 
+type TriggerProps = {
+  categories: CategoryRow[];
+  activeId: string;
+  open: boolean;
+  onToggle: () => void;
+};
+
 /**
- * Category switcher: an inline trigger (icon + name + chevron) that opens a
- * bottom-sheet grid of all categories. Reuses the settings-grid tile style so
- * switching reads like the home grid, and scales to any number of categories.
+ * Inline trigger (icon + name + disclosure chevron) shown in the header. Tapping
+ * it toggles the {@link CategorySwitcherPanel} rendered just below the header.
  */
-export function CategorySwitcher({
+export function CategorySwitcher({ categories, activeId, open, onToggle }: TriggerProps) {
+  const active = categories.find(c => c.id === activeId);
+
+  return (
+    <Pressable
+      onPress={onToggle}
+      hitSlop={8}
+      style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}>
+      {active ? <CategoryIcon name={iconFor(active)} size={20} color={colors.accent} /> : null}
+      <Text style={styles.triggerLabel} numberOfLines={1}>
+        {active?.name ?? '分类'}
+      </Text>
+      <Chevron color={colors.textMuted} open={open} />
+    </Pressable>
+  );
+}
+
+type PanelProps = {
+  categories: CategoryRow[];
+  activeId: string;
+  counts: Record<string, number>;
+  onChange: (id: string) => void;
+  /** Called when the dashed「新建分类」tile is tapped. */
+  onAdd?: () => void;
+};
+
+/**
+ * Compact grid of categories that expands inline below the header, pushing the
+ * content down. Picking a category switches but keeps the panel open.
+ */
+export function CategorySwitcherPanel({
   categories,
   activeId,
   counts,
-  open,
-  onOpen,
-  onClose,
   onChange,
-}: Props) {
-  const insets = useSafeAreaInsets();
+  onAdd,
+}: PanelProps) {
   const { width } = useWindowDimensions();
-  const active = categories.find(c => c.id === activeId);
-  // Tiles sit inside sheet padding (lg each side) with (COLUMNS-1) md gaps.
-  const tileSize = (width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
+  // Screen margins (lg) + panel padding (sm) on both sides, minus gaps + border.
+  // Floor the tile width so four tiles always fit on one row instead of the
+  // last one wrapping and leaving an empty column.
+  const gridWidth = width - spacing.lg * 2 - spacing.sm * 2 - 2;
+  const tileWidth = Math.floor((gridWidth - spacing.xs * (COLUMNS - 1)) / COLUMNS);
 
   return (
-    <>
-      <Pressable
-        onPress={onOpen}
-        hitSlop={8}
-        style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}>
-        {active ? (
-          <CategoryIcon name={iconFor(active)} size={20} color={colors.accent} />
-        ) : null}
-        <Text style={styles.triggerLabel} numberOfLines={1}>
-          {active?.name ?? '分类'}
-        </Text>
-        <ChevronDown color={colors.textMuted} />
-      </Pressable>
-
-      <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
-        <Pressable style={styles.backdrop} onPress={onClose}>
+    <View style={styles.panel}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.grid} bounces={false}>
+        {categories.map(category => {
+          const count = counts[category.id] ?? 0;
+          const isActive = category.id === activeId;
+          const showCount = category.view === 'card' && count > 0;
+          return (
+            <Pressable
+              key={category.id}
+              onPress={() => onChange(category.id)}
+              style={[
+                styles.tile,
+                { width: tileWidth },
+                isActive && styles.tileActive,
+              ]}>
+              <CategoryIcon
+                name={iconFor(category)}
+                size={18}
+                color={isActive ? colors.accent : colors.text}
+              />
+              <View style={styles.tileMeta}>
+                <Text
+                  style={[styles.tileName, isActive && styles.tileNameActive]}
+                  numberOfLines={1}>
+                  {category.name}
+                </Text>
+                {showCount ? <Text style={styles.tileCount}>{count}</Text> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+        {onAdd ? (
           <Pressable
-            style={[styles.sheet, { paddingBottom: insets.bottom + spacing.lg }]}
-            onPress={() => {}}>
-            <Text style={styles.title}>切换分类</Text>
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.grid}
-              bounces={false}>
-              {categories.map(category => {
-                const count = counts[category.id] ?? 0;
-                const isActive = category.id === activeId;
-                const showCount = category.view === 'card' && count > 0;
-                return (
-                  <Pressable
-                    key={category.id}
-                    onPress={() => {
-                      onChange(category.id);
-                      onClose();
-                    }}
-                    style={[
-                      styles.tile,
-                      { width: tileSize, height: tileSize },
-                      isActive && styles.tileActive,
-                    ]}>
-                    <CategoryIcon
-                      name={iconFor(category)}
-                      size={24}
-                      color={isActive ? colors.accent : colors.text}
-                    />
-                    <View style={styles.tileMeta}>
-                      <Text
-                        style={[styles.tileName, isActive && styles.tileNameActive]}
-                        numberOfLines={1}>
-                        {category.name}
-                      </Text>
-                      {showCount ? <Text style={styles.tileCount}>{count}</Text> : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            onPress={onAdd}
+            style={({ pressed }) => [
+              styles.tile,
+              styles.addTile,
+              { width: tileWidth },
+              pressed && styles.tilePressed,
+            ]}>
+            <Text style={styles.addGlyph}>＋</Text>
+            <View style={styles.tileMeta}>
+              <Text style={[styles.tileName, styles.addLabel]} numberOfLines={1}>
+                新建分类
+              </Text>
+            </View>
           </Pressable>
-        </Pressable>
-      </Modal>
-    </>
+        ) : null}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -144,51 +149,61 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     flexShrink: 1,
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
+  panel: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.md,
-    paddingHorizontal: spacing.lg,
-  },
-  title: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    textAlign: 'center',
-    marginBottom: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.sm,
   },
   scroll: {
-    maxHeight: 360,
+    maxHeight: 280,
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
-    paddingBottom: spacing.sm,
+    columnGap: spacing.xs,
+    rowGap: spacing.sm,
   },
   tile: {
     backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: 2,
+    paddingVertical: spacing.sm,
     gap: 2,
     borderWidth: 1,
     borderColor: 'transparent',
   },
+  tilePressed: {
+    opacity: 0.7,
+  },
   tileActive: {
     borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  addTile: {
+    backgroundColor: 'transparent',
+    borderStyle: 'dashed',
+    borderColor: colors.accent,
+  },
+  addGlyph: {
+    color: colors.accent,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  addLabel: {
+    color: colors.textMuted,
   },
   tileMeta: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    marginTop: 6,
+    gap: 2,
+    marginTop: 1,
     maxWidth: '100%',
   },
   tileName: {

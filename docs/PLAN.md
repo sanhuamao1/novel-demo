@@ -8,7 +8,7 @@
 
 | 项 | 状态 |
 |---|---|
-| 工程 | `E:\react-native-app`，RN 0.88.1 / React 19.3 / 新架构，已在真机跑通 |
+| 工程 | `E:\react-native-app`，RN 0.  .1 / React 1 .3 / 新架构，已在真机跑通 |
 | 依赖 | 仅 `react-native-safe-area-context@5.5.2`，其余全部待装 |
 | 代码 | 单文件 `App.tsx` 示例页，无 `src/` 目录 |
 | 数据 | 无数据库、无迁移、无种子数据 |
@@ -45,13 +45,13 @@
 | M5 | 大纲 Tab（最简两胶囊） | M2 | 1 天 |
 | M6 | 快照引擎 + 差异视图（只读对比） | M1 | 3 天 |
 | M7 | AI 基座：配置、SSE、提示词拼接、会话生命周期 | M3 | 4~5 天 |
-| M7.5 | 场景管理：列表/编辑（提示词）、最终提示词预览（M8 前置） | M7 | 1~2 天 |
-| M8 | AI 动作：润色浮层、卡片生成、摘要 | M7、M7.5 | 4~5 天 |
-| M9 | 灵感起书 + 蓝图预览 + 全局弹层 | M7、M8 | 3~4 天 |
-| M10 | 导出导入 | M9 之后任意 | 2~3 天 |
+| M7.5 | 场景管理：列表/编辑（提示词）、最终提示词预览（M  前置） | M7 | 1~2 天 |
+| M  | AI 动作：润色浮层、卡片生成、摘要 | M7、M7.5 | 4~5 天 |
+| M  | 灵感起书 + 蓝图预览 + 全局弹层 | M7、M  | 3~4 天 |
+| M10 | 导出导入 | M  之后任意 | 2~3 天 |
 | M11 | 打磨：空态、错误、性能、视觉 | 全部 | 3~5 天 |
 
-M4/M5/M6 之间无强依赖，若想并行可调整顺序；M7 强依赖 M3（需要 Markdown 渲染卡片正文）。**M8 强依赖 M7.5**（场景管理须先在 AI Tab 实测通过：改提示词 → 新建会话 → 请求 system 符合预期）。
+M4/M5/M6 之间无强依赖，若想并行可调整顺序；M7 强依赖 M3（需要 Markdown 渲染卡片正文）。**M  强依赖 M7.5**（场景管理须先在 AI Tab 实测通过：改提示词 → 新建会话 → 请求 system 符合预期）。
 
 ---
 
@@ -78,11 +78,11 @@ npm i @react-navigation/native@7.5.2 @react-navigation/native-stack@7.21.1 `
       react-native-gesture-handler@3.5.0 react-native-safe-area-context@5.11.1
 
 # 批 2：动画与列表
-npm i react-native-reanimated@4.8.0 react-native-worklets@0.14.0 `
-      react-native-reorderable-list@0.18.3 react-native-svg@15.16.1
+npm i react-native-reanimated@4. .0 react-native-worklets@0.14.0 `
+      react-native-reorderable-list@0.1 .3 react-native-svg@15.16.1
 
 # 批 3：存储与其它
-npm i @op-engineering/op-sqlite@15.1.6 react-native-marked@8.3.4 `
+npm i @op-engineering/op-sqlite@15.1.6 react-native-marked@ .3.4 `
       react-native-sse@1.2.1 diff@5.2.0 react-native-share@12.3.1 `
       @react-native-documents/picker@12.1.0 react-native-file-access@4.0.4
 ```
@@ -105,7 +105,7 @@ npm i @op-engineering/op-sqlite@15.1.6 react-native-marked@8.3.4 `
 
 - [ ] `src/db/db.ts`：`open()` 单例 + `PRAGMA journal_mode/WAL, foreign_keys`
 - [ ] `src/db/migrations.ts`：`user_version` 驱动，`migrations[0]` = 全量 DDL（见 `src/db/migrations.ts`）
-- [ ] `src/db/seed.ts`：8 预设分类 + 9 骨架模板 + 4 提示词片段 + 1 全局场景
+- [ ] `src/db/seed.ts`：  预设分类 +   骨架模板 + 4 提示词片段 + 1 全局场景
 - [ ] `BootGate` 在启动时执行 migrate + seed，失败渲染错误页（重试 / 清空数据）
 - [ ] 启动打印 `user_version` 与各表条数，核对种子数量
 
@@ -156,7 +156,7 @@ npx react-native run-android
 - [ ] 空态：两张紧凑卡片（手动新建 / AI 起书，图标 + 标题 + 一行灰字），无大标题与按钮
 - [ ] 长按：重命名 / 导出（占位）/ 删除（二次确认）
 - [ ] `BookFormScreen`：书名必填 + 状态
-- [ ] **建书事务**：复制 8 分类 → 为作品/世界观各建一张空卡片 → 复制 5 个本书场景 → 绑定分类 `scene_id`、场景骨架模板、「作品」上下文卡片
+- [ ] **建书事务**：复制   分类 → 为作品/世界观各建一张空卡片 → 复制 5 个本书场景 → 绑定分类 `scene_id`、场景骨架模板、「作品」上下文卡片
 - [ ] 选中写入 `currentBookId`，启动时读取并直达工作台
 
 ### 4.3 章节
@@ -197,7 +197,7 @@ npx react-native run-android
 
 - [ ] `CategoryListScreen`（统一分类页）：顶部分类切换器（点开 4 列宫格选分类）；卡片列表（标题 + 正文前 60 字，剥 Markdown 符号）
 - [ ] 头部右侧操作区：[卡片/关系] 图标切换（开启关系时才显示）+ 搜索 + [＋]
-- [ ] `＋` 小菜单：新建卡片 / AI 生成（M8 前先置灰）
+- [ ] `＋` 小菜单：新建卡片 / AI 生成（M  前先置灰）
 - [ ] 长按卡片：重命名 / 复制 / 删除
 - [ ] `ItemEditScreen`：名称 + 正文（纯 TextInput，M3 再接 Markdown）+ 只读关系区（M4 接数据）
 - [ ] 文档型分类：在同页内联编辑（无标题），「源码/预览」在头部右侧
@@ -205,7 +205,7 @@ npx react-native run-android
 
 ### 5.4 验收
 
-- [ ] 8 个分类正确显示在对应位置（6 设定 + 大纲/事件不进宫格）
+- [ ]   个分类正确显示在对应位置（6 设定 + 大纲/事件不进宫格）
 - [ ] 新建/编辑/删除卡片正常，删除分类级联删卡片
 - [ ] 作品改名同步到书架
 
@@ -217,7 +217,7 @@ npx react-native run-android
 
 - [x] `components/MarkdownView.tsx`：封装 `react-native-marked`，深色样式覆盖 `##`/`###`/列表/引用/hr
 - [x] 预处理：`resolveRefNames` → `maskRefs`（占位符）→ 渲染 → 还原 chip
-- [x] 不支持的语法（表格/图片/HTML）顶部黄色提示条
+- [x] 不支持的语法（图片/HTML）顶部黄色提示条（表格已支持渲染）
 
 ### 6.2 工具栏
 
@@ -243,7 +243,7 @@ npx react-native run-android
 
 ### 6.5 验收
 
-- [x] 工具栏智能切换全部行为符合 PRODUCT §5.8 表格
+- [x] 工具栏智能切换全部行为符合 PRODUCT §5.  表格
 - [x] 插入关联 → 预览成 chip → 点开 popover → `✕` 删除 → 源码正确
 - [x] 删被引用卡片后引用变纯文本且提示数量
 
@@ -266,7 +266,7 @@ npx react-native run-android
 
 ---
 
-## 8. M5 · 大纲 Tab ✅（已完成，见 `docs/M5.md`）
+##  . M5 · 大纲 Tab ✅（已完成，见 `docs/M5.md`）
 
 > 详细实施：`docs/M5.md`（最终形态见其 §J）。
 
@@ -277,12 +277,12 @@ npx react-native run-android
 
 ---
 
-## 9. M6 · 版本历史 + 差异视图（只读对比）✅（已完成，见 `docs/M6.md`）
+##  . M6 · 版本历史 + 差异视图（只读对比）✅（已完成，见 `docs/M6.md`）
 
 > 详细实施：`docs/M6.md`。
 
 - [x] `repos/versions.ts`：`createFromChapter/list/get/setNote/delete`
-- [x] 触发点：`manual`（编辑器菜单「存为版本」）、`rollback`（回滚前勾选存版本）、`ai_adopt`/`import`（M8/M10 调用）
+- [x] 触发点：`manual`（编辑器菜单「存为版本」）、`rollback`（回滚前勾选存版本）、`ai_adopt`/`import`（M /M10 调用）
 - [x] `VersionListScreen`：当前正文 + 版本列表（备注/字数为首行，时间次行）；点按=对比当前、长按=菜单（与另一版本对比/修改备注/删除）
 - [x] `lib/diff.ts`：`buildDiff/applyDiff`（段落切块 + 行内配对 + 折叠阈值 3）+ `src/types/diff.d.ts`
 - [x] 单测：切块、折叠边界、行内区间、`applyDiff` 各分支、id 稳定
@@ -330,9 +330,9 @@ npx react-native run-android
 
 ---
 
-## 10.5. M7.5 · 场景管理（M8 前置）✅（已完成，见 `docs/M7.5.md`）
+## 10.5. M7.5 · 场景管理（M  前置）✅（已完成，见 `docs/M7.5.md`）
 
-> 详细实施：`docs/M7.5.md`。M8 几乎全部基于场景，故先单独把「场景」做成一等对象；**验收全部在 AI Tab 面板实测**，通过后再进 M8。
+> 详细实施：`docs/M7.5.md`。M  几乎全部基于场景，故先单独把「场景」做成一等对象；**验收全部在 AI Tab 面板实测**，通过后再进 M 。
 
 ### 10.5.1 提示词拼接改造
 
@@ -362,16 +362,16 @@ npx react-native run-android
 
 - `type` 只表示用途，不参与拼装；同一场景本期只归一个用途（配菜单会移除其分类绑定）。
 - 内置场景名称/归属/输出类型只读；系统提示词与场景级模型（含高级参数）可编辑；不可删。自定义可编辑可删。
-- 卡片解析（M8）看输出模板 `builtin_key`（`output_cards`），不看文案。
+- 卡片解析（M ）看输出模板 `builtin_key`（`output_cards`），不看文案。
 - 开发阶段清库重建（不做数据回填）：`PRESET_VERSION` 变化时自动清空业务数据（保留 `ai_configs`）并重新 seed。
 
-**验收（AI Tab 实测）✅ 已通过**：改「润色」提示词（含 `@`）→ 新会话请求 system 与预览一致（关联转名 + `## 关联内容` + `## 输出要求`）；改输出模板「卡片」→ 生成场景 `## 输出要求` 随之变；场景级绑定模型与 `top_p` 覆盖厂商默认；已冻结会话不受影响。可进入 M8。
+**验收（AI Tab 实测）✅ 已通过**：改「润色」提示词（含 `@`）→ 新会话请求 system 与预览一致（关联转名 + `## 关联内容` + `## 输出要求`）；改输出模板「卡片」→ 生成场景 `## 输出要求` 随之变；场景级绑定模型与 `top_p` 覆盖厂商默认；已冻结会话不受影响。可进入 M 。
 
 ---
 
-## 11. M8 · AI 动作
+## 11. M  · AI 动作
 
-> 详细实施：`docs/M8.md`（前置：M7.5 场景管理已完成）。**代码已实现（2026-11-27），真机验收项见 M8 §K。**
+> 详细实施：`docs/M .md`（前置：M7.5 场景管理已完成）。**代码已实现（2026-11-27），真机验收项见 M  §K。**
 
 - [x] `PolishPopover` + `ai/polishRuntime.ts`：上原文/下结果/输入框，覆盖式生成，中止，采纳 = 快照 + 替换选区 + 关闭，不落库
 - [x] 标题栏下方固定 AI 行（`EditorAiBar`）：每个菜单场景一个 chip + 常驻「摘要」chip + 选区捕获；系统选中菜单不参与（见 原系统菜单方案（已废弃））
@@ -386,12 +386,12 @@ npx react-native run-android
 
 ---
 
-## 12. M9 · 灵感起书
+## 12. M  · 灵感起书
 
 - [ ] 书架「AI 帮我起书」→ 全局会话弹层（只列全局场景）
-- [ ] `book_idea` 场景：多轮问答，system = 提示词 + 9 份骨架 + cards 格式约束
+- [ ] `book_idea` 场景：多轮问答，system = 提示词 +   份骨架 + cards 格式约束
 - [ ] `BlueprintPreviewScreen`：按分类分组的卡片勾选列表 + 关系行块 + 全选 + 创建
-- [ ] `lib/blueprint.ts`：卡片集解析 + `categoryName` → 分类名称匹配 + 建书事务（book / 8 分类 / 卡片 / 关系文本 / 5 场景）
+- [ ] `lib/blueprint.ts`：卡片集解析 + `categoryName` → 分类名称匹配 + 建书事务（book /   分类 / 卡片 / 关系文本 / 5 场景）
 - [ ] 未勾选不落库；继续对话覆盖当前蓝图消息
 
 **验收**：一段对话跑完整本书，包含作品/世界观文档、人物/地点/组织/物品卡片、大纲/事件卡片、关系文本。
@@ -406,7 +406,7 @@ npx react-native run-android
 - [ ] 导入：pick → 读文件 → 校验 `app`/`schemaVersion` → 冲突策略 → `import` 快照 → 事务写入 + `idMap`
 - [ ] 导入结果页：分类数 / 卡片数 / 关系行数 / 未匹配项
 
-**验收**：导出一部含 18 章 + 25 卡片的书，清空数据后导入，内容与关系完整还原。
+**验收**：导出一部含 1  章 + 25 卡片的书，清空数据后导入，内容与关系完整还原。
 
 ---
 
@@ -415,7 +415,7 @@ npx react-native run-android
 - [ ] 全局空态与骨架屏统一
 - [ ] 错误重试与耗时提示；AI 断流保留 + 继续
 - [ ] 长文性能：5 万字章节提示拆章；卡片正文 >2 万字提示拆分
-- [ ] 关系图 >80 节点提示切卡片视图
+- [ ] 关系图 > 0 节点提示切卡片视图
 - [ ] 深色视觉统一（tokens 收口，无散落色值）
 - [ ] 真机连续写作 1 小时不卡、不闪退
 
@@ -429,14 +429,14 @@ npx react-native run-android
 | 导航 | React Navigation 7，每 Tab 独立栈 + 全保活 | TECH §6.3 |
 | 动画 | reanimated 4 + worklets 0.14（babel 插件最后一项） | TECH §3.2 |
 | 拖拽 | reorderable-list（失败降级长按上移下移） | TECH §2.1 |
-| Markdown | react-native-marked + 占位符法处理关联语法 | TECH §9.2 |
-| 关系图 | react-native-svg 自绘 + GH 手势 | TECH §9.6 |
+| Markdown | react-native-marked + 占位符法处理关联语法 | TECH § .2 |
+| 关系图 | react-native-svg 自绘 + GH 手势 | TECH § .6 |
 | diff | diff@5.2.0（CJS） | TECH §2.1 |
-| 润色 | 一次性浮层，不落会话、不落库；入口＝标题栏下方固定 AI 行 | TECH §11.8 |
-| 摘要 | 内置全局场景 `summary`（可改提示词/模型）；入口＝AI 行「摘要」chip 内联面板 | TECH §11.9 |
+| 润色 | 一次性浮层，不落会话、不落库；入口＝标题栏下方固定 AI 行 | TECH §11.  |
+| 摘要 | 内置全局场景 `summary`（可改提示词/模型）；入口＝AI 行「摘要」chip 内联面板 | TECH §11.  |
 | 反馈 | 顶部深色 `Toast`（替代系统 `Alert`）+ `ConfirmDialog`（二元）+ `ChoiceDialog`（N 选一） | TECH §11.10 |
 | 会话 | 空会话可复用；首条消息冻结 system 并锁场景 | TECH §11.3 |
-| 模板 | 骨架（分类预填 `card_template_id` + 场景绑定 `scene_templates` 两条独立链路）/ 提示词片段（手插） | TECH §9.7 |
+| 模板 | 骨架（分类预填 `card_template_id` + 场景绑定 `scene_templates` 两条独立链路）/ 提示词片段（手插） | TECH § .7 |
 
 ---
 
@@ -473,7 +473,7 @@ feat(M1): 章节 CRUD 与自动保存
 
 ---
 
-## 18. 第一天可执行清单（M0 上半）
+## 1 . 第一天可执行清单（M0 上半）
 
 ```powershell
 # 1. 改名改包名（API 见 §3.1），然后：

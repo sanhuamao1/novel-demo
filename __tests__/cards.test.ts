@@ -170,6 +170,18 @@ describe('sanitizeCardMarkdown', () => {
     expect(sanitizeCardMarkdown(md)).toBe('## 简介（第一人称）\n正文');
   });
 
+  it('strips word-count hints from field labels', () => {
+    const md =
+      '- 一句话梗概（100 字以内）：主角醒来\n' +
+      '- 简介（800 字以内）：一段往事\n' +
+      '- 简要描述（200 字以内，写清位置、氛围）：城市边缘';
+    expect(sanitizeCardMarkdown(md)).toBe(
+      '- 一句话梗概：主角醒来\n' +
+        '- 简介：一段往事\n' +
+        '- 简要描述：城市边缘',
+    );
+  });
+
   it('sanitizes AI card bodies during parsing', () => {
     const result = parseCardsPayload(
       JSON.stringify({

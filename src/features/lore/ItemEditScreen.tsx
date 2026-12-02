@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -17,12 +17,8 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
-import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
-import { MarkdownView } from '../../components/MarkdownView';
 import { RefPicker } from '../../components/RefPicker';
-import { RefPopover } from '../../components/RefPopover';
-import { RelationReadonly } from '../../components/RelationReadonly';
 import { SaveIcon } from '../../components/SaveIcon';
 import { getDb } from '../../db/db';
 import { getCategory } from '../../db/repos/categories';
@@ -30,15 +26,11 @@ import {
   deleteItem,
   ensureDocumentItem,
   getItem,
-  listByCategory,
-  listItemTitles,
   saveItem,
 } from '../../db/repos/items';
-import { getRelationsText } from '../../db/repos/relations';
 import { listAllScenes } from '../../db/repos/scenes';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
-import { hasUnsupportedSyntax, insertRef, removeRef, type RefToken, type Sel } from '../../lib/refs';
-import { relationsOfItem } from '../../lib/relations';
+import { insertRef, type Sel } from '../../lib/refs';
 import {
   applyListContinuation,
   toggleHeading,
@@ -54,11 +46,14 @@ type ItemEditStackParamList = { ItemEdit: ItemEditParams };
 type Nav = NativeStackNavigationProp<ItemEditStackParamList, 'ItemEdit'>;
 type Route = RouteProp<ItemEditStackParamList, 'ItemEdit'>;
 
-type Mode = 'source' | 'preview';
-type PopoverState = { id: string; name: string; content: string };
-
 const AUTOSAVE_DELAY = 1500;
 
+/**
+ * Dedicated card editor (opened from the preview's edit action or a "new card"
+ * flow). Always in source-editing mode — the read-only preview lives on the
+ * separate preview screen. Autosaves with debounce and flushes on leave, blur,
+ * and background.
+ */
 export function ItemEditScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -68,16 +63,8 @@ export function ItemEditScreen() {
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [mode, setMode] = useState<Mode>('preview');
   const [loading, setLoading] = useState(true);
-  const [nameById, setNameById] = useState<Map<string, string>>(() => new Map());
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [popover, setPopover] = useState<PopoverState | null>(null);
-  const [relationText, setRelationText] = useState('');
-  const [savedTitle, setSavedTitle] = useState('');
-  const [categoryItemIdByTitle, setCategoryItemIdByTitle] = useState<Map<string, string>>(
-    () => new Map(),
-  );
 
   const itemRef = useRef<LoreItemRow | null>(null);
   const categoryRef = useRef<CategoryRow | null>(null);
@@ -113,18 +100,6 @@ export function ItemEditScreen() {
 
   const currentTitle = useCallback(() => titleRef.current.trim() || '未命名', []);
 
-  const refreshRelations = useCallback(async () => {
-    const cat = categoryRef.current;
-    if (!cat || cat.enable_relation !== 1) {
-      return;
-    }
-    const db = await getDb();
-    const text = await getRelationsText(db, cat.id);
-    const catItems = await listByCategory(db, cat.id);
-    setRelationText(text);
-    setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
-  }, []);
-
   const enqueueSave = useCallback(() => {
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       const item = itemRef.current;
@@ -135,21 +110,16 @@ export function ItemEditScreen() {
       if (nextTitle === savedRef.current.title && contentRef.current === savedRef.current.content) {
         return;
       }
-      const titleChanged = nextTitle !== savedRef.current.title;
       try {
         const db = await getDb();
         await saveItem(db, { id: item.id, title: nextTitle, contentMd: contentRef.current });
         savedRef.current = { title: nextTitle, content: contentRef.current };
-        setSavedTitle(nextTitle);
-        if (titleChanged) {
-          await refreshRelations();
-        }
       } catch (error) {
         console.log('[Moxia] autosave item failed', error);
       }
     });
     return saveQueueRef.current;
-  }, [currentTitle, refreshRelations]);
+  }, [currentTitle]);
 
   const scheduleAutosave = useCallback(() => {
     clearTimer();
@@ -166,14 +136,10 @@ export function ItemEditScreen() {
     savedRef.current = { title: item.title, content: item.content_md };
     selectionRef.current = { start: item.content_md.length, end: item.content_md.length };
     setTitle(item.title);
-    setSavedTitle(item.title);
     setContent(item.content_md);
     if (createdRef.current && !createdBaselineRef.current) {
       createdBaselineRef.current = { title: item.title, content: item.content_md };
     }
-    // Existing cards open read-only; empty cards start in source so the writer
-    // can type immediately.
-    setMode(item.content_md.trim() ? 'preview' : 'source');
   }, []);
 
   const load = useCallback(async () => {
@@ -201,20 +167,7 @@ export function ItemEditScreen() {
     categoryRef.current = cat;
     setCategory(cat);
 
-    const titles = await listItemTitles(db, cat.book_id ?? item?.book_id ?? '');
-    setNameById(new Map(titles.map(row => [row.id, row.title])));
-
-    if (cat.enable_relation === 1) {
-      const text = await getRelationsText(db, cat.id);
-      const catItems = await listByCategory(db, cat.id);
-      setRelationText(text);
-      setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
-    } else {
-      setRelationText('');
-      setCategoryItemIdByTitle(new Map());
-    }
-
-    if (!item) {
+    if (!item && cat.view === 'document') {
       item = await ensureDocumentItem(db, cat);
       // A document card ensured on demand should persist even if untouched.
       createdRef.current = false;
@@ -406,7 +359,7 @@ export function ItemEditScreen() {
 
   useEffect(() => {
     const pending = pendingCursorRef.current;
-    if (!pending || mode !== 'source') {
+    if (!pending) {
       return;
     }
     pendingCursorRef.current = null;
@@ -414,7 +367,7 @@ export function ItemEditScreen() {
       inputRef.current?.setSelection(pending.start, pending.end);
     });
     return () => cancelAnimationFrame(raf);
-  }, [content, mode]);
+  }, [content]);
 
   const handleHeading = useCallback(
     (level: 2 | 3) => {
@@ -442,64 +395,6 @@ export function ItemEditScreen() {
     },
     [applyResult],
   );
-
-  const handleRefRemove = useCallback(
-    (ref: RefToken) => {
-      const next = removeRef(contentRef.current, ref.start, ref.end);
-      contentRef.current = next;
-      setContent(next);
-      selectionRef.current = { start: ref.start, end: ref.start };
-      scheduleAutosave();
-    },
-    [scheduleAutosave],
-  );
-
-  const handleRefPress = useCallback(async (id: string) => {
-    const db = await getDb();
-    const target = await getItem(db, id);
-    if (!target) {
-      return;
-    }
-    setPopover({ id: target.id, name: target.title, content: target.content_md });
-  }, []);
-
-  const handleOpenItem = useCallback(() => {
-    const current = popover;
-    setPopover(null);
-    if (current) {
-      navigation.push('ItemEdit', { itemId: current.id });
-    }
-  }, [popover, navigation]);
-
-  const relations = useMemo(
-    () => relationsOfItem(relationText, savedTitle),
-    [relationText, savedTitle],
-  );
-
-  const handleOpenRelation = useCallback(
-    (other: string) => {
-      const targetId = categoryItemIdByTitle.get(other);
-      if (!targetId) {
-        return;
-      }
-      navigation.push('ItemEdit', { itemId: targetId, categoryId: categoryRef.current?.id });
-    },
-    [categoryItemIdByTitle, navigation],
-  );
-
-  const unsupported = useMemo(() => hasUnsupportedSyntax(content), [content]);
-  const unsupportedLabels = useMemo(() => {
-    if (!unsupported) {
-      return '';
-    }
-    return [
-      unsupported.tables ? '表格' : null,
-      unsupported.images ? '图片' : null,
-      unsupported.html ? 'HTML' : null,
-    ]
-      .filter(Boolean)
-      .join(' / ');
-  }, [unsupported]);
 
   if (loading) {
     return (
@@ -536,22 +431,11 @@ export function ItemEditScreen() {
           autoCorrect={false}
         />
         <Pressable
-          onPress={() => setMode(current => (current === 'source' ? 'preview' : 'source'))}
-          hitSlop={8}
-          style={styles.modeButton}>
-          {mode === 'source' ? (
-            <PreviewIcon color={colors.text} size={15} />
-          ) : (
-            <SourceIcon color={colors.text} size={15} />
-          )}
-          <Text style={styles.modeText}>{mode === 'source' ? '预览' : '源码'}</Text>
-        </Pressable>
-        <Pressable
           onPress={handleOpenAi}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="用 AI 生成"
-          style={({ pressed }) => [styles.aiButton, pressed && styles.saveButtonPressed]}>
+          style={({ pressed }) => [styles.aiButton, pressed && styles.buttonPressed]}>
           <Text style={styles.aiText}>AI</Text>
         </Pressable>
         <Pressable
@@ -559,71 +443,41 @@ export function ItemEditScreen() {
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="保存并返回"
-          style={({ pressed }) => [styles.saveButton, pressed && styles.saveButtonPressed]}>
+          style={({ pressed }) => [styles.saveButton, pressed && styles.buttonPressed]}>
           <SaveIcon color={colors.accent} size={22} />
         </Pressable>
       </View>
 
-      {unsupported ? (
-        <View style={styles.warning}>
-          <Text style={styles.warningText}>
-            暂不支持渲染 {unsupportedLabels}，将保留源码文本。
-          </Text>
-        </View>
-      ) : null}
-
-      <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
-
-      {mode === 'source' ? (
-        <KeyboardAvoidingView
-          style={[styles.editorArea, { paddingBottom: insets.bottom }]}
-          behavior="padding">
-          <TextInput
-            ref={inputRef}
-            style={styles.editor}
-            value={content}
-            onChangeText={handleChangeContent}
-            onSelectionChange={handleSelectionChange}
-            onBlur={() => enqueueSave().catch(error => console.log('[Moxia] save failed', error))}
-            placeholder="写下这张卡片的内容…"
-            placeholderTextColor={colors.textMuted}
-            selectionColor={colors.accent}
-            multiline
-            textAlignVertical="top"
-            scrollEnabled
-          />
-          <MarkdownToolbar
-            onHeading={handleHeading}
-            onUnordered={handleUnordered}
-            onOrdered={handleOrdered}
-            onRef={handleOpenPicker}
-          />
-        </KeyboardAvoidingView>
-      ) : (
-        <MarkdownView
+      <KeyboardAvoidingView
+        style={[styles.editorArea, { paddingBottom: insets.bottom }]}
+        behavior="padding">
+        <TextInput
+          ref={inputRef}
+          style={styles.editor}
           value={content}
-          itemNameById={nameById}
-          onRefPress={handleRefPress}
-          onRefRemove={handleRefRemove}
-          style={styles.preview}
-          contentPaddingBottom={insets.bottom}
+          onChangeText={handleChangeContent}
+          onSelectionChange={handleSelectionChange}
+          onBlur={() => enqueueSave().catch(error => console.log('[Moxia] save failed', error))}
+          placeholder="写下这张卡片的内容…"
+          placeholderTextColor={colors.textMuted}
+          selectionColor={colors.accent}
+          multiline
+          textAlignVertical="top"
+          scrollEnabled
         />
-      )}
+        <MarkdownToolbar
+          onHeading={handleHeading}
+          onUnordered={handleUnordered}
+          onOrdered={handleOrdered}
+          onRef={handleOpenPicker}
+        />
+      </KeyboardAvoidingView>
 
       <RefPicker
         visible={pickerOpen}
         bookId={itemRef.current.book_id}
         onSelect={handleSelectRef}
         onClose={() => setPickerOpen(false)}
-      />
-
-      <RefPopover
-        visible={popover !== null}
-        name={popover?.name ?? ''}
-        content={popover?.content ?? ''}
-        itemNameById={nameById}
-        onOpenItem={handleOpenItem}
-        onClose={() => setPopover(null)}
       />
     </View>
   );
@@ -656,20 +510,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     paddingVertical: 0,
   },
-  modeButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceAlt,
-  },
-  modeText: {
-    color: colors.text,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-  },
   saveButton: {
     width: 32,
     height: 32,
@@ -687,27 +527,13 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     fontWeight: '800',
   },
-  saveButtonPressed: {
+  buttonPressed: {
     opacity: 0.6,
   },
   headerAction: {
     color: colors.accent,
     fontSize: fontSize.md,
     fontWeight: '700',
-  },
-  warning: {
-    marginTop: spacing.sm,
-    marginHorizontal: spacing.lg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: 6,
-    backgroundColor: 'rgba(251,191,36,0.16)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.warning,
-  },
-  warningText: {
-    color: colors.warning,
-    fontSize: fontSize.xs,
   },
   editor: {
     flex: 1,
@@ -719,9 +545,6 @@ const styles = StyleSheet.create({
     lineHeight: 26,
   },
   editorArea: {
-    flex: 1,
-  },
-  preview: {
     flex: 1,
   },
 });

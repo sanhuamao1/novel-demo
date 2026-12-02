@@ -108,7 +108,7 @@ module.exports = {
 GestureHandlerRootView > SafeAreaProvider > BootGate(初始化 DB) > NavigationContainer > RootNavigator
 ```
 
-- `BootGate` 负责：打开数据库 → 执行迁移 → 写入种子数据（8 个预设分类、9 份骨架模板 + 2 份输出模板、全局场景）→ 决定进书架还是工作台。
+- `BootGate` 负责：打开数据库 → 执行迁移 → 写入种子数据（8 个预设分类、9 份架架模板 + 2 份输出模板、全局场景）→ 决定进书架还是工作台。
 - 初始化失败要渲染错误页而不是白屏（含「重试」「清空数据」）。
 
 ### 3.4 Android 清单
@@ -158,7 +158,7 @@ src/
     chapters/    ChapterListScreen.tsx ChapterEditorScreen.tsx
                  EditorAiBar.tsx PolishPopover.tsx
                  VersionListScreen.tsx VersionDiffScreen.tsx
-    lore/        LoreHomeScreen.tsx CategoryListScreen.tsx
+    lore/        CategoryListScreen.tsx
                  ItemEditScreen.tsx CategoryEditScreen.tsx DocumentEditor.tsx
     templates/   TemplateListScreen.tsx TemplateEditScreen.tsx
     settings/    SettingsHomeScreen.tsx SettingsIcons.tsx
@@ -189,9 +189,9 @@ src/
 
 ### 5.2 预设数据（`seed.ts` / `presets.ts`）
 
-> 预设内容（骨架正文、分类/场景清单）以 `src/db/presets.ts` 为准；**标识与字段见 `DATA.md` §5**，本文不复制。
+> 预设内容（架架正文、分类/场景清单）以 `src/db/presets.ts` 为准；**标识与字段见 `DATA.md` §5**，本文不复制。
 
-- **模板**：骨架 9 份 + 输出模板 2 份，id 见 `DATA.md` §5。
+- **模板**：架架 9 份 + 输出模板 2 份，id 见 `DATA.md` §5。
 - **分类**：8 个预设分类随建书复制到 `lore_categories`（`work/character/place/org/item/world/outline/event`）。
 - **内置场景**：润色、生成摘要（全局）+ 人物/地点/组织/物品生成（本书）+ 灵感起书（全局）。
 - **建书写入与冷启动播种的完整清单见 `DATA.md` §6。**
@@ -261,8 +261,8 @@ export function getDb() {
 - 切作品时用 `key={bookId}` 重新挂载 Tab 容器 → 「切书重置」。
 - `react-native-screens` 默认保留 React 状态；若真机丢失，加 `detachInactiveScreens={false}`。
 - **底部 Tab 栏按层级显隐**（M6 追加）：仅在各 Tab 的一级页显示，进入更深页面隐藏。用 `getFocusedRouteNameFromRoute(route)` 判断，命中一级页名单则保持默认样式，否则 `tabBarStyle: { display: 'none' }`。
-  - 一级页：章节 `ChapterList`（页内三 Tab：章节/大纲/事件）；设定 `LoreHome` + `CategoryList`；AI `AiHome`；设置 `SettingsHome`。
-  - 同 Tab 再点回到栈首由 `native-stack` 内建 `tabPress → popToTop` 提供（如设定停在分类列表再点设定 → 回宫格）；从其它 Tab 切回保留栈状态。
+  - 一级页：章节 `ChapterList`（页内三 Tab：章节/大纲/事件）；设定 `CategoryList`；AI `AiHome`；设置 `SettingsHome`。
+  - 同 Tab 再点回到栈首由 `native-stack` 内建 `tabPress → popToTop` 提供；设定 Tab 的栈首即分类列表，从其它 Tab 切回保留栈状态。
   - 隐藏 Tab 栏的页面须自行补 `insets.bottom` 以防内容贴系统手势条。
 
 ---
@@ -342,11 +342,15 @@ export function demoteRefs(md: string, id: string, fallbackName: string): { md: 
 - 基于 `react-native-marked`，自定义 renderer：
   - `codespan` / `text` 后处理：将 `[[c:...]]` 替换为 `<RefChip id name onPress onRemove />`
   - `heading2`/`heading3`、`list`、`blockquote`、`hr`、`strong`、`em` 的深色样式
+  - 表格（GFM）在深色主题下带边框与单元格内边距，可横向滚动
+- 两个导出共用一条渲染管线（`useMarkdownElements`），保证行为一致：
+  - `MarkdownView`：`ScrollView` + 渲染结果（卡片/文档/模板编辑预览、引用弹层）
+  - `MarkdownBlock`：`View` + 渲染结果（聊天气泡内，避免列表嵌套滚动）
 - 预处理步骤（渲染前执行）：
   1. `resolveRefNames(md, itemMap)` → 用最新标题替换语法中的显示名
   2. `maskRefs(md)` → 把关联语法临时替换为占位符（如 `\u0000REF0\u0000`），避免 Markdown 解析器把 `[[...]]` 当链接
   3. 渲染时把占位符换回 chip 组件
-- 不支持的语法（表格、图片、HTML）在源码态给出黄色提示条，不影响保存。
+- 不支持的语法（图片、HTML）在源码态给出黄色提示条，不影响保存。
 
 > 为什么用占位符：`[[c:id|名]]` 里含 `|`，会被部分解析器当成表格分隔符。占位符方案比改 renderer 的 inline tokenizer 更稳。
 
@@ -425,10 +429,10 @@ export function relationsOfItem(list: Relation[], title: string): { dir: 'out' |
 | `skeleton` | 场景（提示词内 `[[t:id\|名]]`，可多份） | AI 生成时约束正文结构 | 拼进 system 的 `## 关联内容`（条目 `### 模板 · 名称` + 代码块） |
 | `output` | 场景**按 role 推导**（不存字段）：`polish/summary`→纯文本，`card/idea`→卡片 | 决定 `## 输出要求` 段与卡片解析 | App 固定加 `## 输出要求` 标题 + 模板正文 |
 
-> 分类预填模板与场景骨架仍是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（提示词 `@`）。M7.5 起**不再使用 `scene_templates` 表**。
+> 分类预填模板与场景架架仍是**两条独立链路**：前者决定新卡片初始正文（在分类编辑页绑定），后者只服务 AI 生成（提示词 `@`）。M7.5 起**不再使用 `scene_templates` 表**。
 
 ```ts
-// 新建卡片：直接取分类身上 card_template_id 指向的骨架正文
+// 新建卡片：直接取分类身上 card_template_id 指向的架架正文
 function initialContentFor(category: lore_categories, template: md_templates | null): string {
   return (template?.content ?? '').trim();
 }
@@ -436,7 +440,7 @@ function initialContentFor(category: lore_categories, template: md_templates | n
 
 - 新建卡片时取 `lore_categories.card_template_id` → `md_templates.content` 预填 `content_md`；未绑定则为空（见 `repos/items.ts#prefillTemplateForCategory`）。
 - 模板管理页纯源码编辑（带 Markdown 工具栏，无 `@`），保存前只做「不支持语法」提示，不阻断。
-- 模板管理页按「骨架 / 提示词 / 输出要求」三个 Tab 分组；输出要求 Tab 即场景「输出类型」下拉的来源。
+- 模板管理页按「架架 / 提示词 / 输出要求」三个 Tab 分组；输出要求 Tab 即场景「输出类型」下拉的来源。
 
 ### 9.8 Markdown 工具栏（`lib/mdInsert.ts`）
 
@@ -588,7 +592,7 @@ export function streamChat({ config, messages, signal, onDelta, onDone, onError 
 system = 无（messages 里不含 system 角色，只有 user / assistant 历史）
 ```
 
-**关联语法**：见 §9.1（`[[c:..]]` 卡片 / `[[t:..]]` 骨架，仅骨架可被 `@`）。发给 AI 时 `[[...]]` **只留名称**，不展开正文。
+**关联语法**：见 §9.1（`[[c:..]]` 卡片 / `[[t:..]]` 架架，仅架架可被 `@`）。发给 AI 时 `[[...]]` **只留名称**，不展开正文。
 
 **通用拼装算法**
 

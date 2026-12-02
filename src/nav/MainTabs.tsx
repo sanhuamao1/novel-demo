@@ -9,7 +9,7 @@ import { VersionListScreen } from '../features/chapters/VersionListScreen';
 import { CategoryEditScreen } from '../features/lore/CategoryEditScreen';
 import { CategoryListScreen } from '../features/lore/CategoryListScreen';
 import { ItemEditScreen } from '../features/lore/ItemEditScreen';
-import { LoreHomeScreen } from '../features/lore/LoreHomeScreen';
+import { ItemPreviewScreen } from '../features/lore/ItemPreviewScreen';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
 import { SceneEditScreen } from '../features/settings/SceneEditScreen';
@@ -38,6 +38,7 @@ function ChaptersStackScreen() {
       <ChaptersStack.Screen name="ChapterEditor" component={ChapterEditorScreen} />
       <ChaptersStack.Screen name="VersionList" component={VersionListScreen} />
       <ChaptersStack.Screen name="VersionDiff" component={VersionDiffScreen} />
+      <ChaptersStack.Screen name="ItemPreview" component={ItemPreviewScreen} />
       <ChaptersStack.Screen name="ItemEdit" component={ItemEditScreen} />
     </ChaptersStack.Navigator>
   );
@@ -48,8 +49,8 @@ const LoreStack = createNativeStackNavigator<LoreStackParamList>();
 function LoreStackScreen() {
   return (
     <LoreStack.Navigator screenOptions={{ headerShown: false }}>
-      <LoreStack.Screen name="LoreHome" component={LoreHomeScreen} />
       <LoreStack.Screen name="CategoryList" component={CategoryListScreen} />
+      <LoreStack.Screen name="ItemPreview" component={ItemPreviewScreen} />
       <LoreStack.Screen name="ItemEdit" component={ItemEditScreen} />
       <LoreStack.Screen name="CategoryEdit" component={CategoryEditScreen} />
     </LoreStack.Navigator>
@@ -141,7 +142,7 @@ export function MainTabs() {
         component={LoreStackScreen}
         options={({ route }) => ({
           ...LORE_OPTIONS,
-          ...tabBarVisibility(route, ['LoreHome', 'CategoryList']),
+          ...tabBarVisibility(route, ['CategoryList']),
         })}
       />
       <Tab.Screen name="Ai" component={AiTabScreen} options={AI_OPTIONS} />

@@ -14,7 +14,7 @@ export type RefToken = {
   end: number;
 };
 
-export type UnsupportedSyntax = { tables: boolean; images: boolean; html: boolean };
+export type UnsupportedSyntax = { images: boolean; html: boolean };
 
 const REF_SOURCE = String.raw`\[\[(c|t):([A-Za-z0-9_-]{4,32})\|((?:\\[|\[\]]|[^\]\n\\]){0,240})\]\]`;
 
@@ -176,13 +176,10 @@ export function resolveRefNames(md: string, itemNameById: Map<string, string>): 
 }
 
 export function hasUnsupportedSyntax(md: string): UnsupportedSyntax | null {
-  const tables = /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/m.test(
-    md,
-  );
   const images = /!\[[^\]]*\]\([^)]*\)/.test(md) || /<img\b/i.test(md);
   const html = /<\/?[a-zA-Z][^>]*>/.test(md);
-  if (!tables && !images && !html) {
+  if (!images && !html) {
     return null;
   }
-  return { tables, images, html };
+  return { images, html };
 }

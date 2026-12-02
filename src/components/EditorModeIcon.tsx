@@ -37,3 +37,38 @@ export function PreviewIcon({ color = colors.text, size = 16, strokeWidth = 1.9 
     </Svg>
   );
 }
+
+/** Pencil icon — "编辑" (enter source edit mode). */
+export function EditIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        {...BASE}
+        d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path {...BASE} d="M14 6l3 3" stroke={color} strokeWidth={strokeWidth} />
+    </Svg>
+  );
+}
+
+/** Sidebar/panel toggle icon — collapse or expand the card rail. */
+export function SidebarIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        {...BASE}
+        d="M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        {...BASE}
+        d="M9 4v16"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+    </Svg>
+  );
+}

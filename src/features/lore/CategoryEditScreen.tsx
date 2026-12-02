@@ -16,7 +16,9 @@ import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet'
 import { BackButton } from '../../components/BackButton';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { DeleteIcon } from '../../components/DeleteIcon';
 import { IconPicker } from '../../components/IconPicker';
+import { SaveIcon } from '../../components/SaveIcon';
 import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
@@ -139,12 +141,16 @@ export function CategoryEditScreen() {
     return templates.find(t => t.id === cardTemplateId)?.name ?? '无';
   }, [cardTemplateId, templates]);
 
+  // Custom categories may only bind custom templates — built-in (preset)
+  // skeletons are reserved for the preset categories.
   const templateItems: ActionSheetItem[] = [
     { label: '无（正文留空）', onPress: () => setCardTemplateId(null) },
-    ...templates.map(template => ({
-      label: template.name,
-      onPress: () => setCardTemplateId(template.id),
-    })),
+    ...templates
+      .filter(template => template.is_preset !== 1)
+      .map(template => ({
+        label: template.name,
+        onPress: () => setCardTemplateId(template.id),
+      })),
   ];
 
   const generatorName = useMemo(() => {
@@ -264,10 +270,23 @@ export function CategoryEditScreen() {
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.headerTitle}>{category ? '编辑分类' : '新建分类'}</Text>
-        <Pressable onPress={handleSave} disabled={saving} hitSlop={10}>
-          <Text style={[styles.headerAction, saving && styles.headerActionDisabled]}>
-            {saving ? '保存中…' : '保存'}
-          </Text>
+        {category && !isPreset ? (
+          <Pressable
+            onPress={() => setDeleting(true)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="删除分类">
+            <DeleteIcon color={colors.danger} size={22} />
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={handleSave}
+          disabled={saving}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="保存分类"
+          style={saving ? styles.headerIconDisabled : undefined}>
+          <SaveIcon color={colors.accent} size={22} />
         </Pressable>
       </View>
 
@@ -308,7 +327,7 @@ export function CategoryEditScreen() {
             );
           })}
         </View>
-        {isPreset ? <Text style={styles.hint}>预设分类的视图不可修改。</Text> : null}
+
 
         {isDocument ? null : (
           <>
@@ -343,11 +362,17 @@ export function CategoryEditScreen() {
           </>
         )}
 
-        <Text style={styles.label}>卡片模板（新建卡片时预填正文）</Text>
-        <Pressable onPress={() => setTemplateSheetOpen(true)} style={styles.pickerRow}>
-          <Text style={styles.pickerValue}>{templateName}</Text>
-          <Text style={styles.pickerChevron}>▾</Text>
-        </Pressable>
+        <Text style={styles.label}>卡片模板</Text>
+        {isPreset ? (
+          <View style={[styles.pickerRow, styles.pickerRowDisabled]}>
+            <Text style={styles.pickerValue}>{templateName}</Text>
+          </View>
+        ) : (
+          <Pressable onPress={() => setTemplateSheetOpen(true)} style={styles.pickerRow}>
+            <Text style={styles.pickerValue}>{templateName}</Text>
+            <Text style={styles.pickerChevron}>▾</Text>
+          </Pressable>
+        )}
 
         {isDocument ? null : (
           <>
@@ -358,14 +383,6 @@ export function CategoryEditScreen() {
             </Pressable>
           </>
         )}
-
-        {category && !isPreset ? (
-          <Pressable
-            onPress={() => setDeleting(true)}
-            style={({ pressed }) => [styles.deleteButton, pressed && styles.deletePressed]}>
-            <Text style={styles.deleteLabel}>删除分类</Text>
-          </Pressable>
-        ) : null}
       </ScrollView>
 
       <IconPicker
@@ -427,12 +444,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: '700',
   },
-  headerAction: {
-    color: colors.accent,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  headerActionDisabled: {
+  headerIconDisabled: {
     opacity: 0.5,
   },
   content: {
@@ -444,11 +456,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: spacing.lg,
     marginBottom: spacing.xs,
-  },
-  hint: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    marginTop: spacing.xs,
   },
   iconRow: {
     flexDirection: 'row',
@@ -546,6 +553,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: spacing.md,
   },
+  pickerRowDisabled: {
+    opacity: 0.6,
+  },
   pickerValue: {
     color: colors.text,
     fontSize: fontSize.md,
@@ -554,21 +564,5 @@ const styles = StyleSheet.create({
   pickerChevron: {
     color: colors.textMuted,
     fontSize: fontSize.md,
-  },
-  deleteButton: {
-    marginTop: spacing.xl,
-    borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.danger,
-  },
-  deletePressed: {
-    opacity: 0.7,
-  },
-  deleteLabel: {
-    color: colors.danger,
-    fontSize: fontSize.md,
-    fontWeight: '700',
   },
 });

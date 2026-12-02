@@ -385,7 +385,7 @@ export function ChapterListScreen() {
     return (
       <Pressable
         onPress={() =>
-          navigation.navigate('ItemEdit', {
+          navigation.navigate('ItemPreview', {
             itemId: item.id,
             categoryId: auxCategoryId ?? undefined,
           })

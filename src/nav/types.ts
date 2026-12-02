@@ -22,18 +22,20 @@ export type TabParamList = {
 
 /** Shared params for the reusable card editor (lore + outline/event cards). */
 export type ItemEditParams = { itemId?: string; categoryId?: string; isNew?: boolean };
+export type ItemPreviewParams = { itemId: string; categoryId?: string };
 
 export type ChaptersStackParamList = {
   ChapterList: undefined;
   ChapterEditor: { chapterId: string };
   VersionList: { chapterId: string };
   VersionDiff: { chapterId: string; versionId: string; againstVersionId?: string };
+  ItemPreview: ItemPreviewParams;
   ItemEdit: ItemEditParams;
 };
 
 export type LoreStackParamList = {
-  LoreHome: undefined;
-  CategoryList: { categoryId: string };
+  CategoryList: { categoryId?: string } | undefined;
+  ItemPreview: ItemPreviewParams;
   ItemEdit: ItemEditParams;
   CategoryEdit: { categoryId?: string };
 };

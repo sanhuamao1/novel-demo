@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export const colors = {
   bg: '#0f172a',
   surface: '#1e293b',
@@ -33,4 +35,12 @@ export const fontSize = {
   md: 16,
   lg: 18,
   xl: 22,
+} as const;
+
+/**
+ * Serif (Song) family for long-form reading/preview text. Android resolves the
+ * generic `serif` to Noto Serif CJK; iOS prefers Songti when available.
+ */
+export const fonts = {
+  serif: Platform.select({ ios: 'Songti SC', default: 'serif' }) as string,
 } as const;

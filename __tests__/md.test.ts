@@ -242,12 +242,11 @@ describe('hasUnsupportedSyntax', () => {
     expect(hasUnsupportedSyntax('## 标题\n- 列表\n> 引用')).toBeNull();
   });
 
-  it('detects tables, images and html', () => {
-    expect(hasUnsupportedSyntax('| a | b |\n| --- | --- |\n| 1 | 2 |')).toEqual({
-      tables: true,
-      images: false,
-      html: false,
-    });
+  it('treats tables as supported now', () => {
+    expect(hasUnsupportedSyntax('| a | b |\n| --- | --- |\n| 1 | 2 |')).toBeNull();
+  });
+
+  it('detects images and html', () => {
     expect(hasUnsupportedSyntax('![图](a.png)')?.images).toBe(true);
     expect(hasUnsupportedSyntax('<div>x</div>')?.html).toBe(true);
   });

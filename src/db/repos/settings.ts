@@ -41,6 +41,26 @@ export async function setCurrentBookId(db: DB, bookId: string | null): Promise<v
   }
 }
 
+/** Last category selected in the Lore tab, isolated per book. */
+function loreActiveCategoryKey(bookId: string): string {
+  return `loreActiveCategory:${bookId}`;
+}
+
+export async function getLoreActiveCategoryId(
+  db: DB,
+  bookId: string,
+): Promise<string | null> {
+  return getSetting(db, loreActiveCategoryKey(bookId));
+}
+
+export async function setLoreActiveCategoryId(
+  db: DB,
+  bookId: string,
+  categoryId: string,
+): Promise<void> {
+  await setSetting(db, loreActiveCategoryKey(bookId), categoryId);
+}
+
 /** Last model picked in an AI session, used only to preselect in the AI Tab. */
 export type LastUsedModel = { configId: string; model: string };
 

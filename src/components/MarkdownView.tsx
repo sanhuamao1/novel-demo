@@ -1,11 +1,19 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import Markdown, { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
 import { tightenListMarkdown } from '../lib/mdNormalize';
 import type { RefToken } from '../lib/refs';
 import { maskRefs } from '../lib/refs';
-import { colors, fontSize, spacing } from '../theme/tokens';
+import { colors, fonts, fontSize, radius, spacing } from '../theme/tokens';
 import { RefChip } from './RefChip';
 
 type Props = {
@@ -61,6 +69,7 @@ const LIST_MARKER_STYLE = {
   color: colors.text,
   fontSize: fontSize.md,
   lineHeight: fontSize.md + 10,
+  fontFamily: fonts.serif,
   includeFontPadding: false,
   minWidth: 14,
   marginRight: spacing.xs,
@@ -229,55 +238,59 @@ const THEME = {
 };
 
 const MD_STYLES: MarkedStyles = {
-  text: { color: colors.text, fontSize: fontSize.md, lineHeight: 26 },
+  text: { color: colors.text, fontSize: fontSize.md, lineHeight: 28, fontFamily: fonts.serif },
   paragraph: { paddingVertical: spacing.sm },
   h2: {
     color: colors.text,
     fontSize: fontSize.xl,
-    lineHeight: 30,
+    lineHeight: 32,
     fontWeight: '800',
+    fontFamily: fonts.serif,
     borderBottomWidth: 0,
-    marginTop: spacing.lg,
+    marginTop: spacing.xl,
     marginBottom: spacing.sm,
     paddingBottom: 0,
   },
   h3: {
     color: colors.text,
     fontSize: fontSize.lg,
-    lineHeight: 26,
+    lineHeight: 28,
     fontWeight: '700',
-    marginTop: spacing.md,
+    fontFamily: fonts.serif,
+    marginTop: spacing.lg,
     marginBottom: spacing.xs,
   },
   h4: {
     color: colors.text,
     fontSize: fontSize.md,
-    lineHeight: 22,
+    lineHeight: 24,
     fontWeight: '700',
-    marginTop: spacing.sm,
+    fontFamily: fonts.serif,
+    marginTop: spacing.md,
     marginBottom: 2,
   },
   h5: {
     color: colors.text,
     fontSize: fontSize.sm,
-    lineHeight: 20,
+    lineHeight: 22,
     fontWeight: '700',
-    marginTop: spacing.xs,
+    fontFamily: fonts.serif,
+    marginTop: spacing.sm,
     marginBottom: 2,
   },
-  strong: { color: colors.text, fontWeight: '700' },
-  em: { color: colors.text, fontStyle: 'italic' },
+  strong: { color: colors.text, fontWeight: '700', fontFamily: fonts.serif },
+  em: { color: colors.text, fontStyle: 'italic', fontFamily: fonts.serif },
   link: { color: colors.accent },
   codespan: {
     color: colors.text,
     backgroundColor: colors.surfaceAlt,
     fontStyle: 'normal',
     fontWeight: '500',
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
     borderRadius: 4,
   },
   code: { backgroundColor: colors.surface, padding: spacing.md, minWidth: '100%' },
-  codeText: { color: colors.text, fontSize: fontSize.sm, lineHeight: 20 },
+  codeText: { color: colors.text, fontSize: fontSize.sm, lineHeight: 22 },
   blockquote: {
     borderLeftColor: colors.accent,
     borderLeftWidth: 3,
@@ -287,14 +300,63 @@ const MD_STYLES: MarkedStyles = {
   hr: {
     borderBottomColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    marginVertical: spacing.md,
+    marginVertical: spacing.lg,
   },
   list: {},
-  li: { color: colors.text, fontSize: fontSize.md, lineHeight: 26 },
+  li: { color: colors.text, fontSize: fontSize.md, lineHeight: 28, fontFamily: fonts.serif },
+  table: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+    marginVertical: spacing.sm,
+  },
+  tableRow: { flexDirection: 'row' },
+  tableCell: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
 };
 
 const CONTENT_STYLE = { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm };
 
+/** Shared render pipeline so the scrolling and embedded variants never diverge. */
+function useMarkdownElements({
+  value,
+  itemNameById,
+  onRefPress,
+  onRefRemove,
+  selectable,
+  styleOverrides,
+}: Pick<
+  Props,
+  'value' | 'itemNameById' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
+>): ReactNode {
+  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
+  const styles = useMemo(
+    () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
+    [styleOverrides],
+  );
+  const renderer = useMemo(
+    () =>
+      new RefRenderer({
+        tokens: masked.map,
+        itemNameById,
+        selectable: selectable ?? false,
+        onRefPress,
+        onRefRemove,
+      }),
+    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
+  );
+  return useMarkdown(masked.masked, {
+    renderer,
+    theme: THEME,
+    styles,
+  });
+}
+
+/**
+ * Scrolling preview used by card/document/template editors and the ref popover.
+ * Rendered with the same pipeline as `MarkdownBlock` (no FlatList wrapper) so
+ * GFM tables and other block elements render identically to chat bubbles.
+ */
 export function MarkdownView({
   value,
   itemNameById,
@@ -305,47 +367,32 @@ export function MarkdownView({
   selectable = false,
   styleOverrides,
 }: Props) {
-  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
-  const styles = useMemo(
-    () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
-    [styleOverrides],
-  );
-  const renderer = useMemo(
-    () =>
-      new RefRenderer({
-        tokens: masked.map,
-        itemNameById,
-        selectable,
-        onRefPress,
-        onRefRemove,
-      }),
-    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
-  );
-  const flatListProps = useMemo(
-    () => ({
-      style: [{ backgroundColor: colors.bg }, style],
-      contentContainerStyle: contentPaddingBottom
-        ? [CONTENT_STYLE, { paddingBottom: contentPaddingBottom }]
-        : CONTENT_STYLE,
-      showsVerticalScrollIndicator: false,
-    }),
-    [style, contentPaddingBottom],
-  );
+  const elements = useMarkdownElements({
+    value,
+    itemNameById,
+    onRefPress,
+    onRefRemove,
+    selectable,
+    styleOverrides,
+  });
 
   return (
-    <Markdown
-      value={masked.masked}
-      renderer={renderer}
-      theme={THEME}
-      styles={styles}
-      flatListProps={flatListProps}
-    />
+    <ScrollView
+      style={[{ backgroundColor: colors.bg }, style]}
+      contentContainerStyle={
+        contentPaddingBottom
+          ? [CONTENT_STYLE, { paddingBottom: contentPaddingBottom }]
+          : CONTENT_STYLE
+      }
+      showsVerticalScrollIndicator={false}>
+      {elements}
+    </ScrollView>
   );
 }
 
 /**
- * Non-scrolling markdown variant for embedding inside a chat bubble (the
- * default `Markdown` renders a FlatList, which cannot nest in another list).
+ * Non-scrolling variant for embedding inside a chat bubble (a scroller cannot
+ * nest inside another list).
  */
 export function MarkdownBlock({
   value,
@@ -356,26 +403,13 @@ export function MarkdownBlock({
   selectable = false,
   styleOverrides,
 }: Props) {
-  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
-  const styles = useMemo(
-    () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
-    [styleOverrides],
-  );
-  const renderer = useMemo(
-    () =>
-      new RefRenderer({
-        tokens: masked.map,
-        itemNameById,
-        selectable,
-        onRefPress,
-        onRefRemove,
-      }),
-    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
-  );
-  const elements = useMarkdown(masked.masked, {
-    renderer,
-    theme: THEME,
-    styles,
+  const elements = useMarkdownElements({
+    value,
+    itemNameById,
+    onRefPress,
+    onRefRemove,
+    selectable,
+    styleOverrides,
   });
   return <View style={style}>{elements}</View>;
 }

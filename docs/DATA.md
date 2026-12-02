@@ -226,6 +226,7 @@
 | `currentBookId` | 当前打开的书 id |
 | `aiLastModel` | 上次使用的 `{ configId, model }`（仅 AI Tab 预选） |
 | `presetsVersion` | 当前数据播种时的 `PRESET_VERSION`（用于触发清库重建） |
+| `loreActiveCategory:<bookId>` | 设定 Tab 上次选中的分类 id（按书隔离，冷启动/切回本书恢复） |
 
 ---
 
@@ -340,24 +341,24 @@ type CardsPayload = { items: CardItem[] };
 |---|---|---|
 | 1 | `books` | 1 行：书名 + 状态（默认 `writing`） |
 | 2 | `lore_categories` | 复制 **8 个预设分类**（见 §6.3），各带默认图标与 `card_template_id`（= 同名骨架） |
-| 3 | `lore_items` | **2 行文档卡**：「作品」（标题=书名，作品骨架预填）、「世界观」（世界观骨架预填） |
+| 3 | `lore_items` | **2 行空文档卡**：「作品」（标题=书名，正文空）、「世界观」（标题=世界观，正文空） |
 | 4 | `scenes` | 复制 **4 个本书生成器**（见 §6.6），`role='card'` |
 | 5 | `lore_categories.card_gen_scene_id` | 把 4 个生成器分别写回对应分类（人物/地点/组织/物品） |
 | 6 | `app_settings` | `currentBookId = 新书 id` |
 
-> **不在建书时复制**：全局模板（15 份）、全局场景（润色/摘要/灵感起书）、AI 配置。
+> **不在建书时复制**：全局模板（10 份）、全局场景（润色/摘要/灵感起书）、AI 配置。
 
 ### 6.2 冷启动播种清单（`seed`，幂等）
 
 | 类别 | 数量 | id 规则 |
 |---|---|---|
-| 骨架模板 `kind='skeleton'` | 9 | `preset_tpl_<key>` |
+| 骨架模板 `kind='skeleton'` | 8 | `preset_tpl_<key>` |
 | 输出模板 `kind='output'` | 2 | `preset_tpl_<key>` |
 | 全局场景 `book_id IS NULL` | 3 | `preset_scene_<key>` |
-| **合计模板** | **11** | |
+| **合计模板** | **10** | |
 
 - `ai_configs` **不播种**（API Key 在清库时保留）。
-- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 9 / outputs 2 / templates 11 / scenes 3）。
+- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 8 / outputs 2 / templates 10 / scenes 3）。
 
 ### 6.3 预设分类（8 个）
 
@@ -373,10 +374,10 @@ type CardsPayload = { items: CardItem[] };
 | `event` | 事件 | `zap` | event | card | 0 | 0 | 0 | 事件 | — |
 
 - 图标键由 `components/CategoryIcon` 绘制（空则回退 `file`）；来源 `lib/categoryIcon.ts`。
-- `document` 型（作品/世界观）建书时各自动创建唯一一张卡。
+- `document` 型（作品/世界观）建书时各自动创建唯一一张**空文档卡**（仅标题，正文留空）。
 - 预设分类可改名称/图标/关系/卡片预填模板/生成场景，不可改 `placement`/`view`，不可删。
 
-### 6.4 骨架模板（9 份，`kind='skeleton'`）
+### 6.4 骨架模板（8 份，`kind='skeleton'`）
 
 | key | 名称 | 用途 | 小节结构 |
 |---|---|---|---|
@@ -388,7 +389,6 @@ type CardsPayload = { items: CardItem[] };
 | `work` | 作品 | 作品文档卡预填 | 一句话 / 简介 / 主题 / 基调 / 参考 |
 | `outline` | 大纲 | 大纲卡预填 | 所属 / 梗概 / 关键节点 |
 | `event` | 事件 | 事件卡预填 | 时间 / 发生 / 影响 |
-| `generic` | 通用 | 自定义分类的通用预填 | 概述 / 要点 |
 
 ### 6.5 输出模板（2 份，`kind='output'`）
 
@@ -410,7 +410,7 @@ type CardsPayload = { items: CardItem[] };
 | `place_gen` | 地点生成 | card | 本书 | 地点骨架 |
 | `org_gen` | 组织生成 | card | 本书 | 组织骨架 |
 | `item_gen` | 物品生成 | card | 本书 | 物品骨架 |
-| `book_idea` | 灵感起书 | idea | 全局 | 9 份骨架 |
+| `book_idea` | 灵感起书 | idea | 全局 | 8 份骨架 |
 
 - **全局**（润色/摘要/灵感起书）：`book_id IS NULL`，冷启动播种（§6.2），建书不复制。
 - **本书生成器**（人物/地点/组织/物品）：建书时复制（§6.1），随机 id，并把自身写回分类 `card_gen_scene_id`。
@@ -435,6 +435,7 @@ type CardsPayload = { items: CardItem[] };
 - 场景由 `card` 改回 `polish` 时，自动清空引用它的分类的 `card_gen_scene_id`。
 - **role 不含上下文**：章节正文等输入改由 `context_json`（前置环境）注入，`role` 仍决定入口、结果去向与输出模板（例如 `summary` 仍写回 `chapters.summary`）。`polish` 仍要求选区作为 user 输入；`summary` 等无需选区。
 - **AI Tab 场景选择器**按入口分组为两列联级（`components/CascadePopover`）：左列仅「默认对话 / 生成器 / 灵感起书」——「默认对话」= `scene_id=null`，`role='card'` 收进「生成器」父级（点击在右侧列展开），`role='idea'` 单列「灵感起书」；`polish`/`summary` 不在 AI Tab 列出。
+
 
 
 

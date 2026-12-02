@@ -24,11 +24,11 @@ describe('makeId', () => {
 });
 
 describe('seed counts', () => {
-  it('matches the seed spec (0 categories / 9 templates / 3 global scenes)', () => {
+  it('matches the seed spec (0 categories / 8 templates / 3 global scenes)', () => {
     expect(SEED_EXPECTED).toEqual({
       categories: 0,
-      skeletons: 9,
-      templates: 9,
+      skeletons: 8,
+      templates: 8,
       scenes: 3,
     });
   });

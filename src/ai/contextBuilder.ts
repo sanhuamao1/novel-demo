@@ -1,9 +1,10 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { getScene } from '../db/repos/scenes';
 import { queryAll } from '../db/sql';
+import type { SceneRole } from '../db/types';
 import { findRefs, type Ref } from '../lib/refs';
 import { parseRelations, serializeRelations } from '../lib/relations';
-import { SESSION_PROTOCOL } from '../db/prompts';
+import { CARD_OUTPUT_RULES, SESSION_PROTOCOL } from '../db/prompts';
 import { parseSceneContexts, resolveContextBlocks, type RuntimeContext } from '../lib/sceneContexts';
 
 export type SceneSystemCard = {
@@ -253,12 +254,28 @@ function protocolBlock(protocol: string | null): string | null {
 }
 
 /**
+ * Built-in output constraints injected at runtime (never stored in the scene
+ * prompt). Polish/summary return plain text; card/idea sessions also get the
+ * card-body rules; the default chat gets only the shared reply protocol.
+ */
+export function outputRequirementsForRole(role: SceneRole | null): string | null {
+  if (role === 'polish' || role === 'summary') {
+    return null;
+  }
+  if (role === 'card' || role === 'idea') {
+    return `${SESSION_PROTOCOL}\n\n${CARD_OUTPUT_RULES}`;
+  }
+  return SESSION_PROTOCOL;
+}
+
+/**
  * Collects the scene prompt/refs from the DB, resolves its "前置环境"
  * (`context_json`) against the runtime data, then assembles the system prompt.
  *
- * `mode='session'` appends the shared output protocol (so default chat can also
- * answer with question/cards envelopes). `mode='oneshot'` (polish / summary)
- * leaves it out and relies on the scene prompt to request plain text.
+ * `mode='session'` appends the shared output constraints for the scene's role
+ * (so default chat can also answer with question/cards envelopes). `mode='oneshot'`
+ * (polish / summary) leaves them out and relies on the scene prompt to request
+ * plain text.
  */
 export async function buildSystem(
   db: DB,
@@ -266,11 +283,9 @@ export async function buildSystem(
   runtime: RuntimeContext = {},
   mode: BuildSystemMode = 'session',
 ): Promise<string | null> {
-  const protocol = mode === 'session' ? SESSION_PROTOCOL : null;
-  if (!sceneId) {
-    return protocolBlock(protocol);
-  }
-  const scene = await getScene(db, sceneId);
+  const scene = sceneId ? await getScene(db, sceneId) : null;
+  const protocol =
+    mode === 'session' ? outputRequirementsForRole(scene?.role ?? null) : null;
   if (!scene) {
     return protocolBlock(protocol);
   }

@@ -20,6 +20,17 @@ describe('parseSeeds', () => {
     ]);
   });
 
+  it('keeps the [类型] prefix intact', () => {
+    const raw = [
+      '[都市言情] 失忆的剑修在都市开起了面馆。',
+      '- [玄幻] 被逐出师门的少年捡到一本禁书。',
+    ].join('\n');
+    expect(parseSeeds(raw, 4)).toEqual([
+      '[都市言情] 失忆的剑修在都市开起了面馆。',
+      '[玄幻] 被逐出师门的少年捡到一本禁书。',
+    ]);
+  });
+
   it('drops empty lines and duplicates', () => {
     const raw = '想法A\n\n想法A\n想想B\n';
     expect(parseSeeds(raw, 5)).toEqual(['想法A', '想想B']);

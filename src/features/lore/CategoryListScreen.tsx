@@ -20,13 +20,16 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
-import { CategorySwitcher } from '../../components/CategorySwitcher';
+import {
+  CategorySwitcher,
+  CategorySwitcherPanel,
+} from '../../components/CategorySwitcher';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
 import { useToast } from '../../components/Toast';
-import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
+import { EditIcon } from '../../components/EditorModeIcon';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
 import { CardsIcon, RelationIcon } from '../../components/ViewModeIcon';
@@ -41,6 +44,10 @@ import {
   getCategory,
   listLoreCategories,
 } from '../../db/repos/categories';
+import {
+  getLoreActiveCategoryId,
+  setLoreActiveCategoryId,
+} from '../../db/repos/settings';
 import {
   createItem,
   deleteItemCascade,
@@ -58,15 +65,15 @@ import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
 import { parseRelations, serializeRelations } from '../../lib/relations';
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
+import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
-import { DocumentEditor } from './DocumentEditor';
+import { DocumentPreview } from './DocumentPreview';
 
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryList'>;
 type Route = RouteProp<LoreStackParamList, 'CategoryList'>;
 
 type ViewMode = 'cards' | 'relations';
-type EditMode = 'source' | 'preview';
 type Anchor = { x: number; y: number; w: number; h: number };
 
 export function CategoryListScreen() {
@@ -79,14 +86,15 @@ export function CategoryListScreen() {
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [activeCategoryId, setActiveCategoryId] = useState(route.params.categoryId);
+  const [activeCategoryId, setActiveCategoryId] = useState<string>(
+    route.params?.categoryId ?? '',
+  );
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorSceneId, setGeneratorSceneId] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [view, setView] = useState<ViewMode>('cards');
-  const [docMode, setDocMode] = useState<EditMode>('preview');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -188,8 +196,31 @@ export function CategoryListScreen() {
   const load = useCallback(async () => {
     const db = await getDb();
     const cats = bookId ? await listLoreCategories(db, bookId) : [];
-    const cat = cats.find(c => c.id === activeCategoryId) ?? (await getCategory(db, activeCategoryId));
+    const validIds = new Set(cats.map(c => c.id));
+    const remembered = bookId ? await getLoreActiveCategoryId(db, bookId) : null;
+
+    let resolvedId = '';
+    if (activeCategoryId && validIds.has(activeCategoryId)) {
+      resolvedId = activeCategoryId;
+    } else if (remembered && validIds.has(remembered)) {
+      resolvedId = remembered;
+    } else {
+      resolvedId = cats[0]?.id ?? '';
+    }
+
     setCategories(cats);
+    if (resolvedId !== activeCategoryId) {
+      setActiveCategoryId(resolvedId);
+    }
+    if (bookId && resolvedId) {
+      setLoreActiveCategoryId(db, bookId, resolvedId).catch(error =>
+        console.log('[Moxia] remember lore category failed', error),
+      );
+    }
+
+    const cat =
+      cats.find(c => c.id === resolvedId) ??
+      (resolvedId ? await getCategory(db, resolvedId) : null);
     setCategory(cat);
     setRelationText(cat?.relations_text ?? '');
     setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
@@ -203,8 +234,8 @@ export function CategoryListScreen() {
         ? boundSceneId
         : null;
     setGeneratorSceneId(generator);
-    if (cat && cat.view === 'card') {
-      setItems(await listByCategory(db, activeCategoryId));
+    if (cat && cat.view === 'card' && resolvedId) {
+      setItems(await listByCategory(db, resolvedId));
     } else {
       setItems([]);
     }
@@ -231,13 +262,18 @@ export function CategoryListScreen() {
       flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
       flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
       setActiveCategoryId(id);
+      if (bookId) {
+        getDb()
+          .then(db => setLoreActiveCategoryId(db, bookId, id))
+          .catch(error => console.log('[Moxia] remember lore category failed', error));
+      }
       setView('cards');
       setRelationExpanded(false);
       setNodePopover(null);
       setQuery('');
       setSearchOpen(false);
     },
-    [activeCategoryId, flushLayout, flushRelations],
+    [activeCategoryId, bookId, flushLayout, flushRelations],
   );
 
   const visible = useMemo(() => {
@@ -281,7 +317,7 @@ export function CategoryListScreen() {
   );
 
   const handleAdd = useCallback(async () => {
-    if (!bookId) {
+    if (!bookId || !activeCategoryId) {
       return;
     }
     const db = await getDb();
@@ -397,7 +433,7 @@ export function CategoryListScreen() {
     Promise.all([flushRelations(), flushLayout()])
       .catch(error => console.log('[Moxia] flush before open node failed', error))
       .finally(() => {
-        navigation.push('ItemEdit', { itemId: current.id, categoryId: activeCategoryId });
+        navigation.push('ItemPreview', { itemId: current.id, categoryId: activeCategoryId });
       });
   }, [nodePopover, navigation, activeCategoryId, flushRelations, flushLayout]);
 
@@ -441,7 +477,7 @@ export function CategoryListScreen() {
     return (
       <Pressable
         onPress={() =>
-          navigation.navigate('ItemEdit', { itemId: item.id, categoryId: activeCategoryId })
+          navigation.navigate('ItemPreview', { itemId: item.id, categoryId: activeCategoryId })
         }
         onLongPress={() => setMenuItem(item)}
         delayLongPress={350}
@@ -489,27 +525,32 @@ export function CategoryListScreen() {
               <CategorySwitcher
                 categories={categories}
                 activeId={activeCategoryId}
-                counts={counts}
                 open={switcherOpen}
-                onOpen={() => setSwitcherOpen(true)}
-                onClose={() => setSwitcherOpen(false)}
-                onChange={switchCategory}
+                onToggle={() => setSwitcherOpen(current => !current)}
               />
             </View>
             <View style={styles.headerActions}>
+              <Pressable
+                onPress={() =>
+                  activeCategoryId &&
+                  navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
+                }
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="编辑分类">
+                <SettingsIcon color={colors.textMuted} size={22} />
+              </Pressable>
               {isDocument ? (
                 <Pressable
                   onPress={() =>
-                    setDocMode(current => (current === 'source' ? 'preview' : 'source'))
+                    activeCategoryId &&
+                    navigation.navigate('ItemEdit', { categoryId: activeCategoryId })
                   }
                   hitSlop={8}
-                  style={styles.modeButton}>
-                  {docMode === 'source' ? (
-                    <PreviewIcon color={colors.text} size={15} />
-                  ) : (
-                    <SourceIcon color={colors.text} size={15} />
-                  )}
-                  <Text style={styles.modeText}>{docMode === 'source' ? '预览' : '源码'}</Text>
+                  accessibilityRole="button"
+                  accessibilityLabel="编辑内容"
+                  style={styles.iconButton}>
+                  <EditIcon color={colors.text} size={20} />
                 </Pressable>
               ) : (
                 <>
@@ -527,7 +568,12 @@ export function CategoryListScreen() {
                     </Pressable>
                   ) : null}
                   {view === 'cards' ? (
-                    <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
+                    <Pressable
+                      onPress={() => {
+                        setSwitcherOpen(false);
+                        setSearchOpen(true);
+                      }}
+                      hitSlop={10}>
                       <SearchIcon color={colors.textMuted} />
                     </Pressable>
                   ) : null}
@@ -545,8 +591,21 @@ export function CategoryListScreen() {
         )}
       </View>
 
+      {switcherOpen && !searchActive ? (
+        <CategorySwitcherPanel
+          categories={categories}
+          activeId={activeCategoryId}
+          counts={counts}
+          onChange={switchCategory}
+          onAdd={() => {
+            setSwitcherOpen(false);
+            navigation.navigate('CategoryEdit', {});
+          }}
+        />
+      ) : null}
+
       {isDocument ? (
-        <DocumentEditor key={activeCategoryId} categoryId={activeCategoryId} mode={docMode} />
+        <DocumentPreview key={activeCategoryId} categoryId={activeCategoryId} />
       ) : (
         <>
           {view === 'relations' ? (
@@ -671,19 +730,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
-  modeButton: {
-    flexDirection: 'row',
+  iconButton: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceAlt,
-  },
-  modeText: {
-    color: colors.text,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
+    justifyContent: 'center',
   },
   searchInput: {
     flex: 1,

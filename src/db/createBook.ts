@@ -73,8 +73,9 @@ export async function createBookWithPresets(
       );
     }
 
-    // 2. Document-type categories get one card each, prefilled from their
-    //    bound skeleton (作品/世界观).
+    // 2. Document-type categories get one empty card each (title only). The
+    //    body starts blank so the writer fills it in; card-type categories get
+    //    no cards at creation time.
     const workCategoryId = categoryIdByKey.get('work');
     const worldCategoryId = categoryIdByKey.get('world');
 
@@ -83,8 +84,8 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-        [workItemId, bookId, workCategoryId, bookTitle, skeletonContentByKey.get('work') ?? '', ts, ts],
+         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
+        [workItemId, bookId, workCategoryId, bookTitle, ts, ts],
       );
     }
     if (worldCategoryId) {
@@ -92,8 +93,8 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-        [worldItemId, bookId, worldCategoryId, '世界观', skeletonContentByKey.get('world') ?? '', ts, ts],
+         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
+        [worldItemId, bookId, worldCategoryId, '世界观', ts, ts],
       );
     }
 

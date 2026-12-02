@@ -75,7 +75,7 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: 'event', name: '事件', placement: 'event', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
 ];
 
-/** 9 skeleton templates (TECH §5.2). */
+/** 8 skeleton templates (TECH §5.2). */
 export const SKELETONS: PresetTemplate[] = SKELETON_PROMPTS.map(prompt => ({
   key: prompt.key,
   name: prompt.name,
@@ -105,7 +105,7 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
     systemPrompt: `${BOOK_IDEA_INSTRUCTIONS}- 卡片正文参考以下骨架结构：${SKELETON_REFS}`,
     // A whole-book blueprint is many long cards; the provider default (2048)
     // truncates it mid-JSON. Give this scene a larger output budget.
-    sceneModel: { max_tokens: 8192 },
+    sceneModel: { max_tokens: 16384 },
   },
   {
     key: 'summary',
@@ -117,13 +117,25 @@ export const GLOBAL_SCENES: PresetGlobalScene[] = [
   },
 ];
 
-function cardGenPrompt(skeletonKey: string, categoryName: string): string {
+/**
+ * Compose a card generator prompt from its role body, the fixed category-name
+ * rule, and a skeleton reference. Card-body format rules are injected at runtime
+ * by `contextBuilder.outputRequirementsForRole` (never stored here).
+ */
+function cardGenPrompt(
+  roleBody: string,
+  skeletonKey: string,
+  categoryName: string,
+): string {
   const skeleton = SKELETONS.find(item => item.key === skeletonKey);
-  const nameRule = `categoryName 固定填「${categoryName}」。`;
-  if (!skeleton) {
-    return `${CARD_GEN_PROMPT}${nameRule}`;
+  const blocks = [
+    roleBody.trim(),
+    `categoryName 固定填「${categoryName}」。`,
+  ];
+  if (skeleton) {
+    blocks.push(`参考 [[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]] 的结构。`);
   }
-  return `${CARD_GEN_PROMPT}${nameRule}\n参考 [[t:${presetTemplateId(skeleton.key)}|${skeleton.name}]] 的结构。`;
+  return blocks.join('\n');
 }
 
 /**
@@ -135,28 +147,28 @@ export const BOOK_SCENES: PresetBookScene[] = [
     key: 'char_gen',
     name: '人物生成',
     role: 'card',
-    systemPrompt: CHARACTER_GEN_PROMPT,
+    systemPrompt: cardGenPrompt(CHARACTER_GEN_PROMPT, 'character', '人物'),
     sceneModel: { max_tokens: 4096 },
   },
   {
     key: 'place_gen',
     name: '地点生成',
     role: 'card',
-    systemPrompt: PLACE_GEN_PROMPT,
+    systemPrompt: cardGenPrompt(PLACE_GEN_PROMPT, 'place', '地点'),
     sceneModel: { max_tokens: 4096 },
   },
   {
     key: 'org_gen',
     name: '组织生成',
     role: 'card',
-    systemPrompt: cardGenPrompt('org', '组织'),
+    systemPrompt: cardGenPrompt(CARD_GEN_PROMPT, 'org', '组织'),
     sceneModel: { max_tokens: 4096 },
   },
   {
     key: 'item_gen',
     name: '物品生成',
     role: 'card',
-    systemPrompt: cardGenPrompt('item', '物品'),
+    systemPrompt: cardGenPrompt(CARD_GEN_PROMPT, 'item', '物品'),
     sceneModel: { max_tokens: 4096 },
   },
 ];
@@ -167,7 +179,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * mismatch the app wipes user data and re-seeds so every install converges on
  * the latest structure — no backfill. Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 15;
+export const PRESET_VERSION = 26;
 
 /** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

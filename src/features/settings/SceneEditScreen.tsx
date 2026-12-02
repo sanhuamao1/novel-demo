@@ -29,9 +29,8 @@ import { RefPopover } from '../../components/RefPopover';
 import { SaveIcon } from '../../components/SaveIcon';
 import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
-import { buildSystemFromPrompt } from '../../ai/contextBuilder';
+import { buildSystemFromPrompt, outputRequirementsForRole } from '../../ai/contextBuilder';
 import { getDb } from '../../db/db';
-import { SESSION_PROTOCOL } from '../../db/prompts';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { getItem, listItemTitles } from '../../db/repos/items';
 import { createScene, getScene, updateScene } from '../../db/repos/scenes';
@@ -448,7 +447,7 @@ export function SceneEditScreen() {
     let active = true;
     setPreview(null);
     const sourcePrompt = scene ? scene.system_prompt : systemPrompt;
-    const protocol = role === 'polish' || role === 'summary' ? null : SESSION_PROTOCOL;
+    const protocol = outputRequirementsForRole(role);
     (async () => {
       const db = await getDb();
       const assembled = await buildSystemFromPrompt(db, sourcePrompt, protocol);
