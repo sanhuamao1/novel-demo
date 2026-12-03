@@ -33,13 +33,51 @@ function tryParse(text: string): unknown {
   }
 }
 
-function sliceObject(text: string): string | null {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    return null;
+/**
+ * Extract every complete top-level `{...}` object, aware of JSON strings and
+ * escapes. A truncated object (never closed) is dropped so a half-streamed
+ * second object can't swallow the first.
+ */
+function extractJsonObjects(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) {
+        start = i;
+      }
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start !== -1) {
+          out.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
   }
-  return text.slice(start, end + 1);
+  return out;
+}
+
+function hasItems(obj: Record<string, unknown>): boolean {
+  return Array.isArray(obj.items);
 }
 
 function asString(value: unknown): string {
@@ -141,18 +179,29 @@ function normalizeCard(entry: unknown): ParsedCard | null {
   };
 }
 
-/** Parse a model reply into cards. Only `{ items: [...] }` is accepted. */export function parseCardsPayload(raw: string): CardsParseResult {
+/** Parse a model reply into cards. Only `{ items: [...] }` is accepted. */
+export function parseCardsPayload(raw: string): CardsParseResult {
   const text = stripFence(raw ?? '');
   if (!text) {
     return { ok: false, reason: 'empty' };
   }
 
   let data = tryParse(text);
-  if (data === undefined) {
-    const sliced = sliceObject(text);
-    if (sliced) {
-      data = tryParse(sliced);
+  if (data === undefined || typeof data !== 'object') {
+    // Scan complete top-level objects; prefer the last one that has `items`
+    // (a model may emit a draft then a final reply, or a truncated tail).
+    let lastItems: unknown;
+    let lastObject: unknown;
+    for (const candidate of extractJsonObjects(text)) {
+      const parsed = tryParse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        lastObject = parsed;
+        if (hasItems(parsed as Record<string, unknown>)) {
+          lastItems = parsed;
+        }
+      }
     }
+    data = lastItems ?? lastObject;
   }
   if (!data || typeof data !== 'object') {
     return { ok: false, reason: 'invalid' };

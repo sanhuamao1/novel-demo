@@ -11,7 +11,9 @@ export const DEFAULT_CATEGORY_ICONS: Record<string, string> = {
   org: 'landmark',
   item: 'sword',
   world: 'globe',
-  outline: 'list',
+  outline_overall: 'list',
+  outline_volume: 'tree',
+  outline_chapter: 'file',
   event: 'zap',
 };
 

@@ -51,13 +51,91 @@ function tryParse(text: string): unknown {
   }
 }
 
-function sliceObject(text: string): string | null {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    return null;
+/**
+ * Extract every *complete* top-level `{...}` object in `text`, using brace
+ * matching that is aware of JSON strings and escapes. A truncated object (never
+ * closed) is dropped, so a half-streamed second object can't swallow the first.
+ */
+function extractJsonObjects(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) {
+        start = i;
+      }
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start !== -1) {
+          out.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
   }
-  return text.slice(start, end + 1);
+  return out;
+}
+
+/** If text contains a closed `</think>` tag, keep only what follows the last one. */
+function afterThinkTag(text: string): string {
+  const closeRe = /<\/think(?:ing)?>/gi;
+  let last = -1;
+  let match: RegExpExecArray | null;
+  while ((match = closeRe.exec(text)) !== null) {
+    last = match.index + match[0].length;
+  }
+  return last === -1 ? text : text.slice(last);
+}
+
+/** Remove `<think>…</think>` blocks (used before parsing JSON). */
+function stripThinking(raw: string): string {
+  const withoutBlocks = raw.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, ' ');
+  return afterThinkTag(withoutBlocks).trim();
+}
+
+/** Earliest index where JSON looks like it starts (`{"` or a code fence), else -1. */
+function findFirstJsonStart(text: string): number {
+  const brace = /\{\s*"/.exec(text);
+  const fence = /```/.exec(text);
+  if (brace && fence) {
+    return Math.min(brace.index, fence.index);
+  }
+  if (brace) {
+    return brace.index;
+  }
+  if (fence) {
+    return fence.index;
+  }
+  return -1;
+}
+
+function looksLikeReply(obj: Record<string, unknown>): boolean {
+  const type = typeof obj.type === 'string' ? obj.type : '';
+  return (
+    type === 'text' ||
+    type === 'cards' ||
+    type === 'question' ||
+    Array.isArray(obj.items) ||
+    Array.isArray(obj.options)
+  );
 }
 
 /**
@@ -104,20 +182,36 @@ function repairJsonQuotes(text: string): string {
   return out;
 }
 
-/** Parse JSON that may be wrapped in a fence or surrounded by noise. */
+/**
+ * Parse JSON that may be wrapped in a fence, prefixed with reasoning text (and
+ * `<think>` tags), or contain several concatenated objects. When multiple valid
+ * objects exist, the *last* reply-shaped one wins (draft → final), while a
+ * truncated trailing object is ignored.
+ */
 function parseLoose(text: string): unknown {
-  const body = stripFence(text);
-  let data = tryParse(body);
-  if (data === undefined) {
-    data = tryParse(repairJsonQuotes(body));
+  const body = stripThinking(stripFence(text));
+  const direct = tryParse(body);
+  if (direct !== undefined) {
+    return direct;
   }
-  if (data === undefined) {
-    const sliced = sliceObject(body);
-    if (sliced) {
-      data = tryParse(sliced) ?? tryParse(repairJsonQuotes(sliced));
+  // Single object with unescaped inner quotes (whole-body repair).
+  const repaired = tryParse(repairJsonQuotes(body));
+  if (repaired !== undefined) {
+    return repaired;
+  }
+  const candidates = extractJsonObjects(body);
+  let fallback: unknown;
+  let lastReply: unknown;
+  for (const candidate of candidates) {
+    const parsed = tryParse(candidate) ?? tryParse(repairJsonQuotes(candidate));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      fallback = parsed;
+      if (looksLikeReply(parsed as Record<string, unknown>)) {
+        lastReply = parsed;
+      }
     }
   }
-  return data;
+  return lastReply ?? fallback;
 }
 
 function asString(value: unknown): string {
@@ -195,6 +289,57 @@ export function parseReply(raw: string): Reply {
     return normalizeQuestion(obj);
   }
   return { type: 'text', content: text };
+}
+
+/**
+ * Reasoning text the model emitted before its structured reply: any
+ * `<think>…</think>` bodies plus the leading prose that precedes the first JSON
+ * object. Shown to the user (collapsible), never fed back as card content.
+ */
+export function extractThinking(raw: string): string {
+  const text = raw ?? '';
+  const parts: string[] = [];
+  const tagRe = /<think(?:ing)?>([\s\S]*?)<\/think(?:ing)?>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(text)) !== null) {
+    const body = match[1].trim();
+    if (body) {
+      parts.push(body);
+    }
+  }
+  const jsonStart = findFirstJsonStart(text);
+  if (jsonStart > 0) {
+    let pre = text.slice(0, jsonStart);
+    pre = pre.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, ' ');
+    pre = afterThinkTag(pre).replace(/<\/?think(?:ing)?>/gi, ' ');
+    const trimmed = pre.trim();
+    if (trimmed) {
+      parts.push(trimmed);
+    }
+  }
+  return parts.join('\n\n').trim();
+}
+
+/** Parse a reply while also returning any reasoning text that preceded it. */
+export function parseReplyWithMeta(raw: string): { reply: Reply; thinking: string } {
+  return { reply: parseReply(raw), thinking: extractThinking(raw ?? '') };
+}
+
+/**
+ * Split a still-streaming buffer into the reasoning text shown so far and
+ * whether a structured JSON reply has begun. Once `jsonStarted` is true the UI
+ * hides the raw JSON and switches to a loading indicator.
+ */
+export function splitStreamingContent(raw: string): {
+  thinking: string;
+  jsonStarted: boolean;
+} {
+  const text = raw ?? '';
+  const index = findFirstJsonStart(text);
+  const pre = index === -1 ? text : text.slice(0, index);
+  // Keep the reasoning text, only drop the tag markers themselves.
+  const thinking = pre.replace(/<\/?think(?:ing)?>/gi, '').trim();
+  return { thinking, jsonStarted: index !== -1 };
 }
 
 /**

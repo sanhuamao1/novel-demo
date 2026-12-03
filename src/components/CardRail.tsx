@@ -6,19 +6,20 @@ export type RailItem = { id: string; title: string };
 type Props = {
   items: RailItem[];
   activeId: string;
-  width: number;
+  maxWidth?: number;
   onSelect: (id: string) => void;
   onAdd: () => void;
 };
 
 /**
  * Fixed left card rail shown beside the preview: a content-sized column listing
- * every card in the category for quick switching. Tapping a title swaps the
- * current preview in place; the active card is marked with a subtle background.
+ * every card in the category for quick switching. Its width hugs the widest
+ * title (capped by `maxWidth`); tapping a title swaps the current preview in
+ * place and the active card is marked with a subtle background.
  */
-export function CardRail({ items, activeId, width, onSelect, onAdd }: Props) {
+export function CardRail({ items, activeId, maxWidth, onSelect, onAdd }: Props) {
   return (
-    <View style={[styles.rail, { width }]}>
+    <View style={[styles.rail, maxWidth != null ? { maxWidth } : null]}>
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
@@ -54,6 +55,7 @@ export function CardRail({ items, activeId, width, onSelect, onAdd }: Props) {
 
 const styles = StyleSheet.create({
   rail: {
+    flexShrink: 0,
     borderRightWidth: StyleSheet.hairlineWidth,
     borderRightColor: colors.border,
     backgroundColor: colors.bg,

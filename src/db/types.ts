@@ -5,7 +5,7 @@
 
 export type BookStatus = 'writing' | 'done' | 'archived';
 export type ChapterStatus = 'draft' | 'done' | 'revise';
-export type Placement = 'lore' | 'outline' | 'event';
+export type Placement = 'lore' | 'outline';
 export type CategoryView = 'card' | 'document';
 
 export type BookRow = {
@@ -26,6 +26,8 @@ export type ChapterRow = {
   word_count: number;
   summary: string | null;
   summary_at: number | null;
+  /** Owning volume (a `lore_items` outline/篇纲 card id); null = 未分篇. */
+  volume_id: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -47,7 +49,8 @@ export type CategoryRow = {
   card_template_id: string | null;
   /** Card-generator scene bound to this category (nullable). */
   card_gen_scene_id: string | null;
-  is_preset: number;
+  /** Stable preset key (`'outline_volume'` etc.); null for custom categories. */
+  preset_key: string | null;
   sort: number;
   created_at: number;
   updated_at: number;

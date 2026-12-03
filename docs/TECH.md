@@ -28,7 +28,7 @@
 | `@op-engineering/op-sqlite` | 15.1.6 | 本地数据库（新架构支持） | 低；M0 首先验证 |
 | `@react-navigation/native` | 7.5.2 | 导航容器 | 低 |
 | `@react-navigation/native-stack` | 7.21.1 | 栈导航 | 低 |
-| `@react-navigation/bottom-tabs` | 7.22.0 | 4 Tab | 低 |
+| `@react-navigation/bottom-tabs` | 7.22.0 | 5 Tab | 低 |
 | `react-native-screens` | 4.30.1 | 原生屏幕管理 | 中；与保活配置相关 |
 | `react-native-gesture-handler` | 3.5.0 | 手势/GH 根容器/关系图拖动缩放 | 中；**v3 大版本**，需真机验证 |
 | `react-native-reanimated` | 4.8.0 | 拖拽动画 | 中；**必须配 worklets** |
@@ -125,7 +125,7 @@ App.tsx
 src/
   nav/
     RootNavigator.tsx        书架 / 工作台 / 新建作品
-    MainTabs.tsx             4 Tab（lazy:false, freezeOnBlur:false）
+    MainTabs.tsx             5 Tab（lazy:false, freezeOnBlur:false）
     TabIcons.tsx             Tab 图标（SVG）
     types.ts                 导航参数类型
   db/
@@ -261,7 +261,7 @@ export function getDb() {
 - 切作品时用 `key={bookId}` 重新挂载 Tab 容器 → 「切书重置」。
 - `react-native-screens` 默认保留 React 状态；若真机丢失，加 `detachInactiveScreens={false}`。
 - **底部 Tab 栏按层级显隐**（M6 追加）：仅在各 Tab 的一级页显示，进入更深页面隐藏。用 `getFocusedRouteNameFromRoute(route)` 判断，命中一级页名单则保持默认样式，否则 `tabBarStyle: { display: 'none' }`。
-  - 一级页：章节 `ChapterList`（页内三 Tab：章节/大纲/事件）；设定 `CategoryList`；AI `AiHome`；设置 `SettingsHome`。
+  - 一级页：章节 `ChapterList`；大纲 `OutlineHome`；设定 `CategoryList`；AI `AiHome`；设置 `SettingsHome`。
   - 同 Tab 再点回到栈首由 `native-stack` 内建 `tabPress → popToTop` 提供；设定 Tab 的栈首即分类列表，从其它 Tab 切回保留栈状态。
   - 隐藏 Tab 栏的页面须自行补 `insets.bottom` 以防内容贴系统手势条。
 

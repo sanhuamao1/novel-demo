@@ -131,7 +131,7 @@ export function CategoryEditScreen() {
     });
   }, [load]);
 
-  const isPreset = (category?.is_preset ?? 0) === 1;
+  const isPreset = category?.preset_key != null;
   const isDocument = view === 'document';
 
   const templateName = useMemo(() => {

@@ -120,6 +120,67 @@ describe('streamChat SSE parsing', () => {
     expect(done).toBe(true);
   });
 
+  it('parses CRLF-delimited SSE frames (sse-starlette / FastAPI style)', () => {
+    const deltas: string[] = [];
+    let done = false;
+    run(
+      d => deltas.push(d),
+      () => {
+        done = true;
+      },
+      e => {
+        throw e;
+      },
+    );
+    const xhr = MockXHR.last!;
+    const crlfFrame = (content: string) =>
+      `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\r\n\r\n`;
+    xhr.emit(
+      4,
+      ': ping - 2026-01-01\r\n\r\n' +
+        crlfFrame('AB') +
+        crlfFrame('CD') +
+        'data: [DONE]\r\n\r\n',
+    );
+    expect(deltas.join('')).toBe('ABCD');
+    expect(done).toBe(true);
+  });
+
+  it('treats heartbeat/comment frames as liveness (no false timeout)', () => {
+    jest.useFakeTimers();
+    try {
+      let error: Error | null = null;
+      const deltas: string[] = [];
+      run(
+        d => deltas.push(d),
+        () => {},
+        e => {
+          error = e;
+        },
+      );
+      const xhr = MockXHR.last!;
+      let body = '';
+      const push = (chunk: string) => {
+        body += chunk;
+        xhr.emit(3, body);
+      };
+
+      push(': ping\r\n\r\n');
+      jest.advanceTimersByTime(20_000);
+      push(': ping\r\n\r\n');
+      jest.advanceTimersByTime(20_000);
+      // Two 20s heartbeats span 40s > the 30s first-token budget. Without the
+      // liveness fix the first timer would have fired at 30s.
+      push(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\r\n\r\n`);
+      push('data: [DONE]\r\n\r\n');
+
+      expect(error).toBeNull();
+      expect(deltas.join('')).toBe('OK');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('errors on an HTTP failure status', () => {
     let error: Error | null = null;
     run(

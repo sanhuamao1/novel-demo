@@ -53,8 +53,8 @@ export async function createBookWithPresets(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-            card_template_id, card_gen_scene_id, is_preset, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, NULL, 1, ?, ?, ?)`,
+            card_template_id, card_gen_scene_id, preset_key, sort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, NULL, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -66,6 +66,7 @@ export async function createBookWithPresets(
           c.relBoth,
           c.relDesc,
           templateId,
+          c.key,
           i,
           ts,
           ts,
@@ -75,26 +76,23 @@ export async function createBookWithPresets(
 
     // 2. Document-type categories get one empty card each (title only). The
     //    body starts blank so the writer fills it in; card-type categories get
-    //    no cards at creation time.
-    const workCategoryId = categoryIdByKey.get('work');
-    const worldCategoryId = categoryIdByKey.get('world');
-
-    if (workCategoryId) {
-      const workItemId = makeId();
+    //    no cards at creation time. Document cards are titled to match their
+    //    category (作品 uses the book title; every other document uses its
+    //    category name, e.g. 世界观 / 总纲).
+    for (const c of PRESET_CATEGORIES) {
+      if (c.view !== 'document') {
+        continue;
+      }
+      const categoryId = categoryIdByKey.get(c.key);
+      if (!categoryId) {
+        continue;
+      }
+      const cardTitle = c.key === 'work' ? bookTitle : c.name;
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
          VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [workItemId, bookId, workCategoryId, bookTitle, ts, ts],
-      );
-    }
-    if (worldCategoryId) {
-      const worldItemId = makeId();
-      await tx.execute(
-        `INSERT INTO lore_items
-           (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [worldItemId, bookId, worldCategoryId, '世界观', ts, ts],
+        [makeId(), bookId, categoryId, cardTitle, ts, ts],
       );
     }
 

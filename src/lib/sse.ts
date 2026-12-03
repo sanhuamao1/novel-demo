@@ -33,6 +33,24 @@ export type StreamError = Error & {
 const FIRST_TOKEN_TIMEOUT = 30_000;
 const IDLE_TIMEOUT = 60_000;
 
+/**
+ * SSE events may be delimited by CRLF (sse-starlette / FastAPI default `\r\n`),
+ * bare LF, or bare CR. Match the earliest separator that appears.
+ */
+const EVENT_SEPARATORS = ['\r\n\r\n', '\n\n', '\r\r'] as const;
+const LINE_SEPARATOR = /\r\n|\r|\n/;
+
+function findEventSeparator(text: string): { index: number; length: number } | null {
+  let best: { index: number; length: number } | null = null;
+  for (const sep of EVENT_SEPARATORS) {
+    const index = text.indexOf(sep);
+    if (index !== -1 && (best === null || index < best.index)) {
+      best = { index, length: sep.length };
+    }
+  }
+  return best;
+}
+
 function makeError(
   message: string,
   reason: StreamError['reason'],
@@ -168,15 +186,24 @@ export function streamChat({
     idleTimer = setTimeout(() => fail(makeError('AI 响应超时', 'timeout')), IDLE_TIMEOUT);
   };
 
-  const emitDelta = (delta: string) => {
-    if (delta.length === 0) {
-      return;
-    }
+  // Any complete SSE event means the stream is alive — including heartbeats
+  // (`: ping`), role-only/usage chunks and reasoning chunks. Clear the
+  // first-token timer and reset the idle timer on that signal alone, so a slow
+  // model (or a chatty heartbeat before the first token) is never mistaken for
+  // a dead connection.
+  const touch = () => {
     if (firstTimer) {
       clearTimeout(firstTimer);
       firstTimer = null;
     }
     resetIdle();
+  };
+
+  const emitDelta = (delta: string) => {
+    if (delta.length === 0) {
+      return;
+    }
+    touch();
     emitted += delta;
     onDelta(delta);
   };
@@ -196,23 +223,31 @@ export function streamChat({
     }
   };
 
-  // Consume every complete SSE event (`...\n\n`) currently in `pending`.
+  // Consume one complete SSE block: any event (even a `: ping` heartbeat with no
+  // `data:` line) proves the stream is alive, so `touch()` fires unconditionally.
+  const consumeBlock = (block: string) => {
+    touch();
+    const dataLines: string[] = [];
+    for (const line of block.split(LINE_SEPARATOR)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('data:')) {
+        dataLines.push(trimmed.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length > 0) {
+      handleData(dataLines.join('\n'));
+    }
+  };
+
+  // Consume every complete SSE event currently in `pending`, regardless of
+  // whether the server delimits with `\r\n\r\n`, `\n\n`, or `\r\r`.
   const drain = () => {
-    let index = pending.indexOf('\n\n');
-    while (index !== -1 && !sawDone) {
-      const block = pending.slice(0, index);
-      pending = pending.slice(index + 2);
-      const dataLines: string[] = [];
-      for (const line of block.split('\n')) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('data:')) {
-          dataLines.push(trimmed.slice(5).trimStart());
-        }
-      }
-      if (dataLines.length > 0) {
-        handleData(dataLines.join('\n'));
-      }
-      index = pending.indexOf('\n\n');
+    let match = findEventSeparator(pending);
+    while (match !== null && !sawDone) {
+      const block = pending.slice(0, match.index);
+      pending = pending.slice(match.index + match.length);
+      consumeBlock(block);
+      match = findEventSeparator(pending);
     }
   };
 
@@ -239,7 +274,7 @@ export function streamChat({
     pending = '';
     if (trailing && !sawDone) {
       const dataLines: string[] = [];
-      for (const line of trailing.split('\n')) {
+      for (const line of trailing.split(LINE_SEPARATOR)) {
         const trimmed = line.trim();
         if (trimmed.startsWith('data:')) {
           dataLines.push(trimmed.slice(5).trimStart());

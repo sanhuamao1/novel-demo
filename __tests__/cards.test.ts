@@ -92,6 +92,27 @@ describe('parseCardsPayload', () => {
       cards: [],
     });
   });
+
+  it('ignores a truncated trailing object and keeps the first complete one', () => {
+    const first = JSON.stringify({ items: [{ title: '甲', contentMd: 'A' }] });
+    const truncated = '{"items":[{"title":"乙","contentMd":"B';
+    const result = parseCardsPayload(`思考文字\n${first}\n${truncated}`);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.cards).toHaveLength(1);
+      expect(result.cards[0].title).toBe('甲');
+    }
+  });
+
+  it('prefers the last complete items object when several are present', () => {
+    const first = JSON.stringify({ items: [{ title: '草稿', contentMd: 'A' }] });
+    const second = JSON.stringify({ items: [{ title: '终稿', contentMd: 'B' }] });
+    const result = parseCardsPayload(`${first}\n${second}`);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.cards[0].title).toBe('终稿');
+    }
+  });
 });
 
 describe('readMessageMeta', () => {

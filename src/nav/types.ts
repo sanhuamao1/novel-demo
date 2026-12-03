@@ -15,6 +15,7 @@ export type RootStackParamList = {
 
 export type TabParamList = {
   Chapters: undefined;
+  Outline: undefined;
   Lore: undefined;
   Ai: { sceneId?: string } | undefined;
   Settings: undefined;
@@ -29,6 +30,13 @@ export type ChaptersStackParamList = {
   ChapterEditor: { chapterId: string };
   VersionList: { chapterId: string };
   VersionDiff: { chapterId: string; versionId: string; againstVersionId?: string };
+  ItemPreview: ItemPreviewParams;
+  ItemEdit: ItemEditParams;
+};
+
+/** Outline/event cards reuse the shared `ItemPreview`/`ItemEdit` screens. */
+export type OutlineStackParamList = {
+  OutlineHome: undefined;
   ItemPreview: ItemPreviewParams;
   ItemEdit: ItemEditParams;
 };

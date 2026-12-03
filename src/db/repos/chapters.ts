@@ -61,20 +61,37 @@ export async function getChapter(db: DB, id: string): Promise<ChapterRow | null>
 
 export async function createChapter(
   db: DB,
-  input: { bookId: string; title?: string; content?: string },
+  input: { bookId: string; title?: string; content?: string; volumeId?: string | null },
 ): Promise<ChapterRow> {
   const id = makeId();
   const ts = now();
   const sort = await nextSort(db, 'chapters', 'book_id = ?', [input.bookId]);
-  const title = input.title?.trim() || '未命名章节';
+  const explicitTitle = input.title?.trim();
+  let title = explicitTitle;
+  if (!title) {
+    const rows = await queryAll<{ title: string }>(
+      db,
+      'SELECT title FROM chapters WHERE book_id = ?',
+      [input.bookId],
+    );
+    let maxIndex = rows.length;
+    for (const row of rows) {
+      const match = /^第(\d+)章/.exec(row.title.trim());
+      if (match) {
+        maxIndex = Math.max(maxIndex, Number(match[1]));
+      }
+    }
+    title = `第${maxIndex + 1}章`;
+  }
   const content = input.content ?? '';
+  const volumeId = input.volumeId ?? null;
   await run(
     db,
     `INSERT INTO chapters
        (id, book_id, title, content, status, word_count, summary, summary_at,
-        sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'draft', ?, NULL, NULL, ?, ?, ?)`,
-    [id, input.bookId, title, content, countWords(content), sort, ts, ts],
+        volume_id, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'draft', ?, NULL, NULL, ?, ?, ?, ?)`,
+    [id, input.bookId, title, content, countWords(content), volumeId, sort, ts, ts],
   );
   return {
     id,
@@ -85,6 +102,7 @@ export async function createChapter(
     word_count: countWords(content),
     summary: null,
     summary_at: null,
+    volume_id: volumeId,
     sort,
     created_at: ts,
     updated_at: ts,
@@ -151,6 +169,19 @@ export async function duplicateChapter(db: DB, id: string): Promise<ChapterRow |
 
 export async function deleteChapter(db: DB, id: string): Promise<void> {
   await run(db, 'DELETE FROM chapters WHERE id = ?', [id]);
+}
+
+/** Move a chapter into (or out of, `volumeId = null`) a volume folder. */
+export async function setChapterVolume(
+  db: DB,
+  id: string,
+  volumeId: string | null,
+): Promise<void> {
+  await run(db, 'UPDATE chapters SET volume_id = ?, updated_at = ? WHERE id = ?', [
+    volumeId,
+    now(),
+    id,
+  ]);
 }
 
 /**

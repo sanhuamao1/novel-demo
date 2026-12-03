@@ -3,10 +3,13 @@
  */
 
 import {
+  extractThinking,
   formatAnswer,
   isBrokenReply,
   parseReply,
+  parseReplyWithMeta,
   questionAnswered,
+  splitStreamingContent,
   type ReplyQuestion,
 } from '../src/lib/reply';
 
@@ -133,6 +136,97 @@ describe('parseReply', () => {
   it('returns empty text for empty input', () => {
     expect(parseReply('')).toEqual({ type: 'text', content: '' });
     expect(parseReply('   ')).toEqual({ type: 'text', content: '' });
+  });
+
+  it('recovers cards after a closing </think> marker', () => {
+    const raw =
+      '分析一下这本书的卖点……\n</think>\n' +
+      JSON.stringify({ type: 'cards', items: [{ title: '作品企划', contentMd: '正文' }] });
+    const reply = parseReply(raw);
+    expect(reply.type).toBe('cards');
+  });
+
+  it('picks the last complete object when several are concatenated (truncated tail)', () => {
+    const first = JSON.stringify({
+      type: 'cards',
+      items: [{ title: '第一版', contentMd: 'A' }],
+    });
+    const secondTruncated = '{"type":"cards","items":[{"title":"第二版","contentMd":"B';
+    const raw = `一些思考文字。\n${first}\n${secondTruncated}`;
+    const reply = parseReply(raw);
+    expect(reply.type).toBe('cards');
+    if (reply.type === 'cards') {
+      expect(reply.items[0].title).toBe('第一版');
+    }
+  });
+
+  it('picks the last complete reply object when both are valid', () => {
+    const first = JSON.stringify({ type: 'cards', items: [{ title: '草稿', contentMd: 'A' }] });
+    const second = JSON.stringify({ type: 'cards', items: [{ title: '终稿', contentMd: 'B' }] });
+    const reply = parseReply(`${first}\n${second}`);
+    expect(reply.type).toBe('cards');
+    if (reply.type === 'cards') {
+      expect(reply.items[0].title).toBe('终稿');
+    }
+  });
+
+  it('parses a question that follows reasoning prose', () => {
+    const raw =
+      '让我先确认核心冲突。\n' +
+      JSON.stringify({
+        type: 'question',
+        topic: '核心冲突',
+        question: '主线冲突是什么？',
+        options: [{ label: 'A' }, { label: 'B' }],
+      });
+    const reply = parseReply(raw);
+    expect(reply.type).toBe('question');
+  });
+});
+
+describe('extractThinking / parseReplyWithMeta', () => {
+  it('collects <think> bodies and leading prose before the JSON', () => {
+    const raw =
+      '<think>内部推理一。</think>\n' +
+      '我决定先问一个问题。\n' +
+      JSON.stringify({ type: 'question', topic: 't', question: 'q', options: [{ label: 'a' }] });
+    const thinking = extractThinking(raw);
+    expect(thinking).toContain('内部推理一。');
+    expect(thinking).toContain('我决定先问一个问题。');
+    const meta = parseReplyWithMeta(raw);
+    expect(meta.reply.type).toBe('question');
+    expect(meta.thinking).toBe(thinking);
+  });
+
+  it('returns empty thinking for a bare reply', () => {
+    expect(extractThinking(JSON.stringify({ type: 'text', content: 'hi' }))).toBe('');
+    expect(extractThinking('普通一句话')).toBe('');
+  });
+});
+
+describe('splitStreamingContent', () => {
+  it('reports no JSON and returns the whole buffer as thinking', () => {
+    const split = splitStreamingContent('正在分析这本书的核心卖点与差异化');
+    expect(split.jsonStarted).toBe(false);
+    expect(split.thinking).toBe('正在分析这本书的核心卖点与差异化');
+  });
+
+  it('flags jsonStarted at {" and keeps the preceding reasoning', () => {
+    const split = splitStreamingContent('先说结论。\n{"type":"cards","items":[');
+    expect(split.jsonStarted).toBe(true);
+    expect(split.thinking).toBe('先说结论。');
+  });
+
+  it('flags jsonStarted on a code fence opening', () => {
+    const split = splitStreamingContent('思考中\n```json\n{"type":"cards"');
+    expect(split.jsonStarted).toBe(true);
+    expect(split.thinking).toBe('思考中');
+  });
+
+  it('strips <think> tags from the live thinking text', () => {
+    const split = splitStreamingContent('<think>推理一下</think>先说结论');
+    expect(split.jsonStarted).toBe(false);
+    expect(split.thinking).toBe('推理一下先说结论');
   });
 });
 

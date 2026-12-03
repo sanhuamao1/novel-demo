@@ -1,34 +1,43 @@
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
+import ReorderableList, {
+  reorderItems,
+  useReorderableDrag,
+  type ReorderableListReorderEvent,
+} from 'react-native-reorderable-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ChevronIcon } from '../../components/CopyIcon';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
+import { getVolumeCategory } from '../../db/repos/categories';
 import {
   createChapter,
   deleteChapter,
   listChapters,
   reorderChapters,
+  setChapterVolume,
   updateChapterStatus,
   updateChapterTitle,
   type ChapterFilter,
 } from '../../db/repos/chapters';
 import {
-  countCardsByCategory,
-  listCategories,
-} from '../../db/repos/categories';
-import {
   createItem,
   deleteItemCascade,
-  duplicateItem,
   listByCategory,
   prefillTemplateForCategory,
   renameItemCascade,
@@ -40,7 +49,6 @@ import {
   CHAPTER_STATUS_OPTIONS,
   formatWordCount,
 } from '../../lib/format';
-import { previewText } from '../../lib/plaintext';
 import type { ChaptersStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -48,13 +56,6 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<ChaptersStackParamList, 'ChapterList'>;
 
 type Anchor = { x: number; y: number; w: number; h: number };
-type Tab = 'chapters' | 'outline' | 'event';
-
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'chapters', label: '章节' },
-  { key: 'outline', label: '大纲' },
-  { key: 'event', label: '事件' },
-];
 
 const FILTERS: { key: ChapterFilter['status']; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -63,16 +64,20 @@ const FILTERS: { key: ChapterFilter['status']; label: string }[] = [
   { key: 'revise', label: '待改' },
 ];
 
+/** Flattened list model: folder headers (non-draggable) + chapter rows. */
+type Entry =
+  | { kind: 'header'; key: string; volume: LoreItemRow; count: number }
+  | { kind: 'chapter'; key: string; chapter: ChapterRow; hidden: boolean; indented: boolean };
+
 type RowProps = {
   chapter: ChapterRow;
-  number: number;
-  canReorder: boolean;
   onOpen: () => void;
   onMenu: () => void;
   onStatus: (anchor: Anchor) => void;
+  onBeforeDrag: () => void;
 };
 
-function ChapterRowView({ chapter, number, canReorder, onOpen, onMenu, onStatus }: RowProps) {
+function ChapterRowView({ chapter, onOpen, onMenu, onStatus, onBeforeDrag }: RowProps) {
   const drag = useReorderableDrag();
   const dotRef = useRef<ComponentRef<typeof View>>(null);
   const summary = chapter.summary?.split('\n')[0];
@@ -81,27 +86,35 @@ function ChapterRowView({ chapter, number, canReorder, onOpen, onMenu, onStatus 
     dotRef.current?.measureInWindow((x, y, w, h) => onStatus({ x, y, w, h }));
   };
 
+  const startDrag = () => {
+    onBeforeDrag();
+    drag();
+  };
+
   return (
     <View style={styles.row}>
       <Pressable
-        onLongPress={drag}
+        onLongPress={startDrag}
         delayLongPress={120}
-        disabled={!canReorder}
         hitSlop={8}
-        style={[styles.handle, !canReorder && styles.handleDisabled]}>
+        style={styles.handle}
+        accessibilityRole="button"
+        accessibilityLabel="拖动章节">
         <Text style={styles.handleText}>☰</Text>
       </Pressable>
 
       <Pressable style={styles.rowBody} onPress={onOpen} onLongPress={onMenu} delayLongPress={350}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {number}. {chapter.title}
-        </Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {chapter.title}
+          </Text>
+          <Text style={styles.metaText}>{formatWordCount(chapter.word_count)} 字</Text>
+        </View>
         {summary ? (
           <Text style={styles.rowSummary} numberOfLines={1}>
             {summary}
           </Text>
         ) : null}
-        <Text style={styles.metaText}>{formatWordCount(chapter.word_count)} 字</Text>
       </Pressable>
 
       <View ref={dotRef} collapsable={false} style={styles.dotSlot}>
@@ -122,76 +135,50 @@ export function ChapterListScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
+  const toast = useToast();
 
-  const [tab, setTab] = useState<Tab>('chapters');
   const [chapters, setChapters] = useState<ChapterRow[]>([]);
+  const [volumes, setVolumes] = useState<LoreItemRow[]>([]);
+  const [volumeCategory, setVolumeCategory] = useState<CategoryRow | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
   const [statusFilter, setStatusFilter] = useState<ChapterFilter['status']>('all');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [outlineCategory, setOutlineCategory] = useState<CategoryRow | null>(null);
-  const [eventCategory, setEventCategory] = useState<CategoryRow | null>(null);
-  const [auxItems, setAuxItems] = useState<LoreItemRow[]>([]);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
 
   const [menuChapter, setMenuChapter] = useState<ChapterRow | null>(null);
   const [renamingChapter, setRenamingChapter] = useState<ChapterRow | null>(null);
   const [deletingChapter, setDeletingChapter] = useState<ChapterRow | null>(null);
   const [statusChapter, setStatusChapter] = useState<ChapterRow | null>(null);
   const [statusAnchor, setStatusAnchor] = useState<Anchor | null>(null);
+  const [movingChapter, setMovingChapter] = useState<ChapterRow | null>(null);
 
-  const [menuItem, setMenuItem] = useState<LoreItemRow | null>(null);
-  const [renamingItem, setRenamingItem] = useState<LoreItemRow | null>(null);
-  const [deletingItem, setDeletingItem] = useState<LoreItemRow | null>(null);
-
-  const auxCategoryId =
-    tab === 'outline'
-      ? outlineCategory?.id ?? null
-      : tab === 'event'
-        ? eventCategory?.id ?? null
-        : null;
+  const [menuVolume, setMenuVolume] = useState<LoreItemRow | null>(null);
+  const [renamingVolume, setRenamingVolume] = useState<LoreItemRow | null>(null);
+  const [deletingVolume, setDeletingVolume] = useState<LoreItemRow | null>(null);
 
   const load = useCallback(async () => {
     if (!bookId) {
       return;
     }
     const db = await getDb();
-    const [rows, cats, cardCounts] = await Promise.all([
+    const [rows, cat] = await Promise.all([
       listChapters(db, bookId),
-      listCategories(db, bookId),
-      countCardsByCategory(db, bookId),
+      getVolumeCategory(db, bookId),
     ]);
+    const volumeRows = cat ? await listByCategory(db, cat.id) : [];
     setChapters(rows);
-    const outline = cats.find(c => c.placement === 'outline') ?? null;
-    const event = cats.find(c => c.placement === 'event') ?? null;
-    setOutlineCategory(outline);
-    setEventCategory(event);
-    setCounts(cardCounts);
-
-    const activeId =
-      tab === 'outline' ? outline?.id ?? null : tab === 'event' ? event?.id ?? null : null;
-    setAuxItems(activeId ? await listByCategory(db, activeId) : []);
-  }, [bookId, tab]);
+    setVolumeCategory(cat);
+    setVolumes(volumeRows);
+  }, [bookId]);
 
   useFocusEffect(
     useCallback(() => {
       load().catch(error => console.log('[Moxia] load chapters failed', error));
     }, [load]),
   );
-
-  const switchTab = useCallback(
-    (next: Tab) => {
-      if (next === tab) {
-        return;
-      }
-      setTab(next);
-      setQuery('');
-      setSearchOpen(false);
-    },
-    [tab],
-  );
-
-  const canReorder = tab === 'chapters' && statusFilter === 'all' && query.trim() === '';
 
   const visibleChapters = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -209,59 +196,60 @@ export function ChapterListScreen() {
     });
   }, [chapters, statusFilter, query]);
 
-  const visibleAux = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) {
-      return auxItems;
-    }
-    return auxItems.filter(
-      item =>
-        item.title.toLowerCase().includes(term) ||
-        item.content_md.toLowerCase().includes(term),
+  const isFiltering = statusFilter !== 'all' || query.trim() !== '';
+
+  // Flatten into header/chapter entries. Every chapter stays in the list even
+  // when its folder is collapsed (rendered as a hidden zero-height row) so the
+  // reorder library's index-based tracking stays stable while dragging.
+  const entries = useMemo<Entry[]>(() => {
+    const out: Entry[] = [];
+    const volumeIds = new Set(volumes.map(v => v.id));
+    const ungrouped = visibleChapters.filter(
+      c => !c.volume_id || !volumeIds.has(c.volume_id),
     );
-  }, [auxItems, query]);
+    for (const chapter of ungrouped) {
+      out.push({ kind: 'chapter', key: `c:${chapter.id}`, chapter, hidden: false, indented: false });
+    }
+    for (const volume of volumes) {
+      const kids = visibleChapters.filter(c => c.volume_id === volume.id);
+      if (isFiltering && kids.length === 0) {
+        continue;
+      }
+      const count = chapters.filter(c => c.volume_id === volume.id).length;
+      out.push({ kind: 'header', key: `h:${volume.id}`, volume, count });
+      const hidden = !isFiltering && !!collapsed[volume.id];
+      for (const chapter of kids) {
+        out.push({ kind: 'chapter', key: `c:${chapter.id}`, chapter, hidden, indented: true });
+      }
+    }
+    return out;
+  }, [visibleChapters, volumes, chapters, collapsed, isFiltering]);
 
-  const numberById = useMemo(() => {
-    const map = new Map<string, number>();
-    chapters.forEach((chapter, index) => map.set(chapter.id, index + 1));
-    return map;
-  }, [chapters]);
-
-  const outlineCount = outlineCategory ? counts[outlineCategory.id] ?? 0 : 0;
-  const eventCount = eventCategory ? counts[eventCategory.id] ?? 0 : 0;
-
-  const handleReorder = useCallback(
-    (event: { from: number; to: number }) => {
-      const next = reorderItems(chapters, event.from, event.to);
-      setChapters(next);
-      getDb()
-        .then(db => reorderChapters(db, next.map(chapter => chapter.id)))
-        .catch(error => console.log('[Moxia] reorder chapters failed', error));
+  const handleAddChapter = useCallback(
+    async (volumeId: string | null) => {
+      if (!bookId) {
+        return;
+      }
+      const db = await getDb();
+      const chapter = await createChapter(db, { bookId, volumeId });
+      navigation.navigate('ChapterEditor', { chapterId: chapter.id });
     },
-    [chapters],
+    [bookId, navigation],
   );
 
-  const handleAdd = useCallback(async () => {
-    if (!bookId) {
+  const handleAddVolume = useCallback(async () => {
+    if (!bookId || !volumeCategory) {
       return;
     }
     const db = await getDb();
-    if (tab === 'chapters') {
-      const chapter = await createChapter(db, { bookId });
-      navigation.navigate('ChapterEditor', { chapterId: chapter.id });
-      return;
-    }
-    if (!auxCategoryId) {
-      return;
-    }
-    const skeleton = await prefillTemplateForCategory(db, auxCategoryId);
-    const item = await createItem(db, { bookId, categoryId: auxCategoryId, content: skeleton });
-    navigation.navigate('ItemEdit', {
-      itemId: item.id,
-      categoryId: auxCategoryId,
-      isNew: true,
-    });
-  }, [bookId, tab, auxCategoryId, navigation]);
+    const skeleton = await prefillTemplateForCategory(db, volumeCategory.id);
+    await createItem(db, { bookId, categoryId: volumeCategory.id, content: skeleton });
+    await load();
+  }, [bookId, volumeCategory, load]);
+
+  const toggleVolume = useCallback((id: string) => {
+    setCollapsed(current => ({ ...current, [id]: !current[id] }));
+  }, []);
 
   const handleRenameChapter = useCallback(
     async (title: string) => {
@@ -295,55 +283,131 @@ export function ChapterListScreen() {
     [load],
   );
 
-  const handleDuplicateItem = useCallback(
-    async (item: LoreItemRow) => {
+  const handleMoveChapter = useCallback(
+    async (chapter: ChapterRow, volumeId: string | null) => {
+      setMovingChapter(null);
+      if (chapter.volume_id === volumeId) {
+        return;
+      }
       const db = await getDb();
-      await duplicateItem(db, item.id);
+      await setChapterVolume(db, chapter.id, volumeId);
       await load();
     },
     [load],
   );
 
-  const handleRenameItem = useCallback(
+  const handleReorder = useCallback(
+    (event: ReorderableListReorderEvent) => {
+      const next = reorderItems(entries, event.from, event.to);
+      // Walk the reordered list; a chapter belongs to the nearest header above
+      // it (none = 未分篇). This makes the drop target self-correcting and lets
+      // dragging a chapter out above the first folder detach it.
+      let currentVolume: string | null = null;
+      const orderedChapterIds: string[] = [];
+      const changes: { id: string; volumeId: string | null }[] = [];
+      for (const entry of next) {
+        if (entry.kind === 'header') {
+          currentVolume = entry.volume.id;
+          continue;
+        }
+        orderedChapterIds.push(entry.chapter.id);
+        if (entry.chapter.volume_id !== currentVolume) {
+          changes.push({ id: entry.chapter.id, volumeId: currentVolume });
+        }
+      }
+      setCollapsed({});
+      getDb()
+        .then(async db => {
+          for (const change of changes) {
+            await setChapterVolume(db, change.id, change.volumeId);
+          }
+          await reorderChapters(db, orderedChapterIds);
+          await load();
+        })
+        .catch(error => console.log('[Moxia] reorder chapters failed', error));
+    },
+    [entries, load],
+  );
+
+  const handleRenameVolume = useCallback(
     async (title: string) => {
-      if (!renamingItem) {
+      if (!renamingVolume) {
         return;
       }
       const db = await getDb();
-      await renameItemCascade(db, {
-        id: renamingItem.id,
-        bookId: renamingItem.book_id,
-        oldTitle: renamingItem.title,
+      const result = await renameItemCascade(db, {
+        id: renamingVolume.id,
+        bookId: renamingVolume.book_id,
+        oldTitle: renamingVolume.title,
         newTitle: title,
       });
-      setRenamingItem(null);
+      setRenamingVolume(null);
       await load();
+      if (result.refCount > 0 || result.relationCount > 0) {
+        toast.success(
+          `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
+        );
+      }
     },
-    [renamingItem, load],
+    [renamingVolume, load, toast],
   );
 
-  const handleDeleteItem = useCallback(async () => {
-    if (!deletingItem) {
+  const handleDeleteVolume = useCallback(async () => {
+    if (!deletingVolume) {
       return;
     }
     const db = await getDb();
-    await deleteItemCascade(db, { id: deletingItem.id, bookId: deletingItem.book_id });
-    setDeletingItem(null);
+    await deleteItemCascade(db, {
+      id: deletingVolume.id,
+      bookId: deletingVolume.book_id,
+    });
+    setDeletingVolume(null);
     await load();
-  }, [deletingItem, load]);
+  }, [deletingVolume, load]);
+
+  const addMenuItems: ActionSheetItem[] = [
+    { label: '新建章', onPress: () => handleAddChapter(null) },
+    { label: '新建篇', onPress: () => handleAddVolume() },
+  ];
 
   const chapterMenuItems: ActionSheetItem[] = menuChapter
     ? [
+        { label: '移动到篇…', onPress: () => setMovingChapter(menuChapter) },
         { label: '重命名', onPress: () => setRenamingChapter(menuChapter) },
         { label: '删除', onPress: () => setDeletingChapter(menuChapter), destructive: true },
       ]
     : [];
 
-  const itemMenuItems: ActionSheetItem[] = menuItem
+  const moveItems: ActionSheetItem[] = movingChapter
     ? [
-        { label: '重命名', onPress: () => setRenamingItem(menuItem) },
-        { label: '复制', onPress: () => handleDuplicateItem(menuItem) },
-        { label: '删除', onPress: () => setDeletingItem(menuItem), destructive: true },
+        ...volumes.map(volume => ({
+          label: movingChapter.volume_id === volume.id ? `${volume.title}（当前）` : volume.title,
+          onPress: () => handleMoveChapter(movingChapter, volume.id),
+        })),
+        ...(movingChapter.volume_id
+          ? [
+              {
+                label: '移出篇',
+                onPress: () => handleMoveChapter(movingChapter, null),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  const volumeMenuItems: ActionSheetItem[] = menuVolume
+    ? [
+        {
+          label: '打开篇纲',
+          onPress: () =>
+            volumeCategory &&
+            navigation.navigate('ItemEdit', {
+              itemId: menuVolume.id,
+              categoryId: volumeCategory.id,
+            }),
+        },
+        { label: '重命名', onPress: () => setRenamingVolume(menuVolume) },
+        { label: '删除', onPress: () => setDeletingVolume(menuVolume), destructive: true },
       ]
     : [];
 
@@ -366,82 +430,67 @@ export function ChapterListScreen() {
     setStatusAnchor(null);
   }, []);
 
-  const renderChapter = ({ item }: { item: ChapterRow }) => (
-    <ChapterRowView
-      chapter={item}
-      number={numberById.get(item.id) ?? 0}
-      canReorder={canReorder}
-      onOpen={() => navigation.navigate('ChapterEditor', { chapterId: item.id })}
-      onMenu={() => setMenuChapter(item)}
-      onStatus={anchor => {
-        setStatusChapter(item);
-        setStatusAnchor(anchor);
-      }}
-    />
-  );
-
-  const renderAuxItem = ({ item }: { item: LoreItemRow }) => {
-    const preview = previewText(item.content_md);
+  const renderEntry = ({ item }: { item: Entry }) => {
+    if (item.kind === 'header') {
+      const volume = item.volume;
+      return (
+        <View style={styles.folderHeader}>
+          <Pressable
+            style={styles.folderTitleRow}
+            onPress={() => toggleVolume(volume.id)}
+            onLongPress={() => setMenuVolume(volume)}
+            delayLongPress={350}>
+            <ChevronIcon open={!collapsed[volume.id]} color={colors.textMuted} size={16} />
+            <Text style={styles.folderTitle} numberOfLines={1}>
+              {volume.title}
+            </Text>
+            <Text style={styles.folderCount}>{item.count}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              handleAddChapter(volume.id).catch(error =>
+                console.log('[Moxia] add chapter to volume failed', error),
+              );
+            }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="在本篇新建章节">
+            <Text style={styles.folderAddText}>＋</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (item.hidden) {
+      return <View style={styles.hiddenRow} />;
+    }
+    const chapter = item.chapter;
     return (
-      <Pressable
-        onPress={() =>
-          navigation.navigate('ItemPreview', {
-            itemId: item.id,
-            categoryId: auxCategoryId ?? undefined,
-          })
-        }
-        onLongPress={() => setMenuItem(item)}
-        delayLongPress={350}
-        style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-        <Text style={styles.cardTitle} numberOfLines={1}>
-          {item.title}
-        </Text>
-        {preview ? (
-          <Text style={styles.cardPreview} numberOfLines={2}>
-            {preview}
-          </Text>
-        ) : null}
-      </Pressable>
+      <View style={item.indented ? styles.indentedRow : undefined}>
+        <ChapterRowView
+          chapter={chapter}
+          onOpen={() => navigation.navigate('ChapterEditor', { chapterId: chapter.id })}
+          onMenu={() => setMenuChapter(chapter)}
+          onStatus={anchor => {
+            setStatusChapter(chapter);
+            setStatusAnchor(anchor);
+          }}
+          onBeforeDrag={() => setCollapsed({})}
+        />
+      </View>
     );
   };
 
+  const empty = entries.length === 0;
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.tabs}>
-        {TABS.map(item => {
-          const active = item.key === tab;
-          const count =
-            item.key === 'chapters'
-              ? chapters.length
-              : item.key === 'outline'
-                ? outlineCount
-                : eventCount;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => switchTab(item.key)}
-              style={styles.tabItem}>
-              <View style={styles.tabLabelRow}>
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                  {item.label}
-                </Text>
-                <Text style={[styles.tabCount, active && styles.tabCountActive]}>
-                  {count}
-                </Text>
-              </View>
-              <View style={[styles.tabUnderline, active && styles.tabUnderlineActive]} />
-            </Pressable>
-          );
-        })}
-      </View>
-
       <View style={styles.actionsRow}>
         {searchOpen ? (
           <>
             <SearchInput
               value={query}
               onChangeText={setQuery}
-              placeholder={tab === 'chapters' ? '搜索标题或正文' : '搜索本分类标题或正文'}
+              placeholder="搜索标题或正文"
               autoFocus
               style={styles.headerSearch}
             />
@@ -456,31 +505,27 @@ export function ChapterListScreen() {
           </>
         ) : (
           <>
-            {tab === 'chapters' ? (
-              <View style={styles.filterPills}>
-                {FILTERS.map(filter => {
-                  const active = filter.key === statusFilter;
-                  return (
-                    <Pressable
-                      key={filter.key}
-                      onPress={() => setStatusFilter(filter.key)}
-                      style={[styles.filterPill, active && styles.filterPillActive]}>
-                      <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                        {filter.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null}
+            <View style={styles.filterPills}>
+              {FILTERS.map(filter => {
+                const active = filter.key === statusFilter;
+                return (
+                  <Pressable
+                    key={filter.key}
+                    onPress={() => setStatusFilter(filter.key)}
+                    style={[styles.filterPill, active && styles.filterPillActive]}>
+                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                      {filter.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
             <View style={styles.actionsRight}>
               <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
                 <SearchIcon color={colors.textMuted} />
               </Pressable>
               <Pressable
-                onPress={() => {
-                  handleAdd().catch(error => console.log('[Moxia] add failed', error));
-                }}
+                onPress={() => setAddMenuOpen(true)}
                 hitSlop={10}
                 style={styles.addButton}>
                 <Text style={styles.addButtonText}>＋</Text>
@@ -490,41 +535,25 @@ export function ChapterListScreen() {
         )}
       </View>
 
-      {tab === 'chapters' ? (
-        visibleChapters.length === 0 ? (
-          <EmptyState
-            title={chapters.length === 0 ? '还没有章节' : '没有匹配的章节'}
-            body={chapters.length === 0 ? '点击右侧 ＋ 写下第一章。' : '换个筛选或关键词试试。'}
-          />
-        ) : (
-          <ReorderableList
-            data={visibleChapters}
-            keyExtractor={item => item.id}
-            renderItem={renderChapter}
-            onReorder={handleReorder}
-            dragEnabled={canReorder}
-            style={styles.list}
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: insets.bottom + spacing.xl },
-            ]}
-            showsVerticalScrollIndicator={false}
-          />
-        )
-      ) : visibleAux.length === 0 ? (
+      {empty ? (
         <EmptyState
           title={
-            auxItems.length === 0
-              ? `还没有${tab === 'outline' ? '大纲' : '事件'}卡片`
-              : '没有匹配的卡片'
+            chapters.length === 0 && volumes.length === 0 ? '还没有章节' : '没有匹配的章节'
           }
-          body={auxItems.length === 0 ? '点击右侧 ＋ 新建一张卡片。' : '换个关键词试试。'}
+          body={
+            chapters.length === 0 && volumes.length === 0
+              ? '点击右侧 ＋ 写下第一章或新建一篇。'
+              : '换个筛选或关键词试试。'
+          }
         />
       ) : (
-        <FlatList
-          data={visibleAux}
-          keyExtractor={item => item.id}
-          renderItem={renderAuxItem}
+        <ReorderableList
+          data={entries}
+          keyExtractor={item => item.key}
+          renderItem={renderEntry}
+          onReorder={handleReorder}
+          dragEnabled={!isFiltering}
+          style={styles.list}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + spacing.xl },
@@ -534,6 +563,13 @@ export function ChapterListScreen() {
       )}
 
       <ActionSheet
+        visible={addMenuOpen}
+        title="新建"
+        items={addMenuItems}
+        onClose={() => setAddMenuOpen(false)}
+      />
+
+      <ActionSheet
         visible={menuChapter !== null}
         title={menuChapter?.title}
         items={chapterMenuItems}
@@ -541,10 +577,17 @@ export function ChapterListScreen() {
       />
 
       <ActionSheet
-        visible={menuItem !== null}
-        title={menuItem?.title}
-        items={itemMenuItems}
-        onClose={() => setMenuItem(null)}
+        visible={movingChapter !== null}
+        title={movingChapter ? `移动《${movingChapter.title}》` : undefined}
+        items={moveItems}
+        onClose={() => setMovingChapter(null)}
+      />
+
+      <ActionSheet
+        visible={menuVolume !== null}
+        title={menuVolume?.title}
+        items={volumeMenuItems}
+        onClose={() => setMenuVolume(null)}
       />
 
       <Popover
@@ -565,12 +608,12 @@ export function ChapterListScreen() {
       />
 
       <PromptDialog
-        visible={renamingItem !== null}
-        title="重命名卡片"
-        initialValue={renamingItem?.title ?? ''}
-        placeholder="卡片名称"
-        onConfirm={handleRenameItem}
-        onCancel={() => setRenamingItem(null)}
+        visible={renamingVolume !== null}
+        title="重命名篇"
+        initialValue={renamingVolume?.title ?? ''}
+        placeholder="篇名"
+        onConfirm={handleRenameVolume}
+        onCancel={() => setRenamingVolume(null)}
       />
 
       <ConfirmDialog
@@ -584,13 +627,13 @@ export function ChapterListScreen() {
       />
 
       <ConfirmDialog
-        visible={deletingItem !== null}
-        title={`删除「${deletingItem?.title ?? ''}」？`}
-        message="该卡片将被永久删除，无法恢复。"
+        visible={deletingVolume !== null}
+        title={`删除「${deletingVolume?.title ?? ''}」？`}
+        message="篇纲卡片将被删除，篇内章节会回到篇外，不会被删除。"
         confirmLabel="删除"
         destructive
-        onConfirm={handleDeleteItem}
-        onCancel={() => setDeletingItem(null)}
+        onConfirm={handleDeleteVolume}
+        onCancel={() => setDeletingVolume(null)}
       />
     </View>
   );
@@ -600,48 +643,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  tabs: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    paddingTop: spacing.sm,
-  },
-  tabLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingBottom: spacing.sm,
-  },
-  tabLabel: {
-    color: colors.textMuted,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  tabLabelActive: {
-    color: colors.text,
-  },
-  tabCount: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '800',
-  },
-  tabCountActive: {
-    color: colors.accent,
-  },
-  tabUnderline: {
-    height: 2,
-    alignSelf: 'stretch',
-    backgroundColor: 'transparent',
-    borderRadius: 1,
-  },
-  tabUnderlineActive: {
-    backgroundColor: colors.accent,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -702,31 +703,71 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
+  folderHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  folderTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  folderTitle: {
+    flexShrink: 1,
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '800',
+  },
+  folderCount: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginLeft: 2,
+  },
+  folderAddText: {
+    color: colors.accent,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+    paddingHorizontal: spacing.sm,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.xs,
+    paddingRight: spacing.md,
     marginBottom: spacing.sm,
   },
   handle: {
     paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-  },
-  handleDisabled: {
-    opacity: 0.25,
+    paddingVertical: spacing.xs,
   },
   handleText: {
     color: colors.textMuted,
     fontSize: fontSize.md,
   },
+  hiddenRow: {
+    height: 0,
+  },
+  indentedRow: {
+    paddingLeft: spacing.lg,
+  },
   rowBody: {
     flex: 1,
-    paddingHorizontal: spacing.sm,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   rowTitle: {
+    flex: 1,
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '600',
@@ -739,37 +780,15 @@ const styles = StyleSheet.create({
   metaText: {
     color: colors.textMuted,
     fontSize: fontSize.xs,
-    marginTop: 4,
   },
   dotSlot: {
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   statusDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  cardPressed: {
-    opacity: 0.85,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  cardPreview: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    lineHeight: 20,
-    marginTop: spacing.xs,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
 });

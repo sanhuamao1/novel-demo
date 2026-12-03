@@ -10,6 +10,7 @@ import { CategoryEditScreen } from '../features/lore/CategoryEditScreen';
 import { CategoryListScreen } from '../features/lore/CategoryListScreen';
 import { ItemEditScreen } from '../features/lore/ItemEditScreen';
 import { ItemPreviewScreen } from '../features/lore/ItemPreviewScreen';
+import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
 import { SceneEditScreen } from '../features/settings/SceneEditScreen';
@@ -19,10 +20,11 @@ import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
 import { TemplateListScreen } from '../features/templates/TemplateListScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
 import { colors } from '../theme/tokens';
-import { AiIcon, ChaptersIcon, LoreIcon, SettingsIcon } from './TabIcons';
+import { AiIcon, ChaptersIcon, LoreIcon, OutlineIcon, SettingsIcon } from './TabIcons';
 import type {
   ChaptersStackParamList,
   LoreStackParamList,
+  OutlineStackParamList,
   SettingsStackParamList,
   TabParamList,
 } from './types';
@@ -41,6 +43,18 @@ function ChaptersStackScreen() {
       <ChaptersStack.Screen name="ItemPreview" component={ItemPreviewScreen} />
       <ChaptersStack.Screen name="ItemEdit" component={ItemEditScreen} />
     </ChaptersStack.Navigator>
+  );
+}
+
+const OutlineStack = createNativeStackNavigator<OutlineStackParamList>();
+
+function OutlineStackScreen() {
+  return (
+    <OutlineStack.Navigator screenOptions={{ headerShown: false }}>
+      <OutlineStack.Screen name="OutlineHome" component={OutlineHomeScreen} />
+      <OutlineStack.Screen name="ItemPreview" component={ItemPreviewScreen} />
+      <OutlineStack.Screen name="ItemEdit" component={ItemEditScreen} />
+    </OutlineStack.Navigator>
   );
 }
 
@@ -85,6 +99,12 @@ const LORE_OPTIONS = {
   title: '设定',
   tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
     <LoreIcon color={color} focused={focused} size={size} />
+  ),
+};
+const OUTLINE_OPTIONS = {
+  title: '大纲',
+  tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
+    <OutlineIcon color={color} focused={focused} size={size} />
   ),
 };
 const AI_OPTIONS = {
@@ -138,6 +158,14 @@ export function MainTabs() {
         })}
       />
       <Tab.Screen
+        name="Outline"
+        component={OutlineStackScreen}
+        options={({ route }) => ({
+          ...OUTLINE_OPTIONS,
+          ...tabBarVisibility(route, ['OutlineHome']),
+        })}
+      />
+      <Tab.Screen
         name="Lore"
         component={LoreStackScreen}
         options={({ route }) => ({
@@ -145,7 +173,11 @@ export function MainTabs() {
           ...tabBarVisibility(route, ['CategoryList']),
         })}
       />
-      <Tab.Screen name="Ai" component={AiTabScreen} options={AI_OPTIONS} />
+      <Tab.Screen
+        name="Ai"
+        component={AiTabScreen}
+        options={{ ...AI_OPTIONS, tabBarHideOnKeyboard: false }}
+      />
       <Tab.Screen
         name="Settings"
         component={SettingsStackScreen}

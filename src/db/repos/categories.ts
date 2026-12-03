@@ -49,6 +49,18 @@ export async function getCategory(db: DB, id: string): Promise<CategoryRow | nul
   return queryOne<CategoryRow>(db, 'SELECT * FROM lore_categories WHERE id = ?', [id]);
 }
 
+/** The book's 篇纲 category (a chapter's volume source), located by stable key. */
+export async function getVolumeCategory(
+  db: DB,
+  bookId: string,
+): Promise<CategoryRow | null> {
+  return queryOne<CategoryRow>(
+    db,
+    "SELECT * FROM lore_categories WHERE book_id = ? AND preset_key = 'outline_volume' LIMIT 1",
+    [bookId],
+  );
+}
+
 /** Card counts per category in one grouped query (avoids N+1 on the grid). */
 export async function countCardsByCategory(
   db: DB,
@@ -102,8 +114,8 @@ export async function createCategory(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-          card_template_id, card_gen_scene_id, is_preset, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, ?, 0, ?, ?, ?)`,
+          card_template_id, card_gen_scene_id, preset_key, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, ?, NULL, ?, ?, ?)`,
       [id, input.bookId, name, icon, input.view, templateId, generatorSceneId, sort, ts, ts],
     );
     if (input.view === 'document') {
@@ -131,7 +143,7 @@ export async function createCategory(
     graph_layout_json: '{}',
     card_template_id: templateId,
     card_gen_scene_id: generatorSceneId,
-    is_preset: 0,
+    preset_key: null,
     sort,
     created_at: ts,
     updated_at: ts,

@@ -254,6 +254,18 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute("ALTER TABLE scenes ADD COLUMN context_json TEXT NOT NULL DEFAULT '[]'");
   },
+  // v10: categories get a stable `preset_key` (replacing the ambiguous
+  // `is_preset` flag) so the app can locate presets by identity, not name.
+  // Chapters gain `volume_id` linking them to a 篇纲 outline card (1:N); the
+  // card itself stays a generic `lore_items` row. Deleting the card drops the
+  // link (SET NULL) without touching the chapter. Dev-stage: re-seeded.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE lore_categories ADD COLUMN preset_key TEXT');
+    await db.execute('ALTER TABLE lore_categories DROP COLUMN is_preset');
+    await db.execute(
+      'ALTER TABLE chapters ADD COLUMN volume_id TEXT REFERENCES lore_items(id) ON DELETE SET NULL',
+    );
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -266,4 +278,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;

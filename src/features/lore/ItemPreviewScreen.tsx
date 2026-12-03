@@ -65,6 +65,8 @@ export function ItemPreviewScreen() {
   );
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
+  /** False until the very first load resolves — gates the full-screen spinner. */
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
 
   // Follow a fresh route target (e.g. a pushed preview of another card).
   useEffect(() => {
@@ -72,50 +74,57 @@ export function ItemPreviewScreen() {
   }, [route.params.itemId]);
 
   const load = useCallback(async () => {
-    const db = await getDb();
-    const target = await getItem(db, activeId);
-    if (!target) {
-      setItem(null);
+    // Only the first load blanks the whole screen; subsequent switches keep the
+    // header + rail mounted and swap just the content column.
+    setLoading(true);
+    try {
+      const db = await getDb();
+      const target = await getItem(db, activeId);
+      if (!target) {
+        setItem(null);
+        setSiblings([]);
+        setContent('');
+        return;
+      }
+      const cat = await getCategory(db, target.category_id);
+      if (!cat) {
+        setItem(null);
+        setSiblings([]);
+        setContent('');
+        return;
+      }
+      setCategory(cat);
+      setItem(target);
+      setContent(target.content_md);
+
+      const titles = await listItemTitles(db, target.book_id);
+      setNameById(new Map(titles.map(row => [row.id, row.title])));
+
+      if (cat.view === 'card') {
+        const rows = await listByCategory(db, cat.id);
+        setSiblings(rows.map(row => ({ id: row.id, title: row.title })));
+      } else {
+        setSiblings([]);
+      }
+
+      if (cat.enable_relation === 1) {
+        setRelationText(await getRelationsText(db, cat.id));
+        const catItems = await listByCategory(db, cat.id);
+        setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
+      } else {
+        setRelationText('');
+        setCategoryItemIdByTitle(new Map());
+      }
+    } finally {
       setLoading(false);
-      return;
+      setFirstLoadDone(true);
     }
-    const cat = await getCategory(db, target.category_id);
-    if (!cat) {
-      setItem(null);
-      setLoading(false);
-      return;
-    }
-    setCategory(cat);
-    setItem(target);
-    setContent(target.content_md);
-
-    const titles = await listItemTitles(db, target.book_id);
-    setNameById(new Map(titles.map(row => [row.id, row.title])));
-
-    if (cat.view === 'card') {
-      const rows = await listByCategory(db, cat.id);
-      setSiblings(rows.map(row => ({ id: row.id, title: row.title })));
-    } else {
-      setSiblings([]);
-    }
-
-    if (cat.enable_relation === 1) {
-      setRelationText(await getRelationsText(db, cat.id));
-      const catItems = await listByCategory(db, cat.id);
-      setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
-    } else {
-      setRelationText('');
-      setCategoryItemIdByTitle(new Map());
-    }
-    setLoading(false);
   }, [activeId]);
 
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
       load().catch(error => {
         console.log('[Moxia] load preview failed', error);
-        setLoading(false);
       });
     }, [load]),
   );
@@ -154,11 +163,11 @@ export function ItemPreviewScreen() {
   }, [popover, navigation]);
 
   const handleEdit = useCallback(() => {
-    if (!item) {
+    if (!item || loading) {
       return;
     }
     navigation.navigate('ItemEdit', { itemId: item.id, categoryId: category?.id });
-  }, [item, category?.id, navigation]);
+  }, [item, loading, category?.id, navigation]);
 
   const handleAddCard = useCallback(async () => {
     if (!category) {
@@ -205,15 +214,14 @@ export function ItemPreviewScreen() {
       .catch(error => console.log('[Moxia] resolve generator scene failed', error));
   }, [category, navigation]);
 
-  const railWidth = useMemo(() => {
-    const longest = siblings.reduce((max, sib) => Math.max(max, sib.title.length), 2);
-    const estimated = longest * 14 + 56;
-    return Math.min(Math.round(screenWidth * 0.4), Math.max(108, estimated));
-  }, [siblings, screenWidth]);
+  const railMaxWidth = useMemo(
+    () => Math.round(screenWidth * 0.4),
+    [screenWidth],
+  );
 
   const isCardList = category?.view === 'card';
 
-  if (loading) {
+  if (!firstLoadDone) {
     return (
       <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color={colors.accent} />
@@ -259,22 +267,30 @@ export function ItemPreviewScreen() {
         {isCardList ? (
           <CardRail
             items={siblings}
-            activeId={item.id}
-            width={railWidth}
+            activeId={activeId}
+            maxWidth={railMaxWidth}
             onSelect={setActiveId}
             onAdd={handleAddCard}
           />
         ) : null}
 
         <View style={styles.contentColumn}>
-          <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
-          <MarkdownView
-            value={content}
-            itemNameById={nameById}
-            onRefPress={handleRefPress}
-            style={styles.preview}
-            contentPaddingBottom={insets.bottom}
-          />
+          {loading ? (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color={colors.accent} />
+            </View>
+          ) : (
+            <>
+              <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
+              <MarkdownView
+                value={content}
+                itemNameById={nameById}
+                onRefPress={handleRefPress}
+                style={styles.preview}
+                contentPaddingBottom={insets.bottom}
+              />
+            </>
+          )}
         </View>
       </View>
 

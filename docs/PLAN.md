@@ -270,7 +270,7 @@ npx react-native run-android
 
 > 详细实施：`docs/M5.md`（最终形态见其 §J）。
 
-- [x] `OutlineHomeScreen`：顶部胶囊由 `placement IN ('outline','event')` 生成
+- [x] `OutlineHomeScreen`：顶部胶囊由 `placement='outline'` 生成（事件已并入 outline）
 - [x] 每个胶囊 = 该分类卡片列表（独立精简页，编辑复用 `ItemEditScreen`）
 - [x] 新建 / 搜索 / 编辑 / 删除
 - [x] 不做卷层级、时间线、章节关联

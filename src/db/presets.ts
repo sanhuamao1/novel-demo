@@ -17,7 +17,7 @@ import {
   SUMMARY_PROMPT,
 } from './prompts';
 
-export type PresetPlacement = 'lore' | 'outline' | 'event';
+export type PresetPlacement = 'lore' | 'outline';
 export type PresetView = 'card' | 'document';
 
 export type PresetCategory = {
@@ -71,8 +71,10 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: 'org', name: '组织', placement: 'lore', view: 'card', relForward: 1, relBoth: 0, relDesc: 1 },
   { key: 'item', name: '物品', placement: 'lore', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
   { key: 'world', name: '世界观', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relDesc: 0 },
-  { key: 'outline', name: '大纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
-  { key: 'event', name: '事件', placement: 'event', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
+  { key: 'outline_overall', name: '总纲', placement: 'outline', view: 'document', relForward: 0, relBoth: 0, relDesc: 0 },
+  { key: 'outline_volume', name: '篇纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
+  { key: 'outline_chapter', name: '章纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
+  { key: 'event', name: '事件', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relDesc: 0 },
 ];
 
 /** 8 skeleton templates (TECH §5.2). */
@@ -179,7 +181,7 @@ export const BOOK_SCENES: PresetBookScene[] = [
  * mismatch the app wipes user data and re-seeds so every install converges on
  * the latest structure — no backfill. Keep `ai_configs` (API keys) intact.
  */
-export const PRESET_VERSION = 26;
+export const PRESET_VERSION = 31;
 
 /** Which category key gets which generator scene key (bound at book creation). */
 export const CATEGORY_SCENE_MAP: Record<string, string> = {

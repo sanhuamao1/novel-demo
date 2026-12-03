@@ -1,7 +1,12 @@
-import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { readMessageMeta } from '../lib/messageMeta';
-import { parseReply, type AnswerPayload, type ReplyQuestion } from '../lib/reply';
+import {
+  parseReplyWithMeta,
+  splitStreamingContent,
+  type AnswerPayload,
+  type ReplyQuestion,
+} from '../lib/reply';
 import type { CategoryLite } from '../lib/adoptCards';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
@@ -49,8 +54,14 @@ export const MessageBubble = memo(function MessageBubbleView({
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
   const streaming = status === 'streaming';
-  const reply = useMemo(
-    () => (!streaming && content.trim() ? parseReply(content) : null),
+  const parsed = useMemo(
+    () => (!streaming && content.trim() ? parseReplyWithMeta(content) : null),
+    [streaming, content],
+  );
+  const reply = parsed?.reply ?? null;
+  const thinking = parsed?.thinking ?? '';
+  const streamSplit = useMemo(
+    () => (streaming ? splitStreamingContent(content) : { thinking: '', jsonStarted: false }),
     [streaming, content],
   );
 
@@ -76,12 +87,32 @@ export const MessageBubble = memo(function MessageBubbleView({
         ? '正在思考'
         : '正在生成';
 
+  const streamingBody = streaming ? (
+    <>
+      {streamSplit.thinking ? (
+        <View style={styles.thinkingLive}>
+          <Text style={styles.thinkingText} selectable>
+            {streamSplit.thinking}
+          </Text>
+        </View>
+      ) : null}
+      {streamSplit.jsonStarted ? (
+        <GeneratingIndicator label={streamingLabel} />
+      ) : streamSplit.thinking ? null : (
+        <GeneratingIndicator label="正在思考" />
+      )}
+    </>
+  ) : null;
+
   return (
     <View style={[styles.row, styles.rowAssistant]}>
       <View style={[styles.bubble, styles.assistantBubble, isWide && styles.wideBubble]}>
         {streaming ? (
-          <GeneratingIndicator label={streamingLabel} />
-        ) : reply && reply.type === 'question' && onAnswerQuestion ? (
+          streamingBody
+        ) : (
+          <>
+            {thinking ? <ThinkingBlock text={thinking} /> : null}
+            {reply && reply.type === 'question' && onAnswerQuestion ? (
           <QuestionCard
             question={reply}
             answered={questionAnswered}
@@ -125,6 +156,8 @@ export const MessageBubble = memo(function MessageBubbleView({
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}
+          </>
+        )}
         {streaming ? <Text style={styles.cursor}>▍</Text> : null}
         {status === 'aborted' ? <Text style={styles.status}>已中止</Text> : null}
         {status === 'error' ? (
@@ -141,6 +174,29 @@ export const MessageBubble = memo(function MessageBubbleView({
     </View>
   );
 });
+
+/** Collapsible "thinking process" block shown above a finished reply. */
+function ThinkingBlock({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.thinkingBox}>
+      <Pressable
+        onPress={() => setOpen(value => !value)}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel={open ? '收起思考过程' : '展开思考过程'}>
+        <Text style={styles.thinkingToggle}>{open ? '▾ 思考过程' : '▸ 思考过程'}</Text>
+      </Pressable>
+      {open ? (
+        <ScrollView style={styles.thinkingScroll} nestedScrollEnabled>
+          <Text style={styles.thinkingText} selectable>
+            {text}
+          </Text>
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   row: {
@@ -197,6 +253,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     marginTop: spacing.xs,
+  },
+  thinkingLive: {
+    marginBottom: spacing.xs,
+  },
+  thinkingBox: {
+    marginBottom: spacing.sm,
+    paddingBottom: spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  thinkingToggle: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  thinkingScroll: {
+    maxHeight: 180,
+    marginTop: spacing.xs,
+  },
+  thinkingText: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    lineHeight: 18,
   },
   blueprint: {
     gap: spacing.xs,

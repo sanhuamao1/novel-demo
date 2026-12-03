@@ -11,7 +11,7 @@
 - **时间戳**：`created_at` / `updated_at` 为毫秒 `INTEGER`。
 - **排序**：`sort` 为 `REAL`；新行取当前最大值 +1，拖拽后按 0..n-1 批量重写。
 - **布尔**：以 `INTEGER 0/1` 存储。
-- **预设识别**：预设行 `is_preset=1`，并靠**确定性 id** 定位（见 §5）；**没有 `builtin_key` 列**（模板表的历史列已于 v7 删除）。
+- **预设识别**：全局预设行（模板/场景）靠**确定性 id** 定位（见 §5）；书级分类用 `preset_key` 列存内置 key（取代旧 `is_preset`）；模板表的历史列已于 v7 删除。
 - **开发期重置策略**：`db/presets.ts` 的 `PRESET_VERSION` 变化时，`getDb()` 清空全部业务表并重播种，**仅保留 `ai_configs`（API Key）**；不做数据回填。行结构变更应递增该版本。
 
 ---
@@ -62,6 +62,7 @@
 | `word_count` | INTEGER | 去空白字数 | 派生 |
 | `summary` | TEXT? | AI 摘要（单章） | 写 |
 | `summary_at` | INTEGER? | 摘要生成时间 | 写 |
+| `volume_id` | TEXT? FK | 所属篇（`lore_items` 篇纲卡片 id）；空 = 未分篇，删篇置空不删章 | 写 |
 | `sort` | REAL | 章节顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -154,7 +155,7 @@
 | `book_id` | TEXT? FK | 所属书（预设无全局行，建书时复制） | 只读 |
 | `name` | TEXT | 分类名 | 写 |
 | `icon` | TEXT | 图标键（空则回退 `file`；预设默认见 §4） | 写 |
-| `placement` | TEXT | `lore`（设定）/ `outline`（大纲）/ `event`（事件） | 只读 |
+| `placement` | TEXT | `lore`（设定）/ `outline`（大纲，含事件） | 只读 |
 | `view` | TEXT | `card`（卡片列表）/ `document`（单文档） | 写 |
 | `enable_relation` | INTEGER | 是否开启关系视图 | 写 |
 | `rel_forward` | INTEGER | 关系方向：单向可用 | 写 |
@@ -164,7 +165,7 @@
 | `graph_layout_json` | TEXT | 关系图节点坐标（见 §4） | 写 |
 | `card_template_id` | TEXT? FK | 新建卡片的预填骨架（v2 引入） | 写 |
 | `card_gen_scene_id` | TEXT? FK | 本分类的卡片生成场景（分类页「AI 生成」用它）；`NULL` = 未配置 | 写 |
-| `is_preset` | INTEGER | 是否内置 | 只读 |
+| `preset_key` | TEXT? | 内置分类的稳定 key（如 `outline_volume`）；自定义为 `NULL`（取代旧的 `is_preset`）。篇纲定位靠它，与分类名无关 | 只读 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -340,8 +341,8 @@ type CardsPayload = { items: CardItem[] };
 | 步骤 | 表 | 写入内容 |
 |---|---|---|
 | 1 | `books` | 1 行：书名 + 状态（默认 `writing`） |
-| 2 | `lore_categories` | 复制 **8 个预设分类**（见 §6.3），各带默认图标与 `card_template_id`（= 同名骨架） |
-| 3 | `lore_items` | **2 行空文档卡**：「作品」（标题=书名，正文空）、「世界观」（标题=世界观，正文空） |
+| 2 | `lore_categories` | 复制 **10 个预设分类**（见 §6.3），各带默认图标与 `card_template_id`（= 同名骨架） |
+| 3 | `lore_items` | **3 行空文档卡**：「作品」（标题=书名）、「世界观」、「总纲」（标题=分类名，正文空） |
 | 4 | `scenes` | 复制 **4 个本书生成器**（见 §6.6），`role='card'` |
 | 5 | `lore_categories.card_gen_scene_id` | 把 4 个生成器分别写回对应分类（人物/地点/组织/物品） |
 | 6 | `app_settings` | `currentBookId = 新书 id` |
@@ -352,15 +353,14 @@ type CardsPayload = { items: CardItem[] };
 
 | 类别 | 数量 | id 规则 |
 |---|---|---|
-| 骨架模板 `kind='skeleton'` | 8 | `preset_tpl_<key>` |
-| 输出模板 `kind='output'` | 2 | `preset_tpl_<key>` |
+| 骨架模板 `kind='skeleton'` | 10 | `preset_tpl_<key>` |
 | 全局场景 `book_id IS NULL` | 3 | `preset_scene_<key>` |
 | **合计模板** | **10** | |
 
 - `ai_configs` **不播种**（API Key 在清库时保留）。
-- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 8 / outputs 2 / templates 10 / scenes 3）。
+- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 10 / templates 10 / scenes 3）。
 
-### 6.3 预设分类（8 个）
+### 6.3 预设分类（10 个）
 
 | key | 名称 | 默认图标 | placement | view | 单向→ | 双向— | 描述 | 卡片预填骨架 | 生成场景 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -370,14 +370,18 @@ type CardsPayload = { items: CardItem[] };
 | `org` | 组织 | `landmark` | lore | card | 1 | 0 | 1 | 组织 | 组织生成 |
 | `item` | 物品 | `sword` | lore | card | 0 | 0 | 0 | 物品 | 物品生成 |
 | `world` | 世界观 | `globe` | lore | document | 0 | 0 | 0 | 世界观 | — |
-| `outline` | 大纲 | `list` | outline | card | 0 | 0 | 0 | 大纲 | — |
-| `event` | 事件 | `zap` | event | card | 0 | 0 | 0 | 事件 | — |
+| `outline_overall` | 总纲 | `list` | outline | document | 0 | 0 | 0 | 总纲 | — |
+| `outline_volume` | 篇纲 | `tree` | outline | card | 0 | 0 | 0 | 篇纲 | — |
+| `outline_chapter` | 章纲 | `file` | outline | card | 0 | 0 | 0 | 章纲 | — |
+| `event` | 事件 | `zap` | outline | card | 0 | 0 | 0 | 事件 | — |
 
 - 图标键由 `components/CategoryIcon` 绘制（空则回退 `file`）；来源 `lib/categoryIcon.ts`。
-- `document` 型（作品/世界观）建书时各自动创建唯一一张**空文档卡**（仅标题，正文留空）。
+- `document` 型（作品/世界观/总纲）建书时各自动创建唯一一张**空文档卡**（仅标题，正文留空）。
 - 预设分类可改名称/图标/关系/卡片预填模板/生成场景，不可改 `placement`/`view`，不可删。
+- 大纲 Tab 收集 `placement='outline'` 的全部分类（总纲/篇纲/章纲/事件），用一排胶囊切换。
+- 篇纲分类（`preset_key='outline_volume'`）同时是章节页「篇」的来源：每个篇纲卡片 = 一个章节文件夹，章节用 `chapters.volume_id` 归属。
 
-### 6.4 骨架模板（8 份，`kind='skeleton'`）
+### 6.4 骨架模板（10 份，`kind='skeleton'`）
 
 | key | 名称 | 用途 | 小节结构 |
 |---|---|---|---|
@@ -387,7 +391,9 @@ type CardsPayload = { items: CardItem[] };
 | `item` | 物品 | 物品卡预填 + 物品生成结构 | 概览 / 来历 / 作用 |
 | `world` | 世界观 | 世界观文档卡预填 | 规则 / 历史 / 地理 |
 | `work` | 作品 | 作品文档卡预填 | 一句话 / 简介 / 主题 / 基调 / 参考 |
-| `outline` | 大纲 | 大纲卡预填 | 所属 / 梗概 / 关键节点 |
+| `outline_overall` | 总纲 | 总纲文档卡预填 | 宏观结构 / 辅线清单 / 线索交汇点 / 结局预设 / 必须闭环的承诺 |
+| `outline_volume` | 篇纲 | 篇纲卡预填 | 本篇定位 / 核心目标与冲突 / 篇章结构（起承转合）/ 关键事件 / 人物与关系 / 伏笔与承诺 / 结尾钩子 |
+| `outline_chapter` | 章纲 | 章纲卡预填 | 本章定位 / 本章目标 / 场景节拍（起承转合）/ 冲突与抉择 / 结尾钩子 / 伏笔与人物 |
 | `event` | 事件 | 事件卡预填 | 时间 / 发生 / 影响 |
 
 ### 6.5 输出模板（2 份，`kind='output'`）
@@ -410,7 +416,7 @@ type CardsPayload = { items: CardItem[] };
 | `place_gen` | 地点生成 | card | 本书 | 地点骨架 |
 | `org_gen` | 组织生成 | card | 本书 | 组织骨架 |
 | `item_gen` | 物品生成 | card | 本书 | 物品骨架 |
-| `book_idea` | 灵感起书 | idea | 全局 | 8 份骨架 |
+| `book_idea` | 灵感起书 | idea | 全局 | 10 份骨架 |
 
 - **全局**（润色/摘要/灵感起书）：`book_id IS NULL`，冷启动播种（§6.2），建书不复制。
 - **本书生成器**（人物/地点/组织/物品）：建书时复制（§6.1），随机 id，并把自身写回分类 `card_gen_scene_id`。
