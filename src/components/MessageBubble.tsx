@@ -36,7 +36,7 @@ type Props = {
   variant?: 'chat' | 'idea';
   onOpenBlueprint?: () => void;
   /** Read-only `@` association tags shown above a user message's text. */
-  turnTags?: { key: string; label: string }[];
+  turnTags?: { key: string; label: string; color?: string }[];
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -76,13 +76,21 @@ export const MessageBubble = memo(function MessageBubbleView({
         <View style={[styles.bubble, styles.userBubble]}>
           {turnTags && turnTags.length > 0 ? (
             <View style={styles.userTagRow}>
-              {turnTags.map(tag => (
-                <View key={tag.key} style={styles.userTag}>
-                  <Text style={styles.userTagText} numberOfLines={1}>
-                    @{tag.label}
-                  </Text>
-                </View>
-              ))}
+              {turnTags.map(tag => {
+                const color = tag.color ?? colors.accent;
+                return (
+                  <View
+                    key={tag.key}
+                    style={[
+                      styles.userTag,
+                      { borderColor: `${color}73`, backgroundColor: `${color}1f` },
+                    ]}>
+                    <Text style={[styles.userTagText, { color }]} numberOfLines={1}>
+                      @{tag.label}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           ) : null}
           <Text style={styles.userText} selectable>

@@ -23,6 +23,7 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { SendIcon } from '../../components/SendIcon';
@@ -71,6 +72,7 @@ import {
   type ContentRef,
 } from '../../lib/contentRefs';
 import { parseTurnContext } from '../../lib/turnContext';
+import { refToneColor, type RefTone } from '../../lib/refTone';
 import { run } from '../../db/sql';
 import {
   parseSessionConfig,
@@ -129,6 +131,7 @@ export function AiTabScreen() {
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
   const [refLabels, setRefLabels] = useState<Map<string, string>>(new Map());
+  const [refTones, setRefTones] = useState<Map<string, RefTone>>(new Map());
   /** This turn's `@` associations, shown as chips inside the input area. */
   const [pendingRefs, setPendingRefs] = useState<ContentRef[]>([]);
   const [input, setInput] = useState('');
@@ -138,6 +141,11 @@ export function AiTabScreen() {
   const [switcher, setSwitcher] = useState(false);
   const [presetSheet, setPresetSheet] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Binding chosen while a conversation is already active (awaits confirm). */
+  const [pendingBinding, setPendingBinding] = useState<{
+    capabilityKey?: string;
+    presetId?: string | null;
+  } | null>(null);
   const [namingPreset, setNamingPreset] = useState(false);
   const [presetDraftName, setPresetDraftName] = useState('');
   const [presetDraftPrompt, setPresetDraftPrompt] = useState('');
@@ -165,16 +173,23 @@ export function AiTabScreen() {
     setCategories(nextCategories);
     setItemNameById(new Map(titles.map(item => [item.id, item.title])));
     const labels = new Map<string, string>();
+    // Tone (color) per ref, resolved live from the card's current placement so
+    // the timeline reflects category changes without touching stored refs.
+    const tones = new Map<string, RefTone>();
     for (const card of candidates.cards) {
       labels.set(`card:${card.id}`, card.title);
+      tones.set(`card:${card.id}`, card.placement);
     }
     for (const template of candidates.templates) {
       labels.set(`template:${template.id}`, template.name);
+      tones.set(`template:${template.id}`, 'template');
     }
     for (const chapter of candidates.chapters) {
       labels.set(`chapter:${chapter.id}`, chapter.title);
+      tones.set(`chapter:${chapter.id}`, 'chapter');
     }
     setRefLabels(labels);
+    setRefTones(tones);
     setLastUsed(last);
   }, [bookId]);
 
@@ -343,12 +358,16 @@ export function AiTabScreen() {
         if (refs.length === 0) {
           return undefined;
         }
-        return refs.map(ref => ({
-          key: refKey(ref),
-          label: refLabels.get(refKey(ref)) ?? ref.id,
-        }));
+        return refs.map(ref => {
+          const tone = refTones.get(refKey(ref));
+          return {
+            key: refKey(ref),
+            label: refLabels.get(refKey(ref)) ?? ref.id,
+            color: tone ? refToneColor(tone) : undefined,
+          };
+        });
       }),
-    [messages, refLabels],
+    [messages, refLabels, refTones],
   );
 
   const modelOverride = useMemo(() => {
@@ -580,7 +599,20 @@ export function AiTabScreen() {
   const applyBinding = useCallback(
     async (options: { capabilityKey?: string; presetId?: string | null }) => {
       setPresetSheet(false);
-      if (!session || locked) {
+      if (!session) {
+        return;
+      }
+      // A started conversation keeps its frozen system; switching the
+      // capability/preset opens a brand-new session instead. Confirm first.
+      // Picking the current binding again is a no-op.
+      if (locked) {
+        const same = options.presetId !== undefined
+          ? (session.preset_id ?? null) === options.presetId
+          : (session.preset_id ?? null) === null &&
+            session.capability_key === (options.capabilityKey ?? 'chat');
+        if (!same) {
+          setPendingBinding(options);
+        }
         return;
       }
       try {
@@ -595,6 +627,33 @@ export function AiTabScreen() {
     },
     [session, locked],
   );
+
+  /** Start a fresh session bound to the pending capability/preset. */
+  const handleConfirmSwitch = useCallback(async () => {
+    const options = pendingBinding;
+    setPendingBinding(null);
+    if (!bookId || !options) {
+      return;
+    }
+    try {
+      const target = await openSession(bookId, options);
+      const db = await getDb();
+      const rows = await listMessages(db, target.id);
+      setSession(target);
+      setMessages(rows);
+      setStreaming(false);
+      setInput('');
+      setPendingRefs(parseSessionConfig(target.config_json).attachments);
+      stickToBottomRef.current = true;
+      await setUnread(db, target.id, 0);
+      requestAnimationFrame(() => {
+        listRef.current?.scrollToEnd({ animated: false });
+        inputRef.current?.focus();
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
+    }
+  }, [bookId, pendingBinding, toast]);
 
   const openSavePreset = useCallback(() => {
     setPresetDraftName(presetLabel === '默认对话' ? '新预设' : presetLabel);
@@ -672,12 +731,11 @@ export function AiTabScreen() {
     [session],
   );
 
+  // Always tappable: on a started conversation, picking a different
+  // capability/preset prompts to start a new session (see `applyBinding`).
   const openPresetPicker = useCallback(() => {
-    if (locked) {
-      return;
-    }
     setPresetSheet(true);
-  }, [locked]);
+  }, []);
 
   const openModelPopover = useCallback(() => {
     if (configs.length === 0) {
@@ -827,7 +885,7 @@ export function AiTabScreen() {
           <Pressable
             ref={presetChipRef}
             onPress={openPresetPicker}
-            style={[styles.chip, locked && styles.chipLocked]}>
+            style={styles.chip}>
             <Text style={styles.chipLabel}>能力/预设</Text>
             <Text style={styles.chipText} numberOfLines={1}>
               {presetLabel}
@@ -862,21 +920,30 @@ export function AiTabScreen() {
 
         {pendingRefs.length > 0 ? (
           <View style={styles.turnChipRow}>
-            {pendingRefs.map(ref => (
-              <View key={refKey(ref)} style={styles.turnChip}>
-                <Text style={styles.turnChipText} numberOfLines={1}>
-                  @{refLabels.get(refKey(ref)) ?? ref.id}
-                </Text>
-                <Pressable
-                  onPress={() => removePendingRef(ref)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="移除关联"
-                  style={styles.turnChipRemove}>
-                  <Text style={styles.turnChipRemoveText}>×</Text>
-                </Pressable>
-              </View>
-            ))}
+            {pendingRefs.map(ref => {
+              const tone = refTones.get(refKey(ref));
+              const color = tone ? refToneColor(tone) : colors.accent;
+              return (
+                <View
+                  key={refKey(ref)}
+                  style={[
+                    styles.turnChip,
+                    { borderColor: `${color}73`, backgroundColor: `${color}1f` },
+                  ]}>
+                  <Text style={[styles.turnChipText, { color }]} numberOfLines={1}>
+                    @{refLabels.get(refKey(ref)) ?? ref.id}
+                  </Text>
+                  <Pressable
+                    onPress={() => removePendingRef(ref)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="移除关联"
+                    style={styles.turnChipRemove}>
+                    <Text style={styles.turnChipRemoveText}>×</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
           </View>
         ) : null}
 
@@ -1067,6 +1134,19 @@ export function AiTabScreen() {
         </View>
       </Modal>
 
+      <ConfirmDialog
+        visible={pendingBinding !== null}
+        title="新建会话？"
+        message="切换能力或预设会新建一个会话，当前对话会保留在会话列表中。"
+        confirmLabel="新建并切换"
+        onConfirm={() => {
+          handleConfirmSwitch().catch(error =>
+            console.log('[Moxia] switch session failed', error),
+          );
+        }}
+        onCancel={() => setPendingBinding(null)}
+      />
+
       <SessionSwitcherSheet
         visible={switcher}
         bookId={bookId}
@@ -1162,9 +1242,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     backgroundColor: colors.surface,
     maxWidth: '100%',
-  },
-  chipLocked: {
-    backgroundColor: colors.surfaceAlt,
   },
   chipLabel: {
     color: colors.textMuted,

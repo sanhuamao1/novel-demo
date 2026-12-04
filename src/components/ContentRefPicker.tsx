@@ -38,21 +38,20 @@ type Props = {
   onChange: (refs: ContentRef[]) => void;
 };
 
-type Item = { ref: ContentRef; title: string; meta: string };
+/** Small pill showing a card's owning category (used in the merged 文档 group). */
+type Item = { ref: ContentRef; title: string; meta: string; tag?: string };
+type Group = { key: string; title: string | null; items: Item[] };
 
-/** Flatten cards to grid items (SQL already orders by category then card). */
-function cardItems(cards: CardCandidate[]): Item[] {
-  return cards.map(card => ({
-    ref: { kind: 'card', id: card.id },
-    title: card.title,
-    meta: card.categoryName,
-  }));
-}
+/** Synthetic group that folds every single-document category into one place. */
+const DOCS_GROUP_KEY = '__docs__';
 
 /**
  * Association picker: a left tab rail (设定 / 模板 / 大纲 / 章节) with a two-column
- * grid on the right. 设定 and 大纲 are grouped by category (with a small title);
- * 模板 and 章节 are flat. "本章" is a runtime ref and is not listed here.
+ * grid on the right. 设定 and 大纲 are grouped by category (small title above each
+ * group); cards themselves don't repeat their category. Exception: single-document
+ * cards (作品 / 世界观 …) are folded into one「文档」group, and each of those cards
+ * carries a small tag with its owning category name. 模板 and 章节 are flat.
+ * "本章" is a runtime ref and is not listed here.
  */
 export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: Props) {
   const insets = useSafeAreaInsets();
@@ -102,22 +101,79 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
     onClose();
   }, [selected, onChange, onClose]);
 
-  const items: Item[] = useMemo(() => {
+  const groups: Group[] = useMemo(() => {
     if (tab === 'lore' || tab === 'outline') {
-      return cardItems(cards.filter(card => card.placement === tab));
+      // SQL orders cards by category then card, so first-seen order is the
+      // category order; each category becomes a group with a small title.
+      // Single-document categories (作品 / 世界观 …) merge into one「文档」group
+      // placed where the first document category appears; those cards carry a
+      // tag with their owning category name (since the group no longer implies it).
+      const byCategory = new Map<string, Group>();
+      const order: string[] = [];
+      const docItems: Item[] = [];
+      let docsPlaced = false;
+      const pushGroup = (group: Group) => {
+        order.push(group.key);
+        byCategory.set(group.key, group);
+      };
+      for (const card of cards.filter(item => item.placement === tab)) {
+        // Only the 设定 tab folds single documents together; 大纲 keeps its
+        // own per-category grouping (总纲 stays its own group).
+        if (tab === 'lore' && card.view === 'document') {
+          if (!docsPlaced) {
+            pushGroup({ key: DOCS_GROUP_KEY, title: '文档', items: docItems });
+            docsPlaced = true;
+          }
+          docItems.push({
+            ref: { kind: 'card', id: card.id },
+            title: card.title,
+            meta: '',
+            tag: card.categoryName,
+          });
+          continue;
+        }
+        let group = byCategory.get(card.categoryId);
+        if (!group) {
+          group = { key: card.categoryId, title: card.categoryName, items: [] };
+          pushGroup(group);
+        }
+        group.items.push({
+          ref: { kind: 'card', id: card.id },
+          title: card.title,
+          meta: '',
+        });
+      }
+      // Document cards must appear even if no document category had been reached
+      // before (e.g. it sorts last) — push the docs group now in that case.
+      if (docsPlaced === false && docItems.length > 0) {
+        pushGroup({ key: DOCS_GROUP_KEY, title: '文档', items: docItems });
+      }
+      return order.map(id => byCategory.get(id)!).filter(group => group.items.length > 0);
     }
     if (tab === 'template') {
-      return templates.map(template => ({
-        ref: { kind: 'template', id: template.id },
-        title: template.name,
-        meta: '模板',
-      }));
+      return [
+        {
+          key: 'template',
+          title: null,
+          items: templates.map(template => ({
+            ref: { kind: 'template', id: template.id },
+            title: template.name,
+            meta: '',
+          })),
+        },
+      ];
     }
-    return chapters.map(chapter => ({
-      ref: { kind: 'chapter', id: chapter.id },
-      title: chapter.title,
-      meta: '章节',
-    }));
+    return [
+      {
+        key: 'chapter',
+        title: null,
+        items: chapters.map(chapter => ({
+          ref: { kind: 'chapter', id: chapter.id },
+          title: chapter.title,
+          meta: '章节',
+        })),
+      },
+    ];
   }, [tab, cards, templates, chapters]);
 
   const selectedCounts = useMemo(() => {
@@ -131,7 +187,7 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
     } as Record<TabKey, number>;
   }, [selected, cards]);
 
-  const isEmpty = items.length === 0;
+  const isEmpty = groups.every(group => group.items.length === 0);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -184,29 +240,45 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
                 {isEmpty ? (
                   <Text style={styles.empty}>这里还没有可关联的内容</Text>
                 ) : (
-                  <View style={styles.grid}>
-                    {items.map(item => {
-                      const checked = selectedKeys.has(refKey(item.ref));
-                      return (
-                        <Pressable
-                          key={refKey(item.ref)}
-                          onPress={() => toggle(item.ref)}
-                          style={[styles.cell, checked && styles.cellChecked]}>
-                          <View style={styles.cellMain}>
-                            <Text style={styles.cellTitle} numberOfLines={1}>
-                              {item.title}
-                            </Text>
-                            <Text style={styles.cellMeta} numberOfLines={1}>
-                              {item.meta}
-                            </Text>
-                          </View>
-                          <View style={[styles.check, checked && styles.checkOn]}>
-                            {checked ? <Text style={styles.checkMark}>✓</Text> : null}
-                          </View>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  groups.map(group => (
+                    <View key={group.key} style={styles.group}>
+                      {group.title ? (
+                        <Text style={styles.groupTitle}>{group.title}</Text>
+                      ) : null}
+                      <View style={styles.grid}>
+                        {group.items.map(item => {
+                          const checked = selectedKeys.has(refKey(item.ref));
+                          return (
+                            <Pressable
+                              key={refKey(item.ref)}
+                              onPress={() => toggle(item.ref)}
+                              style={[styles.cell, checked && styles.cellChecked]}>
+                              <View style={styles.cellMain}>
+                                <Text style={styles.cellTitle} numberOfLines={1}>
+                                  {item.title}
+                                </Text>
+                                {item.tag ? (
+                                  <View style={styles.cellTag}>
+                                    <Text style={styles.cellTagText} numberOfLines={1}>
+                                      {item.tag}
+                                    </Text>
+                                  </View>
+                                ) : null}
+                                {item.meta ? (
+                                  <Text style={styles.cellMeta} numberOfLines={1}>
+                                    {item.meta}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <View style={[styles.check, checked && styles.checkOn]}>
+                                {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))
                 )}
               </ScrollView>
             </View>
@@ -315,6 +387,15 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     paddingVertical: spacing.md,
   },
+  group: {
+    marginBottom: spacing.md,
+  },
+  groupTitle: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginBottom: spacing.xs,
+  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -343,6 +424,20 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.sm,
     fontWeight: '600',
+  },
+  cellTag: {
+    alignSelf: 'flex-start',
+    marginTop: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: radius.sm,
+    backgroundColor: 'rgba(56,189,248,0.16)',
+    maxWidth: '100%',
+  },
+  cellTagText: {
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
   },
   cellMeta: {
     color: colors.textMuted,

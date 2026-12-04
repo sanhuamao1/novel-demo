@@ -291,6 +291,8 @@ type Capability = {
 
 ### 10.2 关联内容（`lib/contentRefs.ts`）
 
+- `components/ContentRefPicker.tsx`：关联选择器，设定 / 模板 / 大纲 / 章节分页；设定、大纲按分类加小标题分组，卡片只显示标题（不重复分类）。设定分页里单文档卡片（`view='document'`，作品 / 世界观 …）合并为一个「文档」分组，卡片带所属分类名小标签。候选数据来自 `listContentRefCandidates`，`CardCandidate` 含 `view`。
+- `lib/refTone.ts`：`@tag` 四色（设定=蓝 / 模板=绿 / 大纲=黄 / 章节=紫）。`AiTabScreen` 用 `listContentRefCandidates` 建立 `refKey → RefTone` 映射（卡片取当前分类 `placement`），历史与待发送 tag 均据此实时取色。
 - 落库格式 `ContentRef`（card / template / chapter）；`chapter` 的 `id='current'` 是运行时本章哨兵。
 - 能力默认关联 `CapabilitySource`（template.key / bookDoc.key / chapter）在**建会话 / 存预设时**由 `resolveSources` 解析一次为 `ContentRef[]`。
 - `resolveContentRefs` 把 refs 解析为可注入块：卡片 → `分类 · 标题`、模板 → `模板 · 名称`、章节 → `当前章 · 标题`；缺失 / 空正文静默跳过；章节正文按 `CONTEXT_MAX_CHARS = 12000` 截断。
@@ -317,7 +319,7 @@ assembleSystem({ prompt, related, protocol }):
 
 - 模块级 `runtimes` / `listeners`，跨 Tab 存活；`subscribe` 推送流式增量。
 - `openSession(bookId, { capabilityKey?, presetId? })`：复用本书空会话（`turn_count = 0`），若绑定不同则先更新配置；无则新建。预设优先于能力。
-- `setSessionPreset`：在首轮前把能力 / 预设重新装配进会话。
+- `setSessionPreset`：在首轮前把能力 / 预设重新装配进会话。已开始会话中切换能力 / 预设时，UI 先确认，再用 `openSession` 新建一个绑定该选择的会话并切过去（原会话保留）。
 - `buildSetup`：预设 → 冻结其 `instruction / attachments / snippets / model`；能力 → `resolveSources` 解析默认关联并写 `config_json`。
 - `send(session, input, refs?)`：
   1. 首轮：`assembleSystem(能力 prompt + config.instruction)` 冻结进 `system_snapshot`，并定标题；之后永久复用快照。

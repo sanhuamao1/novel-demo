@@ -253,6 +253,8 @@ export type CardCandidate = {
   categoryName: string;
   /** `lore` (设定) or `outline` (大纲) — drives the picker's top-level tabs. */
   placement: 'lore' | 'outline';
+  /** `card` (card list) or `document` (single document). */
+  view: 'card' | 'document';
 };
 
 export type TemplateCandidate = { id: string; name: string };
@@ -271,7 +273,7 @@ export async function listContentRefCandidates(
   const cards = await queryAll<CardCandidate>(
     db,
     `SELECT i.id AS id, i.title AS title, c.id AS categoryId,
-            c.name AS categoryName, c.placement AS placement
+            c.name AS categoryName, c.placement AS placement, c.view AS view
        FROM lore_items i
        JOIN lore_categories c ON c.id = i.category_id
       WHERE i.book_id = ?
