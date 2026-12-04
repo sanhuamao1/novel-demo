@@ -159,20 +159,6 @@ function mergeModelOverride(
   return { ...(base ?? {}), ...(over ?? {}) };
 }
 
-function parseSnippetIds(raw: string | null | undefined): string[] {
-  if (!raw) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === 'string' && !!id.trim())
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 type SessionSetup = {
   capabilityKey: string;
   presetId: string | null;
@@ -193,7 +179,6 @@ async function buildSetup(
   if (preset) {
     const config: SessionConfig = {
       attachments: parseContentRefs(preset.attachments_json),
-      snippetIds: parseSnippetIds(preset.snippet_ids_json),
       instruction: preset.instruction,
     };
     const model = parseSceneModel(preset.model_json);
@@ -209,7 +194,6 @@ async function buildSetup(
   const attachments = await resolveSources(db, bookId, capability.sources);
   const config: SessionConfig = {
     attachments,
-    snippetIds: [],
     instruction: '',
   };
   if (capability.model) {
@@ -369,7 +353,6 @@ export async function send(
     systemChars: system?.length ?? 0,
     capabilityKey: current.capability_key,
     presetId: current.preset_id,
-    snippetIds: config.snippetIds,
     turnRefs,
     turnRender,
   });

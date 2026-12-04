@@ -76,6 +76,7 @@ const LIST_MARKER_STYLE = {
 };
 const listLayout = StyleSheet.create({
   container: { marginVertical: 2 },
+  firstBlock: { marginTop: 0 },
   row: { marginVertical: 1 },
   body: { flex: 1 },
 });
@@ -87,6 +88,9 @@ class RefRenderer extends Renderer {
   private onRefPress?: (id: string) => void;
   private onRefRemove?: (ref: RefToken) => void;
 
+  /** Set once the first block-level element starts rendering. */
+  private started = false;
+
   constructor(options: RefRendererOptions) {
     super({ selectable: options.selectable });
     this.tokens = options.tokens;
@@ -94,6 +98,68 @@ class RefRenderer extends Renderer {
     this.isSelectable = options.selectable;
     this.onRefPress = options.onRefPress;
     this.onRefRemove = options.onRefRemove;
+  }
+
+  /** True only for the very first block; used to drop its top spacing. */
+  private claimFirstBlock(): boolean {
+    if (this.started) {
+      return false;
+    }
+    this.started = true;
+    return true;
+  }
+
+  /**
+   * Remove top margin/padding so a preview doesn't open with a blank band above
+   * its first heading/paragraph (headings otherwise carry a large `marginTop`).
+   */
+  private stripTop<T extends ViewStyle | TextStyle>(styles: T | undefined): T | undefined {
+    if (!styles) {
+      return styles;
+    }
+    return { ...styles, marginTop: 0, paddingTop: 0 } as T;
+  }
+
+  paragraph(children: ReactNode[], styles?: ViewStyle): ReactNode {
+    return super.paragraph(children, this.claimFirstBlock() ? this.stripTop(styles) : styles);
+  }
+
+  blockquote(children: ReactNode[], styles?: ViewStyle): ReactNode {
+    return super.blockquote(children, this.claimFirstBlock() ? this.stripTop(styles) : styles);
+  }
+
+  code(
+    text: string,
+    language?: string,
+    containerStyle?: ViewStyle,
+    textStyle?: TextStyle,
+  ): ReactNode {
+    return super.code(
+      text,
+      language,
+      this.claimFirstBlock() ? this.stripTop(containerStyle) : containerStyle,
+      textStyle,
+    );
+  }
+
+  hr(styles?: ViewStyle): ReactNode {
+    return super.hr(this.claimFirstBlock() ? this.stripTop(styles) : styles);
+  }
+
+  table(
+    header: ReactNode[][],
+    rows: ReactNode[][][],
+    tableStyle?: ViewStyle,
+    rowStyle?: ViewStyle,
+    cellStyle?: ViewStyle,
+  ): ReactNode {
+    return super.table(
+      header,
+      rows,
+      this.claimFirstBlock() ? this.stripTop(tableStyle) : tableStyle,
+      rowStyle,
+      cellStyle,
+    );
   }
 
   /**
@@ -108,8 +174,9 @@ class RefRenderer extends Renderer {
     _textStyle?: TextStyle,
     startIndex = 1,
   ): ReactNode {
+    const first = this.claimFirstBlock();
     return (
-      <View key={this.getKey()} style={listLayout.container}>
+      <View key={this.getKey()} style={[listLayout.container, first && listLayout.firstBlock]}>
         {li.map((item, index) => (
           <View key={`${this.getKey()}-row-${index}`} style={[LIST_ROW_STYLE, listLayout.row]}>
             <Text style={LIST_MARKER_STYLE}>
@@ -199,10 +266,11 @@ class RefRenderer extends Renderer {
   }
 
   heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
+    const nextStyles = this.claimFirstBlock() ? this.stripTop(styles) : styles;
     if (typeof text === 'string' && text.includes('\u241E')) {
-      return this.renderTokens(text, styles);
+      return this.renderTokens(text, nextStyles);
     }
-    return super.heading(text, styles);
+    return super.heading(text, nextStyles);
   }
 
   strong(children: string | ReactNode[], styles?: TextStyle): ReactNode {
@@ -329,7 +397,11 @@ function useMarkdownElements({
   Props,
   'value' | 'itemNameById' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
 >): ReactNode {
-  const masked = useMemo(() => maskRefs(tightenListMarkdown(value)), [value]);
+  // Drop leading blank lines so a preview doesn't start with an empty block.
+  const masked = useMemo(
+    () => maskRefs(tightenListMarkdown(value.replace(/^(?:[ \t\u3000]*\r?\n)+/, ''))),
+    [value],
+  );
   const styles = useMemo(
     () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
     [styleOverrides],

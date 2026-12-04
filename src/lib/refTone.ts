@@ -9,8 +9,10 @@
  */
 export type RefTone = 'lore' | 'template' | 'outline' | 'chapter';
 
+// Colors deliberately avoid the theme accent blue (#38bdf8) so tags stay
+// distinct from the「@」button.
 export const REF_TONE_COLOR: Record<RefTone, string> = {
-  lore: '#38bdf8', // 蓝 · 设定
+  lore: '#f472b6', // 粉 · 设定
   template: '#34d399', // 绿 · 模板
   outline: '#fbbf24', // 黄 · 大纲
   chapter: '#a78bfa', // 紫 · 章节

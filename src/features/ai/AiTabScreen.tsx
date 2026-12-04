@@ -41,7 +41,6 @@ import {
   setUnread,
 } from '../../db/repos/aiSessions';
 import { createPreset, listPresets } from '../../db/repos/presets';
-import { listSnippets } from '../../db/repos/promptSnippets';
 import { listCategories } from '../../db/repos/categories';
 import { listItemTitles } from '../../db/repos/items';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
@@ -51,7 +50,6 @@ import type {
   AiSessionRow,
   CategoryRow,
   PresetRow,
-  PromptSnippetRow,
 } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import {
@@ -127,7 +125,6 @@ export function AiTabScreen() {
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [presets, setPresets] = useState<PresetRow[]>([]);
-  const [snippets, setSnippets] = useState<PromptSnippetRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
   const [refLabels, setRefLabels] = useState<Map<string, string>>(new Map());
@@ -157,11 +154,10 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const [nextConfigs, nextPresets, nextSnippets, nextCategories, titles, last, candidates] =
+    const [nextConfigs, nextPresets, nextCategories, titles, last, candidates] =
       await Promise.all([
         listConfigs(db),
         listPresets(db, bookId),
-        listSnippets(db, bookId),
         listCategories(db, bookId),
         listItemTitles(db, bookId),
         getLastUsedModel(db),
@@ -169,7 +165,6 @@ export function AiTabScreen() {
       ]);
     setConfigs(nextConfigs);
     setPresets(nextPresets);
-    setSnippets(nextSnippets);
     setCategories(nextCategories);
     setItemNameById(new Map(titles.map(item => [item.id, item.title])));
     const labels = new Map<string, string>();
@@ -685,7 +680,6 @@ export function AiTabScreen() {
           capabilityKey: 'chat',
           instruction: effectivePrompt,
           attachmentsJson: serializeContentRefs(current.attachments),
-          snippetIdsJson: JSON.stringify(current.snippetIds),
           modelJson,
         });
         await loadMeta();
@@ -697,20 +691,6 @@ export function AiTabScreen() {
     },
     [bookId, session, capability?.prompt, modelChoice.configId, modelChoice.model, loadMeta, toast],
   );
-
-  const handleSnippetTap = useCallback((snippet: PromptSnippetRow) => {
-    setInput(current => {
-      const body = snippet.content.trim();
-      if (!body) {
-        return current;
-      }
-      if (!current.trim()) {
-        return body;
-      }
-      return `${current.replace(/\s+$/, '')}\n${body}`;
-    });
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, []);
 
   const handleModelSelect = useCallback(
     async (configId: string, model: string) => {
@@ -899,30 +879,19 @@ export function AiTabScreen() {
           </Pressable>
         </View>
 
-        {snippets.length > 0 ? (
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.snippetRow}>
-            {snippets.map(snippet => (
-              <Pressable
-                key={snippet.id}
-                onPress={() => handleSnippetTap(snippet)}
-                style={styles.snippetChip}>
-                <Text style={styles.snippetText} numberOfLines={1}>
-                  {snippet.name}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {pendingRefs.length > 0 ? (
-          <View style={styles.turnChipRow}>
+        <View style={styles.composer}>
+          <View style={styles.composerTags}>
+            <Pressable
+              onPress={() => setPickerOpen(true)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="关联内容"
+              style={styles.atButton}>
+              <Text style={styles.atButtonText}>@</Text>
+            </Pressable>
             {pendingRefs.map(ref => {
               const tone = refTones.get(refKey(ref));
-              const color = tone ? refToneColor(tone) : colors.accent;
+              const color = tone ? refToneColor(tone) : colors.textMuted;
               return (
                 <View
                   key={refKey(ref)}
@@ -945,45 +914,36 @@ export function AiTabScreen() {
               );
             })}
           </View>
-        ) : null}
-
-        <View style={styles.inputBar}>
-          <Pressable
-            onPress={() => setPickerOpen(true)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="关联内容"
-            style={styles.atButton}>
-            <Text style={styles.atButtonText}>@</Text>
-          </Pressable>
-          <TextInput
-            ref={inputRef}
-            style={styles.input}
-            value={input}
-            onChangeText={setInput}
-            placeholder={session?.capability_key && session.capability_key !== 'chat' ? '描述你想生成的内容…' : '输入消息…'}
-            placeholderTextColor={colors.textMuted}
-            selectionColor={colors.accent}
-            multiline
-            textAlignVertical="top"
-            autoCorrect={false}
-          />
-          {streaming ? (
-            <Pressable onPress={handleStop} style={[styles.sendButton, styles.stopButton]}>
-              <Text style={[styles.sendLabel, styles.stopLabel]}>停止</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() => {
-                handleSend().catch(error => console.log('[Moxia] send failed', error));
-              }}
-              disabled={!input.trim()}
-              accessibilityRole="button"
-              accessibilityLabel="发送"
-              style={[styles.sendButton, styles.sendIconButton, !input.trim() && styles.sendDisabled]}>
-              <SendIcon color={colors.onAccent} size={20} />
-            </Pressable>
-          )}
+          <View style={styles.composerInputRow}>
+            <TextInput
+              ref={inputRef}
+              style={styles.composerInput}
+              value={input}
+              onChangeText={setInput}
+              placeholder={session?.capability_key && session.capability_key !== 'chat' ? '描述你想生成的内容…' : '输入消息…'}
+              placeholderTextColor={colors.textMuted}
+              selectionColor={colors.accent}
+              multiline
+              textAlignVertical="top"
+              autoCorrect={false}
+            />
+            {streaming ? (
+              <Pressable onPress={handleStop} style={[styles.sendButton, styles.stopButton]}>
+                <Text style={[styles.sendLabel, styles.stopLabel]}>停止</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  handleSend().catch(error => console.log('[Moxia] send failed', error));
+                }}
+                disabled={!input.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="发送"
+                style={[styles.sendButton, styles.sendIconButton, !input.trim() && styles.sendDisabled]}>
+                <SendIcon color={colors.onAccent} size={20} />
+              </Pressable>
+            )}
+          </View>
         </View>
       </KeyboardAvoidingView>
 
@@ -1168,7 +1128,7 @@ export function AiTabScreen() {
 }
 
 // Config JSON is written directly (setSessionPreset rebuilds, then this applies
-// the user's attachment/snippet edits). Kept out of the component for clarity.
+// the user's attachment edits). Kept out of the component for clarity.
 async function setSessionConfigJson(
   db: Awaited<ReturnType<typeof getDb>>,
   sessionId: string,
@@ -1226,12 +1186,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
+    justifyContent: 'flex-start',
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.xs,
     paddingBottom: spacing.xs,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
   },
   chip: {
     flexDirection: 'row',
@@ -1254,30 +1213,28 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '700',
   },
-  snippetRow: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xs,
-    gap: spacing.sm,
-  },
-  snippetChip: {
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
+  composer: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+    borderWidth: 1.5,
+    borderColor: 'rgba(148,163,184,0.45)',
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    maxWidth: 180,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
   },
-  snippetText: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-  },
-  turnChipRow: {
+  composerTags: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xs,
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  composerInputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     gap: spacing.sm,
   },
   turnChip: {
@@ -1309,18 +1266,17 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   atButton: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
+    minWidth: 28,
+    height: 24,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
   },
   atButtonText: {
-    color: colors.accent,
-    fontSize: fontSize.lg,
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
     fontWeight: '800',
   },
   center: {
@@ -1343,41 +1299,32 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
-  inputBar: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
+  composerInput: {
+    flex: 1,
+    maxHeight: 144,
+    minHeight: 64,
+    paddingHorizontal: 0,
     paddingTop: spacing.xs,
     paddingBottom: spacing.sm,
-  },
-  input: {
-    flex: 1,
-    maxHeight: 120,
-    minHeight: 42,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
     color: colors.text,
     fontSize: fontSize.md,
-    backgroundColor: colors.surface,
+    lineHeight: 24,
   },
   sendButton: {
-    height: 42,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
+    height: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.accent,
   },
   sendIconButton: {
-    width: 42,
+    width: 36,
     paddingHorizontal: 0,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
   },
   stopButton: {
+    paddingHorizontal: spacing.sm,
     backgroundColor: colors.surfaceAlt,
   },
   sendDisabled: {

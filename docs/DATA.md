@@ -26,7 +26,6 @@
 | `md_templates` | 骨架模板（内置带 `key`） | — |
 | `ai_configs` | AI 厂商与模型配置 | — |
 | `presets` | 按书保存的会话预设 | `book_id → books` |
-| `prompt_snippets` | 快捷提示词片段 | `book_id → books` |
 | `lore_categories` | 分类（设定 / 大纲） | `book_id → books`、`card_template_id → md_templates`、`card_gen_preset_id → presets` |
 | `lore_items` | 卡片（标题 + Markdown 正文） | `book_id → books`、`category_id → lore_categories` |
 | `ai_sessions` | AI 会话 | `book_id → books`、`preset_id → presets`、`ai_config_id → ai_configs` |
@@ -113,7 +112,7 @@
 
 ### presets
 
-按书保存的会话预设：自包含的能力提示词、关联内容、快捷提示词与模型。
+按书保存的会话预设：自包含的能力提示词、关联内容与模型。
 
 | 字段 | 类型 | 含义 | 可变 |
 |---|---|---|---|
@@ -124,21 +123,7 @@
 | `capability_key` | TEXT | 绑定的能力 key；预设保存时固定 `'chat'` | 写 |
 | `instruction` | TEXT | 保存时冻结的系统提示词（能力 prompt + 补充提示词） | 写 |
 | `attachments_json` | TEXT | `ContentRef[]` 关联内容（见 §4） | 写 |
-| `snippet_ids_json` | TEXT | `prompt_snippets.id[]` | 写 |
-| `model_json` | TEXT | 预设级模型覆盖（见 §4 `SceneModelJson`） | 写 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-### prompt_snippets
-
-快捷提示词片段：点击填入 AI 输入框。
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 随机 id | 只读 |
-| `book_id` | TEXT? FK | `NULL` = 全局；否则属于本书 | 只读 |
-| `name` | TEXT | 片段名 | 写 |
-| `content` | TEXT | 正文 | 写 |
+| `model_json` | TEXT | 预设级模型覆盖（见 §4 `SceneModelJson`，可含温度 / top_p / 思考） | 写 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -186,7 +171,7 @@
 | `book_id` | TEXT? FK | 所属书；`NULL` = 全局（灵感起书） | 只读 |
 | `capability_key` | TEXT | 绑定能力 key；默认 `'chat'` | 写（首条消息后冻结配置） |
 | `preset_id` | TEXT? FK | 绑定的预设；`NULL` = 未用预设 | 写（首条消息后冻结配置） |
-| `config_json` | TEXT | 本次装配：`{ attachments, snippetIds, instruction, model? }` | 写（首条后冻结） |
+| `config_json` | TEXT | 本次装配：`{ attachments, instruction, model? }` | 写（首条后冻结） |
 | `ai_config_id` | TEXT? FK | 会话级厂商覆盖 | 写 |
 | `model` | TEXT? | 会话级模型覆盖 | 写 |
 | `title` | TEXT | 会话标题 | 写 |
@@ -220,7 +205,7 @@
 | `aiLastModel` | 上次使用的 `{ configId, model }`（仅 AI Tab 预选） |
 | `presetsVersion` | 当前数据播种时的 `PRESET_VERSION`（用于触发清库重建） |
 | `loreActiveCategory:<bookId>` | 设定 Tab 上次选中的分类 id（按书隔离） |
-| `capabilityOverrides` | 高级能力全局覆盖：`{ [capabilityKey]: { prompt?, model? } }` |
+| `capabilityOverrides` | 能力全局覆盖（设置 → 预设与能力 → 能力）：`{ [capabilityKey]: { prompt?, model? } }` |
 
 ---
 
@@ -255,7 +240,6 @@ type CapabilitySource =
 // ai_sessions.config_json / presets 装配
 type SessionConfig = {
   attachments: ContentRef[];
-  snippetIds: string[];
   instruction: string;
   model?: SceneModelJson;
 };
@@ -299,7 +283,6 @@ type FrozenContext = {
   systemChars: number;
   capabilityKey: string;
   presetId: string | null;
-  snippetIds: string[];
   turnRefs: ContentRef[];   // 本轮 @ 的关联内容
   turnRender: string;       // 本轮冻结的关联内容 Markdown 快照
 };
@@ -337,7 +320,7 @@ type TextReply = { type: 'text'; content: string };
 |---|---|---|---|
 | 骨架模板 | 随机 | `character` / `place` / `org` / `item` / `world` / `work` / `outline_overall` / `outline_volume` / `outline_chapter` / `event` | `key IS NOT NULL` 即内置；seed 按 key 幂等 |
 | 预设分类 | 随机 | 同上 10 个 key | 建书复制，`(book_id, key)` 唯一 |
-| 预设 / 提示词片段 | 随机 | — | 用户数据 |
+| 预设 | 随机 | — | 用户数据 |
 
 > 能力（`chat` / `polish` / `summary` / `idea` / `character` / `place` / `org` / `item`）是**代码常量**，不建数据库行，见 `lib/capabilities.ts` 与 §5。
 
@@ -421,5 +404,5 @@ type TextReply = { type: 'text'; content: string };
 | 骨架模板 `kind='skeleton'` | 10 | 随机 `id` + 稳定 `key`（按 key 幂等） |
 
 - `ai_configs` **不播种**（API Key 在清库时保留）。
-- 预设、提示词片段、分类均不播种（分类在建书时复制）。
+- 预设、分类均不播种（分类在建书时复制）。
 - 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 10 / templates 10）。

@@ -3,9 +3,8 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
 import { PresetEditScreen } from '../features/settings/PresetEditScreen';
-import { PresetListScreen } from '../features/settings/PresetListScreen';
+import { PresetCapabilityScreen } from '../features/settings/PresetCapabilityScreen';
 import { CapabilityEditScreen } from '../features/settings/CapabilityEditScreen';
-import { CapabilityListScreen } from '../features/settings/CapabilityListScreen';
 import { BookFormScreen } from '../features/shelf/BookFormScreen';
 import { BookIdeaScreen } from '../features/shelf/BookIdeaScreen';
 import { BlueprintPreviewScreen } from '../features/shelf/BlueprintPreviewScreen';
@@ -45,9 +44,8 @@ export function RootNavigator() {
       <Stack.Screen name="CardReview" component={CardReviewScreen} />
       <Stack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <Stack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
-      <Stack.Screen name="PresetList" component={PresetListScreen} />
+      <Stack.Screen name="PresetCapability" component={PresetCapabilityScreen} />
       <Stack.Screen name="PresetEdit" component={PresetEditScreen} />
-      <Stack.Screen name="CapabilityList" component={CapabilityListScreen} />
       <Stack.Screen name="CapabilityEdit" component={CapabilityEditScreen} />
       <Stack.Screen name="TemplateList" component={TemplateListScreen} />
       <Stack.Screen name="TemplateEdit" component={TemplateEditScreen} />

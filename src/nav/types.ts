@@ -8,9 +8,8 @@ export type RootStackParamList = {
   // Debug/config screens reachable from the shelf (same components as Settings).
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };
-  PresetList: undefined;
+  PresetCapability: undefined;
   PresetEdit: { presetId?: string } | undefined;
-  CapabilityList: undefined;
   CapabilityEdit: { capabilityKey: string };
   TemplateList: undefined;
   TemplateEdit: { templateId?: string };
@@ -56,9 +55,8 @@ export type SettingsStackParamList = {
   About: undefined;
   TemplateList: undefined;
   TemplateEdit: { templateId?: string };
-  PresetList: undefined;
+  PresetCapability: undefined;
   PresetEdit: { presetId?: string } | undefined;
-  CapabilityList: undefined;
   CapabilityEdit: { capabilityKey: string };
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };

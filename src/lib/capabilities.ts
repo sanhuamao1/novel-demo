@@ -57,7 +57,7 @@ function cardGenPrompt(roleBody: string, categoryName: string): string {
     roleBody.trim(),
     `categoryName 固定填「${categoryName}」。`,
     '正文按「骨架模板」中对应分类的骨架小节与顺序填写（格式细则见输出要求，不要照抄示例）。',
-    '【输出形态】默认产出或修改卡片（cards JSON）；用户只是讨论、征求意见或解释设定、无需落卡时，用简短自然语言回答；需要用户在固定选项中做选择时，输出一个 question JSON。',
+    '【输出形态】默认以卡片形式产出或修改设定；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（具体路由与格式见「输出要求」）。',
   ].join('\n');
 }
 

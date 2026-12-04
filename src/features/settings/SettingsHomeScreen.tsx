@@ -16,6 +16,7 @@ import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { countPresetsForBook } from '../../db/repos/presets';
+import { CAPABILITIES } from '../../lib/capabilities';
 import { listWithUsage } from '../../db/repos/templates';
 import type { RootStackParamList, SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -87,10 +88,10 @@ export function SettingsHomeScreen() {
       items: [
         {
           key: 'presets',
-          label: '预设',
-          count: `${presetCount}`,
+          label: '预设与能力',
+          count: `${presetCount + CAPABILITIES.length}`,
           icon: 'scene',
-          onPress: () => navigation.navigate('PresetList'),
+          onPress: () => navigation.navigate('PresetCapability'),
         },
         {
           key: 'templates',
@@ -105,12 +106,6 @@ export function SettingsHomeScreen() {
           count: `${configCount}`,
           icon: 'ai',
           onPress: () => navigation.navigate('AiConfigList'),
-        },
-        {
-          key: 'capabilities',
-          label: '高级能力',
-          icon: 'scene',
-          onPress: () => navigation.navigate('CapabilityList'),
         },
       ],
     },

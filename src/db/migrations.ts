@@ -406,6 +406,13 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE lore_items ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
   },
+  // v14: drop the unused quick-prompt snippets feature. Snippets had no create
+  // UI and their ids were never used at request time. A PRESET_VERSION bump
+  // also wipes/re-seeds business data after this DDL runs.
+  async (db: DB) => {
+    await db.execute('DROP TABLE IF EXISTS prompt_snippets');
+    await db.execute('ALTER TABLE presets DROP COLUMN snippet_ids_json');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -418,4 +425,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;

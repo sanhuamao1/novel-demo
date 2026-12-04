@@ -73,7 +73,7 @@ src/
     sql.ts types.ts
     repos/               books chapters categories items templates relations versions
                          settings aiConfigs aiSessions aiMessages
-                         presets promptSnippets capabilityOverrides
+                         presets capabilityOverrides
   lib/
     id.ts hash.ts wordcount.ts time.ts format.ts text.ts plaintext.ts
     refs.ts              正文关联语法解析 / 序列化 / 改名 / 降级
@@ -107,7 +107,7 @@ src/
     lore/        CategoryListScreen ItemPreviewScreen ItemEditScreen CategoryEditScreen
     templates/   TemplateListScreen TemplateEditScreen
     settings/    SettingsHomeScreen AboutScreen
-                 TemplateList/Edit  PresetList/Edit  CapabilityList/Edit
+                 TemplateList/Edit  PresetCapability  PresetEdit  CapabilityEdit
                  AiConfigList/Edit
     ai/          AiTabScreen CardReviewScreen SessionSwitcherSheet
   ai/
@@ -130,7 +130,7 @@ src/
 ### 4.1 数据库与迁移
 
 - `SCHEMA_VERSION = 13`：`migrations[]` 索引 i 对应 `user_version` i+1，启动时循环执行并写回。
-- 当前表：`books / chapters / chapter_snapshots / md_templates / ai_configs / presets / prompt_snippets / lore_categories / lore_items / ai_sessions / ai_messages / app_settings`。
+- 当前表：`books / chapters / chapter_snapshots / md_templates / ai_configs / presets / lore_categories / lore_items / ai_sessions / ai_messages / app_settings`。
 - **开发期策略**：不做数据回填。行结构或预设数据变化时递增 `db/presets.ts` 的 `PRESET_VERSION`；`getDb()` 检测到与实际版本不一致即清空业务表并重播种，**仅保留 `ai_configs`（API Key）**。
 
 ### 4.2 初始化与建书
@@ -220,6 +220,7 @@ async function snapshotChapter(chapterId, trigger, note?) {
 
 - 基于 `react-native-marked`，自定义深色样式（`##`/`###`、列表、引用、hr、粗体、斜体、GFM 表格）。
 - 以占位符（`maskRefs`）临时替换 `[[c:...]]` 再渲染，最后换回 `RefChip`，避免解析器把 `|` 当表格分隔符。
+- 渲染前去掉内容开头的空行，并让**第一个块级元素**（标题 / 段落 / 列表 / 代码 / 引用 / 表格）**去掉顶部外边距与内边距**，避免预览顶部出现空白带；其余元素间距不变。
 - 导出 `MarkdownView`（ScrollView）与 `MarkdownBlock`（View，聊天气泡内用）。
 
 ### 8.3 Markdown 工具栏（`lib/mdInsert.ts`）
@@ -287,12 +288,12 @@ type Capability = {
 
 - 8 个能力是代码常量：`chat / polish / summary / idea / character / place / org / item`（见 `DATA.md` §4.4）。
 - 选择器：`listMenuCapabilities()`（action，进编辑器 AI 行）、`listGeneratorCapabilities()`（generator，分类生成）、`listChatCapabilities()`（chat + generator + idea，进 AI Tab）。
-- 全局高级覆盖：`app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并 `prompt` / `model`；由 `db/repos/capabilityOverrides.ts` 读写。
+- 全局高级覆盖：`app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并 `prompt` / `model`；由 `db/repos/capabilityOverrides.ts` 读写。`model` 可含 `configId / model` 与高级参数 `temperature / top_p / thinking / reasoning_effort`，由共享 `components/ModelOverrideEditor`（模型选择 + 温度 / top_p 滑块 + 思考开关，各带覆盖开关）编辑；运行时经 `chooseModel` / `applySceneModelOverrides` 消费。
 
 ### 10.2 关联内容（`lib/contentRefs.ts`）
 
 - `components/ContentRefPicker.tsx`：关联选择器，设定 / 模板 / 大纲 / 章节分页；设定、大纲按分类加小标题分组，卡片只显示标题（不重复分类）。设定分页里单文档卡片（`view='document'`，作品 / 世界观 …）合并为一个「文档」分组，卡片带所属分类名小标签。候选数据来自 `listContentRefCandidates`，`CardCandidate` 含 `view`。
-- `lib/refTone.ts`：`@tag` 四色（设定=蓝 / 模板=绿 / 大纲=黄 / 章节=紫）。`AiTabScreen` 用 `listContentRefCandidates` 建立 `refKey → RefTone` 映射（卡片取当前分类 `placement`），历史与待发送 tag 均据此实时取色。
+- `lib/refTone.ts`：`@tag` 四色（设定=粉 / 模板=绿 / 大纲=黄 / 章节=紫，避开主题 accent 蓝以免与 `@` 按钮混淆）。`AiTabScreen` 用 `listContentRefCandidates` 建立 `refKey → RefTone` 映射（卡片取当前分类 `placement`），历史与待发送 tag 均据此实时取色；未知 tone 回退 `textMuted`。
 - 落库格式 `ContentRef`（card / template / chapter）；`chapter` 的 `id='current'` 是运行时本章哨兵。
 - 能力默认关联 `CapabilitySource`（template.key / bookDoc.key / chapter）在**建会话 / 存预设时**由 `resolveSources` 解析一次为 `ContentRef[]`。
 - `resolveContentRefs` 把 refs 解析为可注入块：卡片 → `分类 · 标题`、模板 → `模板 · 名称`、章节 → `当前章 · 标题`；缺失 / 空正文静默跳过；章节正文按 `CONTEXT_MAX_CHARS = 12000` 截断。
@@ -313,6 +314,7 @@ assembleSystem({ prompt, related, protocol }):
   - `text` → `MODE_TEXT`（只输出纯文本）。
   - `cards` → `REPLY_SCHEMA + CARD_OUTPUT_RULES + MODE_CARDS`（强制卡片 JSON）。
   - `auto` → `REPLY_SCHEMA + CARD_OUTPUT_RULES + MODE_AUTO`（按需在 text / question / cards 间路由）。
+- **路由唯一事实源**：`text / question / cards` 的判定规则只写在 `## 输出要求`（`protocolForOutput`）。能力提示词只表达各自的领域倾向（如生成器「默认出卡」），不重复路由细则。
 - 正文协议文案集中在 `db/prompts.ts`。
 
 ### 10.4 会话运行时（`ai/conversationStore.ts`）
@@ -320,7 +322,7 @@ assembleSystem({ prompt, related, protocol }):
 - 模块级 `runtimes` / `listeners`，跨 Tab 存活；`subscribe` 推送流式增量。
 - `openSession(bookId, { capabilityKey?, presetId? })`：复用本书空会话（`turn_count = 0`），若绑定不同则先更新配置；无则新建。预设优先于能力。
 - `setSessionPreset`：在首轮前把能力 / 预设重新装配进会话。已开始会话中切换能力 / 预设时，UI 先确认，再用 `openSession` 新建一个绑定该选择的会话并切过去（原会话保留）。
-- `buildSetup`：预设 → 冻结其 `instruction / attachments / snippets / model`；能力 → `resolveSources` 解析默认关联并写 `config_json`。
+- `buildSetup`：预设 → 冻结其 `instruction / attachments / model`；能力 → `resolveSources` 解析默认关联并写 `config_json`。
 - `send(session, input, refs?)`：
   1. 首轮：`assembleSystem(能力 prompt + config.instruction)` 冻结进 `system_snapshot`，并定标题；之后永久复用快照。
   2. 本轮 `@`：用传入 refs（缺省为首轮会话 attachments）解析并渲染 `turnRender`，冻结进 user 消息 `context_json`；后续轮仅靠历史。
@@ -335,8 +337,9 @@ assembleSystem({ prompt, related, protocol }):
 
 ### 10.5 预设（`db/repos/presets.ts`）
 
-- 按书自包含：`name / instruction / attachments_json / snippet_ids_json / model_json`；保存时 `capability_key = 'chat'`（不绑定能力）。
-- 入口：AI Tab「保存当前为预设」（把当前能力 prompt + 会话 instruction + 弹框提示词合并冻结为 `instruction`，并记录当前实际模型）、设置「预设」列表 / 编辑。
+- 按书自包含：`name / instruction / attachments_json / model_json`；保存时 `capability_key = 'chat'`（不绑定能力）。
+- `model_json` 可含 `configId / model` 与高级参数 `temperature / top_p / thinking / reasoning_effort`（由共享 `ModelOverrideEditor` 编辑，含滑块与覆盖开关）。
+- 入口：AI Tab「保存当前为预设」（把当前能力 prompt + 会话 instruction + 弹框提示词合并冻结为 `instruction`，并记录当前实际模型）、设置「预设与能力 → 预设」列表 / 编辑。
 - 分类可把某个预设设为自定义生成器（`card_gen_preset_id`，覆盖默认 `card_gen_capability`）。
 
 ### 10.6 一次性动作

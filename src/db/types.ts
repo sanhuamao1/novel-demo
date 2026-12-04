@@ -86,8 +86,8 @@ export type MdTemplateRow = {
 };
 
 /**
- * User preset: a saved conversation configuration (capability + instruction +
- * attachments + snippets + model). Book-scoped. See `docs/REFACTOR_CAPABILITIES.md`.
+ * User preset: a saved conversation configuration (instruction + attachments +
+ * model). Book-scoped.
  */
 export type PresetRow = {
   id: string;
@@ -98,21 +98,8 @@ export type PresetRow = {
   instruction: string;
   /** JSON array of `ContentRef`. */
   attachments_json: string;
-  /** JSON array of `prompt_snippets.id`. */
-  snippet_ids_json: string;
-  /** JSON model override. */
+  /** JSON model override (`SceneModelJson`). */
   model_json: string;
-  sort: number;
-  created_at: number;
-  updated_at: number;
-};
-
-/** Quick prompt snippet; `book_id` null = global. */
-export type PromptSnippetRow = {
-  id: string;
-  book_id: string | null;
-  name: string;
-  content: string;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -142,7 +129,7 @@ export type AiSessionRow = {
   capability_key: string;
   /** Bound user preset id; null = no preset. */
   preset_id: string | null;
-  /** JSON `SessionConfig`: { attachments, snippetIds, instruction, model }. */
+  /** JSON `SessionConfig`: { attachments, instruction, model }. */
   config_json: string;
   ai_config_id: string | null;
   /** Model chosen for this session; null falls back to the provider default. */

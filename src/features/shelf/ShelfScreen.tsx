@@ -89,7 +89,7 @@ export function ShelfScreen() {
   const debugItems: ActionSheetItem[] = [
     { label: '起书历史', onPress: () => setHistoryOpen(true) },
     { label: 'AI 配置', onPress: () => navigation.navigate('AiConfigList') },
-    { label: '预设管理', onPress: () => navigation.navigate('PresetList') },
+    { label: '预设与能力', onPress: () => navigation.navigate('PresetCapability') },
     { label: '骨架模板', onPress: () => navigation.navigate('TemplateList') },
   ];
 

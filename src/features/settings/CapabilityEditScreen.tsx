@@ -13,16 +13,20 @@ import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
+import { ModelOverrideEditor } from '../../components/ModelOverrideEditor';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SaveIcon } from '../../components/SaveIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
+import { listConfigs } from '../../db/repos/aiConfigs';
 import {
   clearCapabilityOverride,
   getCapabilityOverride,
   setCapabilityOverride,
 } from '../../db/repos/capabilityOverrides';
+import type { AiConfigRow } from '../../db/types';
 import { getCapability } from '../../lib/capabilities';
+import { isEmptySceneModel, type SceneModelJson } from '../../lib/sceneModel';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -43,13 +47,20 @@ export function CapabilityEditScreen() {
   // The input always shows the effective prompt: the override if set, else the
   // built-in default prefilled.
   const [prompt, setPrompt] = useState('');
+  const [configs, setConfigs] = useState<AiConfigRow[]>([]);
+  const [model, setModel] = useState<SceneModelJson>({});
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const override = await getCapabilityOverride(db, capabilityKey);
+    const [override, configRows] = await Promise.all([
+      getCapabilityOverride(db, capabilityKey),
+      listConfigs(db),
+    ]);
     setPrompt(override?.prompt ?? defaultPrompt);
+    setModel(override?.model ?? capability?.model ?? {});
+    setConfigs(configRows);
     setLoading(false);
-  }, [capabilityKey, defaultPrompt]);
+  }, [capabilityKey, defaultPrompt, capability?.model]);
 
   useEffect(() => {
     load().catch(error => {
@@ -65,11 +76,19 @@ export function CapabilityEditScreen() {
     setSaving(true);
     try {
       const db = await getDb();
-      // Equal to the built-in default → no override needed.
-      if (!prompt.trim() || prompt.trim() === defaultPrompt.trim()) {
+      const promptChanged =
+        !!prompt.trim() && prompt.trim() !== defaultPrompt.trim();
+      const modelChanged =
+        !isEmptySceneModel(model) &&
+        JSON.stringify(model) !== JSON.stringify(capability?.model ?? {});
+      // Both equal to the built-in defaults → no override needed.
+      if (!promptChanged && !modelChanged) {
         await clearCapabilityOverride(db, capabilityKey);
       } else {
-        await setCapabilityOverride(db, capabilityKey, { prompt });
+        await setCapabilityOverride(db, capabilityKey, {
+          ...(promptChanged ? { prompt } : {}),
+          ...(modelChanged ? { model } : {}),
+        });
       }
       navigation.goBack();
     } catch (error) {
@@ -78,14 +97,15 @@ export function CapabilityEditScreen() {
     } finally {
       setSaving(false);
     }
-  }, [saving, capabilityKey, prompt, defaultPrompt, navigation, toast]);
+  }, [saving, capabilityKey, prompt, defaultPrompt, model, capability?.model, navigation, toast]);
 
   const handleReset = useCallback(async () => {
     const db = await getDb();
     await clearCapabilityOverride(db, capabilityKey);
     setPrompt(defaultPrompt);
+    setModel(capability?.model ?? {});
     toast.success('已恢复默认');
-  }, [capabilityKey, defaultPrompt, toast]);
+  }, [capabilityKey, defaultPrompt, capability?.model, toast]);
 
   if (loading || !capability) {
     return (
@@ -133,6 +153,10 @@ export function CapabilityEditScreen() {
           textAlignVertical="top"
           style={styles.textarea}
         />
+
+        <ModelOverrideEditor configs={configs} value={model} onChange={setModel} />
+
+        <View style={styles.bottomSpace} />
       </ScrollView>
     </View>
   );
@@ -180,5 +204,8 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     backgroundColor: colors.surface,
+  },
+  bottomSpace: {
+    height: spacing.xl,
   },
 });

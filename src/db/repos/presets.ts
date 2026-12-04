@@ -31,7 +31,6 @@ export type CreatePresetInput = {
   capabilityKey: string;
   instruction?: string;
   attachmentsJson?: string;
-  snippetIdsJson?: string;
   modelJson?: string;
 };
 
@@ -42,7 +41,6 @@ export async function createPreset(db: DB, input: CreatePresetInput): Promise<Pr
   const icon = input.icon ?? '';
   const instruction = input.instruction ?? '';
   const attachmentsJson = input.attachmentsJson ?? '[]';
-  const snippetIdsJson = input.snippetIdsJson ?? '[]';
   const modelJson = input.modelJson?.trim() ? input.modelJson : '{}';
   const sort = await nextSort(db, 'presets', 'book_id = ?', [input.bookId]);
 
@@ -50,8 +48,8 @@ export async function createPreset(db: DB, input: CreatePresetInput): Promise<Pr
     db,
     `INSERT INTO presets
        (id, book_id, name, icon, capability_key, instruction,
-        attachments_json, snippet_ids_json, model_json, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        attachments_json, model_json, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.bookId,
@@ -60,7 +58,6 @@ export async function createPreset(db: DB, input: CreatePresetInput): Promise<Pr
       input.capabilityKey,
       instruction,
       attachmentsJson,
-      snippetIdsJson,
       modelJson,
       sort,
       ts,
@@ -76,7 +73,6 @@ export async function createPreset(db: DB, input: CreatePresetInput): Promise<Pr
     capability_key: input.capabilityKey,
     instruction,
     attachments_json: attachmentsJson,
-    snippet_ids_json: snippetIdsJson,
     model_json: modelJson,
     sort,
     created_at: ts,
@@ -90,7 +86,6 @@ export type PresetPatch = Partial<{
   capability_key: string;
   instruction: string;
   attachments_json: string;
-  snippet_ids_json: string;
   model_json: string;
 }>;
 
@@ -100,7 +95,6 @@ const PATCH_COLUMNS: Record<keyof PresetPatch, string> = {
   capability_key: 'capability_key',
   instruction: 'instruction',
   attachments_json: 'attachments_json',
-  snippet_ids_json: 'snippet_ids_json',
   model_json: 'model_json',
 };
 

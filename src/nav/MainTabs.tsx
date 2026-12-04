@@ -14,9 +14,8 @@ import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
 import { PresetEditScreen } from '../features/settings/PresetEditScreen';
-import { PresetListScreen } from '../features/settings/PresetListScreen';
+import { PresetCapabilityScreen } from '../features/settings/PresetCapabilityScreen';
 import { CapabilityEditScreen } from '../features/settings/CapabilityEditScreen';
-import { CapabilityListScreen } from '../features/settings/CapabilityListScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
 import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
@@ -83,9 +82,8 @@ function SettingsStackScreen() {
       <SettingsStack.Screen name="About" component={AboutScreen} />
       <SettingsStack.Screen name="TemplateList" component={TemplateListScreen} />
       <SettingsStack.Screen name="TemplateEdit" component={TemplateEditScreen} />
-      <SettingsStack.Screen name="PresetList" component={PresetListScreen} />
+      <SettingsStack.Screen name="PresetCapability" component={PresetCapabilityScreen} />
       <SettingsStack.Screen name="PresetEdit" component={PresetEditScreen} />
-      <SettingsStack.Screen name="CapabilityList" component={CapabilityListScreen} />
       <SettingsStack.Screen name="CapabilityEdit" component={CapabilityEditScreen} />
       <SettingsStack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <SettingsStack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />

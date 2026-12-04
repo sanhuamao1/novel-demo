@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -12,23 +12,16 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
 import { ContentRefPicker } from '../../components/ContentRefPicker';
+import { ModelOverrideEditor } from '../../components/ModelOverrideEditor';
 import { SaveIcon } from '../../components/SaveIcon';
 import { TextField } from '../../components/TextField';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { createPreset, getPreset, updatePreset } from '../../db/repos/presets';
-import { listSnippets } from '../../db/repos/promptSnippets';
-import type { AiConfigRow, PresetRow, PromptSnippetRow } from '../../db/types';
-import {
-  getProvider,
-  inferProviderByBaseUrl,
-  parseExtra,
-  parseModels,
-} from '../../lib/aiProviders';
+import type { AiConfigRow, PresetRow } from '../../db/types';
 import {
   listContentRefCandidates,
   parseContentRefs,
@@ -36,33 +29,13 @@ import {
   serializeContentRefs,
   type ContentRef,
 } from '../../lib/contentRefs';
-import { parseSceneModel, serializeSceneModel } from '../../lib/sceneModel';
+import { isEmptySceneModel, parseSceneModel, serializeSceneModel, type SceneModelJson } from '../../lib/sceneModel';
 import type { SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'PresetEdit'>;
 type Route = RouteProp<SettingsStackParamList, 'PresetEdit'>;
-
-function parseIds(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function providerNameOf(config: AiConfigRow): string {
-  return (
-    config.name.trim() ||
-    getProvider(
-      parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url),
-    ).name
-  );
-}
 
 export function PresetEditScreen() {
   const navigation = useNavigation<Nav>();
@@ -75,19 +48,15 @@ export function PresetEditScreen() {
 
   const [preset, setPreset] = useState<PresetRow | null>(null);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
-  const [snippets, setSnippets] = useState<PromptSnippetRow[]>([]);
   const [nameById, setNameById] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
-  const [modelSheet, setModelSheet] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const [name, setName] = useState('');
   const [instruction, setInstruction] = useState('');
   const [attachments, setAttachments] = useState<ContentRef[]>([]);
-  const [snippetIds, setSnippetIds] = useState<string[]>([]);
-  const [modelConfigId, setModelConfigId] = useState<string | null>(null);
-  const [model, setModel] = useState<string | null>(null);
+  const [model, setModel] = useState<SceneModelJson>({});
 
   const load = useCallback(async () => {
     if (!bookId) {
@@ -95,13 +64,11 @@ export function PresetEditScreen() {
       return;
     }
     const db = await getDb();
-    const [configRows, snippetRows, candidates] = await Promise.all([
+    const [configRows, candidates] = await Promise.all([
       listConfigs(db),
-      listSnippets(db, bookId),
       listContentRefCandidates(db, bookId),
     ]);
     setConfigs(configRows);
-    setSnippets(snippetRows);
     const names = new Map<string, string>();
     for (const card of candidates.cards) {
       names.set(
@@ -124,14 +91,7 @@ export function PresetEditScreen() {
         setName(row.name);
         setInstruction(row.instruction);
         setAttachments(parseContentRefs(row.attachments_json));
-        setSnippetIds(parseIds(row.snippet_ids_json));
-        const modelJson = parseSceneModel(row.model_json);
-        if (modelJson.configId) {
-          setModelConfigId(modelJson.configId);
-        }
-        if (modelJson.model) {
-          setModel(modelJson.model);
-        }
+        setModel(parseSceneModel(row.model_json));
       }
     }
     setLoading(false);
@@ -143,47 +103,6 @@ export function PresetEditScreen() {
       setLoading(false);
     });
   }, [load]);
-
-  const modelLabel = useMemo(() => {
-    if (!modelConfigId || !model) {
-      return '沿用默认';
-    }
-    const config = configs.find(item => item.id === modelConfigId);
-    return config ? `${providerNameOf(config)} · ${model}` : model;
-  }, [modelConfigId, model, configs]);
-
-  const modelItems: ActionSheetItem[] = useMemo(() => {
-    const items: ActionSheetItem[] = [
-      {
-        label: '沿用默认',
-        onPress: () => {
-          setModelConfigId(null);
-          setModel(null);
-        },
-      },
-    ];
-    for (const config of configs) {
-      const models = parseModels(config.models_json);
-      const list = models.length > 0 ? models : config.model ? [config.model] : [];
-      const provider = providerNameOf(config);
-      for (const id of list) {
-        items.push({
-          label: `${provider} · ${id}`,
-          onPress: () => {
-            setModelConfigId(config.id);
-            setModel(id);
-          },
-        });
-      }
-    }
-    return items;
-  }, [configs]);
-
-  const toggleSnippet = useCallback((id: string) => {
-    setSnippetIds(current =>
-      current.includes(id) ? current.filter(value => value !== id) : [...current, id],
-    );
-  }, []);
 
   const removeAttachment = useCallback((ref: ContentRef) => {
     const key = refKey(ref);
@@ -203,18 +122,13 @@ export function PresetEditScreen() {
     try {
       const db = await getDb();
       const attachmentsJson = serializeContentRefs(attachments);
-      const snippetIdsJson = JSON.stringify(snippetIds);
-      const modelJson =
-        modelConfigId && model
-          ? serializeSceneModel({ configId: modelConfigId, model })
-          : '{}';
+      const modelJson = isEmptySceneModel(model) ? '{}' : serializeSceneModel(model);
       if (preset) {
         await updatePreset(db, preset.id, {
           name: trimmed,
           capability_key: 'chat',
           instruction,
           attachments_json: attachmentsJson,
-          snippet_ids_json: snippetIdsJson,
           model_json: modelJson,
         });
       } else {
@@ -224,7 +138,6 @@ export function PresetEditScreen() {
           capabilityKey: 'chat',
           instruction,
           attachmentsJson,
-          snippetIdsJson,
           modelJson,
         });
       }
@@ -242,8 +155,6 @@ export function PresetEditScreen() {
     preset,
     instruction,
     attachments,
-    snippetIds,
-    modelConfigId,
     model,
     navigation,
     toast,
@@ -317,38 +228,10 @@ export function PresetEditScreen() {
           </Pressable>
         </View>
 
-        <Text style={styles.label}>快捷提示词</Text>
-        {snippets.length === 0 ? (
-          <Text style={styles.muted}>还没有提示词片段。</Text>
-        ) : (
-          snippets.map(snippet => {
-            const checked = snippetIds.includes(snippet.id);
-            return (
-              <Pressable
-                key={snippet.id}
-                onPress={() => toggleSnippet(snippet.id)}
-                style={styles.snippetRow}>
-                <View style={[styles.check, checked && styles.checkOn]}>
-                  {checked ? <Text style={styles.checkMark}>✓</Text> : null}
-                </View>
-                <Text style={styles.snippetName}>{snippet.name}</Text>
-              </Pressable>
-            );
-          })
-        )}
+        <ModelOverrideEditor configs={configs} value={model} onChange={setModel} />
 
-        <Text style={styles.label}>模型</Text>
-        <Pressable onPress={() => setModelSheet(true)} style={styles.pickerRow}>
-          <Text style={styles.pickerValue}>{modelLabel}</Text>
-          <Text style={styles.pickerChevron}>▾</Text>
-        </Pressable>
+        <View style={styles.bottomSpace} />
       </ScrollView>
-
-      <ActionSheet
-        visible={modelSheet}
-        items={modelItems}
-        onClose={() => setModelSheet(false)}
-      />
 
       <ContentRefPicker
         visible={pickerOpen}
@@ -399,24 +282,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     marginBottom: spacing.xs,
   },
-  pickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-  },
-  pickerValue: {
-    flexShrink: 1,
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '600',
-  },
-  pickerChevron: {
-    color: colors.textMuted,
-    fontSize: fontSize.md,
-  },
   textarea: {
     minHeight: 100,
     borderWidth: 1,
@@ -465,33 +330,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '700',
   },
-  snippetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-  },
-  snippetName: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '600',
-  },
-  check: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkOn: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  checkMark: {
-    color: colors.onAccent,
-    fontSize: fontSize.sm,
-    fontWeight: '800',
+  bottomSpace: {
+    height: spacing.xl,
   },
 });

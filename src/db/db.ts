@@ -17,7 +17,6 @@ async function logBootStats(instance: DB): Promise<void> {
     'chapter_snapshots',
     'md_templates',
     'presets',
-    'prompt_snippets',
     'lore_categories',
     'lore_items',
     'ai_configs',
@@ -63,7 +62,6 @@ async function syncPresetData(instance: DB): Promise<void> {
       for (const table of [
         'ai_messages',
         'ai_sessions',
-        'prompt_snippets',
         'presets',
         'chapter_snapshots',
         'chapters',
