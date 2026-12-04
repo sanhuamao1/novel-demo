@@ -1,97 +1,43 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# 墨匣 Moxia
 
-# Getting Started
+在手机上写完一本书——章节、设定、大纲全存在本机，AI 只在你主动调用时，用你自己配置的模型接口参与写作。
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+- **数据本地**：SQLite 单库，无账号、无云同步、断网可写。
+- **一切皆卡片**：人物、地点、物品、组织、世界观、作品、大纲、事件都是「分类 → 卡片」，正文支持 Markdown 与卡片 / 模板关联，同类卡片间的关系可可视化成关系图。
+- **AI 可控**：OpenAI 兼容端点，多套厂商配置；用「能力」定义 AI 动作，用「预设」保存一次对话的完整装配。
+- **改稿不慌**：快照引擎覆盖润色采纳、回滚等关键节点，随时对比回滚。
 
-## Step 1: Start Metro
+技术栈：React Native 0.88.1 / React 19.3（新架构）/ TypeScript，Android 优先。
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+## 文档
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+| 文档 | 内容 |
+|---|---|
+| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位、功能与行为规则 |
+| [docs/WIREFRAMES.md](docs/WIREFRAMES.md) | 页面草图与交互 |
+| [docs/TECH.md](docs/TECH.md) | 架构、模块、AI 链路 |
+| [docs/DATA.md](docs/DATA.md) | 数据字典（字段唯一事实源） |
+| [docs/RUN.md](docs/RUN.md) | 调试运行命令速查 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 环境、构建与常见问题 |
 
-```sh
-# Using npm
+## 快速开始
+
+```bash
+npm install
+
+# 终端 1：Metro
 npm start
 
-# OR using Yarn
-yarn start
-```
-
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
+# 终端 2：构建并安装到真机
 npm run android
-
-# OR using Yarn
-yarn android
 ```
 
-### iOS
+环境配置见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+## 质量校验
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
-
-```sh
-bundle install
+```bash
+npx tsc --noEmit
+npm run lint
+npm test
 ```
-
-Then, and every time you update your native dependencies, run:
-
-```sh
-bundle exec pod install
-```
-
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
-
-```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
-```
-
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
-
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
-
-## Step 3: Modify your app
-
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
