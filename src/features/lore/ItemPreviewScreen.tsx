@@ -28,7 +28,6 @@ import {
   prefillTemplateForCategory,
 } from '../../db/repos/items';
 import { getRelationsText } from '../../db/repos/relations';
-import { listAllScenes } from '../../db/repos/scenes';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { relationsOfItem } from '../../lib/relations';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
@@ -192,27 +191,17 @@ export function ItemPreviewScreen() {
   }, [category, navigation]);
 
   const handleOpenAi = useCallback(() => {
+    // Always tag the card currently on screen so the AI tab opens with it as an
+    // `@` association (deduped there). Capability/preset only for categories that
+    // have a generator configured (outline / chapters have none yet).
     const cat = category;
-    if (!cat) {
-      navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
-      return;
-    }
-    const boundSceneId = cat.card_gen_scene_id;
-    if (!boundSceneId) {
-      navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
-      return;
-    }
-    getDb()
-      .then(db => listAllScenes(db, cat.book_id ?? ''))
-      .then(scenes => {
-        const generator =
-          scenes.find(scene => scene.id === boundSceneId && scene.role === 'card') ?? null;
-        navigation
-          .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', generator ? { sceneId: generator.id } : undefined);
-      })
-      .catch(error => console.log('[Moxia] resolve generator scene failed', error));
-  }, [category, navigation]);
+    const target = {
+      itemId: item?.id,
+      capabilityKey: cat?.card_gen_capability ?? undefined,
+      presetId: cat?.card_gen_preset_id ?? undefined,
+    };
+    navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai', target);
+  }, [category, item?.id, navigation]);
 
   const railMaxWidth = useMemo(
     () => Math.round(screenWidth * 0.4),
@@ -287,7 +276,6 @@ export function ItemPreviewScreen() {
                 itemNameById={nameById}
                 onRefPress={handleRefPress}
                 style={styles.preview}
-                contentPaddingBottom={insets.bottom}
               />
             </>
           )}

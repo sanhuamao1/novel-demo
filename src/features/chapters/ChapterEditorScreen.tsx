@@ -32,9 +32,9 @@ import {
   updateChapterSummary,
   updateChapterTitle,
 } from '../../db/repos/chapters';
-import { listMenuScenes } from '../../db/repos/scenes';
 import { createFromChapter } from '../../db/repos/versions';
-import type { ChapterStatus, SceneRow } from '../../db/types';
+import type { ChapterStatus } from '../../db/types';
+import { listMenuCapabilities, type Capability } from '../../lib/capabilities';
 import { relativeTime } from '../../lib/time';
 import { EditorAiBar, type AiAction } from './EditorAiBar';
 import { PolishPopover } from './PolishPopover';
@@ -73,9 +73,9 @@ export function ChapterEditorScreen() {
   const [summaryAt, setSummaryAt] = useState<number | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryGenerating, setSummaryGenerating] = useState(false);
-  const [menuScenes, setMenuScenes] = useState<SceneRow[]>([]);
+  const [menuCapabilities] = useState<Capability[]>(() => listMenuCapabilities());
   const [polish, setPolish] = useState<{
-    sceneId: string;
+    capabilityKey: string;
     selection: string;
     start: number;
     end: number;
@@ -210,29 +210,6 @@ export function ChapterEditorScreen() {
     return () => subscription.remove();
   }, [persistTitle, persist]);
 
-  // Load this book's menu scenes (plus globals such as 「润色」); they become the
-  // actions in the fixed AI bar below the header.
-  useFocusEffect(
-    useCallback(() => {
-      if (!bookId) {
-        setMenuScenes([]);
-        return;
-      }
-      let active = true;
-      getDb()
-        .then(db => listMenuScenes(db, bookId))
-        .then(scenes => {
-          if (active) {
-            setMenuScenes(scenes);
-          }
-        })
-        .catch(error => console.log('[Moxia] load menu scenes failed', error));
-      return () => {
-        active = false;
-      };
-    }, [bookId]),
-  );
-
   const handleSelectionChange = useCallback((event: TextInputSelectionChangeEvent) => {
     const { start, end } = event.nativeEvent.selection;
     // Keep the last real selection; a collapsed caret must not erase it, since
@@ -321,7 +298,7 @@ export function ChapterEditorScreen() {
   }, []);
 
   const handleAiAction = useCallback(
-    (sceneId: string) => {
+    (capabilityKey: string) => {
       const range = selectionRef.current;
       if (!range) {
         toast.info('请先选中要处理的文字');
@@ -332,7 +309,12 @@ export function ChapterEditorScreen() {
         toast.info('请先选中要处理的文字');
         return;
       }
-      setPolish({ sceneId, selection: selectedText, start: range.start, end: range.end });
+      setPolish({
+        capabilityKey,
+        selection: selectedText,
+        start: range.start,
+        end: range.end,
+      });
     },
     [toast],
   );
@@ -451,19 +433,19 @@ export function ChapterEditorScreen() {
     },
   ];
 
-  // Menu-group scenes drive the AI bar; each dispatches by its executor.
-  const aiActions: AiAction[] = menuScenes.map(scene =>
-    scene.role === 'summary'
+  // Menu capabilities drive the AI bar; each dispatches by its key.
+  const aiActions: AiAction[] = menuCapabilities.map(item =>
+    item.key === 'summary'
       ? {
-          key: scene.id,
-          label: scene.name,
+          key: item.key,
+          label: item.name,
           active: summaryOpen,
           onPress: () => setSummaryOpen(current => !current),
         }
       : {
-          key: scene.id,
-          label: scene.name,
-          onPress: () => handleAiAction(scene.id),
+          key: item.key,
+          label: item.name,
+          onPress: () => handleAiAction(item.key),
         },
   );
 
@@ -564,7 +546,7 @@ export function ChapterEditorScreen() {
         visible={polish !== null}
         bookId={bookId ?? ''}
         chapterId={chapterId}
-        sceneId={polish?.sceneId ?? null}
+        capabilityKey={polish?.capabilityKey ?? null}
         selection={polish?.selection ?? ''}
         onClose={() => setPolish(null)}
         onAdopt={handlePolishAdopt}

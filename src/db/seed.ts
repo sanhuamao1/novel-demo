@@ -1,50 +1,31 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import {
-  GLOBAL_SCENES,
-  SKELETONS,
-  presetSceneId,
-  presetTemplateId,
-} from './presets';
+import { makeId } from '../lib/id';
+import { SKELETONS } from './presets';
 
 /**
- * Idempotent seed: fixed preset ids + `INSERT OR IGNORE`, so re-running on
- * every boot never duplicates rows. Only templates and global scenes are
- * seeded; preset categories are copied straight into each new book from
- * `PRESET_CATEGORIES`, so no global category rows are needed.
+ * Idempotent seed of built-in skeleton templates. Each row has a random `id` and
+ * a stable `key`; the seed skips any key that already exists, so re-running on
+ * every boot never duplicates rows and never rewrites ids.
+ *
+ * Capabilities are code constants, so nothing else is seeded here. Preset
+ * categories are copied straight into each new book from `PRESET_CATEGORIES`.
  */
 export async function seed(db: DB): Promise<void> {
   const ts = Date.now();
 
-  const templates = SKELETONS;
-  for (let i = 0; i < templates.length; i++) {
-    const t = templates[i];
-    const id = presetTemplateId(t.key);
+  for (let i = 0; i < SKELETONS.length; i++) {
+    const t = SKELETONS[i];
+    const existing = await db.execute('SELECT id FROM md_templates WHERE key = ? LIMIT 1', [
+      t.key,
+    ]);
+    if ((existing.rows?.length ?? 0) > 0) {
+      continue;
+    }
     await db.execute(
-      `INSERT OR IGNORE INTO md_templates
-        (id, name, kind, content, is_preset, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
-      [id, t.name, t.kind, t.content, i, ts, ts],
-    );
-  }
-
-  for (let i = 0; i < GLOBAL_SCENES.length; i++) {
-    const s = GLOBAL_SCENES[i];
-    await db.execute(
-      `INSERT OR IGNORE INTO scenes
-        (id, book_id, name, icon, role, system_prompt, scene_model_json,
-         context_json, is_builtin, sort, created_at, updated_at)
-       VALUES (?, NULL, ?, '', ?, ?, ?, ?, 1, ?, ?, ?)`,
-      [
-        presetSceneId(s.key),
-        s.name,
-        s.role,
-        s.systemPrompt,
-        JSON.stringify(s.sceneModel ?? {}),
-        JSON.stringify(s.contexts ?? []),
-        i,
-        ts,
-        ts,
-      ],
+      `INSERT INTO md_templates
+        (id, key, name, kind, content, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [makeId(), t.key, t.name, t.kind, t.content, i, ts, ts],
     );
   }
 }
@@ -53,5 +34,4 @@ export const SEED_EXPECTED = {
   categories: 0,
   skeletons: SKELETONS.length,
   templates: SKELETONS.length,
-  scenes: GLOBAL_SCENES.length,
 };

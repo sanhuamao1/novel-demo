@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,21 +13,10 @@ import {
   listWithUsage,
   type TemplateWithUsage,
 } from '../../db/repos/templates';
-import { AiIcon, LoreIcon } from '../../nav/TabIcons';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'TemplateList'>;
-
-/** Small pill summarising one usage type as an icon + count (no emoji). */
-function UsagePill({ icon, count }: { icon: ReactNode; count: number }) {
-  return (
-    <View style={styles.pill}>
-      {icon}
-      <Text style={styles.pillCount}>{count}</Text>
-    </View>
-  );
-}
 
 export function TemplateListScreen() {
   const insets = useSafeAreaInsets();
@@ -69,8 +58,8 @@ export function TemplateListScreen() {
 
   const requestDelete = useCallback(
     (template: TemplateWithUsage) => {
-      if (template.is_preset === 1) {
-        toast.info('预设模板不可删除，只可编辑内容与名称。');
+      if (template.key !== null) {
+        toast.info('内置模板不可删除，只可编辑内容与名称。');
         return;
       }
       setDeleting(template);
@@ -79,7 +68,6 @@ export function TemplateListScreen() {
   );
 
   const renderItem = ({ item }: { item: TemplateWithUsage }) => {
-    const hasUsage = item.categories.length > 0 || item.scenes.length > 0;
     return (
       <Pressable
         onPress={() => navigation.navigate('TemplateEdit', { templateId: item.id })}
@@ -89,22 +77,6 @@ export function TemplateListScreen() {
         <Text style={styles.name} numberOfLines={1}>
           {item.name}
         </Text>
-        {hasUsage ? (
-          <View style={styles.pills}>
-            {item.categories.length > 0 ? (
-              <UsagePill
-                icon={<LoreIcon color={colors.accent} size={13} />}
-                count={item.categories.length}
-              />
-            ) : null}
-            {item.scenes.length > 0 ? (
-              <UsagePill
-                icon={<AiIcon color={colors.accent} size={13} />}
-                count={item.scenes.length}
-              />
-            ) : null}
-          </View>
-        ) : null}
       </Pressable>
     );
   };
@@ -199,25 +171,5 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '700',
-  },
-  pills: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceAlt,
-  },
-  pillCount: {
-    color: colors.text,
-    fontSize: fontSize.xs,
-    fontWeight: '800',
   },
 });

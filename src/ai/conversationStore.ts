@@ -11,22 +11,36 @@ import {
   findEmpty,
   getSession,
   hasMessages,
-  setScene,
+  setSetup,
   setSnapshot,
   setTitle,
   setUnread,
   touch,
 } from '../db/repos/aiSessions';
-import { getScene } from '../db/repos/scenes';
+import { getPreset } from '../db/repos/presets';
+import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getLastUsedModel } from '../db/repos/settings';
-import type { AiConfigRow, AiMessageStatus, AiSessionRow } from '../db/types';
+import type { AiConfigRow, AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
 import { getDb } from '../db/db';
 import {
   parseExtra,
   serializeExtra,
   type ExtraBody,
 } from '../lib/aiProviders';
+import { applyCapabilityOverride, getCapability, type Capability } from '../lib/capabilities';
+import {
+  parseContentRefs,
+  resolveContentRefs,
+  resolveSources,
+  type ContentRef,
+} from '../lib/contentRefs';
+import {
+  parseSessionConfig,
+  serializeSessionConfig,
+  type SessionConfig,
+} from '../lib/sessionConfig';
 import { chooseModel, parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
+import { modelMaxOutputTokens } from '../lib/modelLimits';
 import { isBrokenReply, parseReply } from '../lib/reply';
 import {
   chatOnce,
@@ -34,8 +48,9 @@ import {
   streamChat,
   type ChatMessage,
 } from '../lib/sse';
-import { buildSystem } from './contextBuilder';
-import { makeTitle, pickSessionToReuse } from './sessionUtils';
+import { buildSystem, protocolForOutput, renderRelated } from './contextBuilder';
+import { parseTurnContext } from '../lib/turnContext';
+import { makeTitle } from './sessionUtils';
 
 export type ConversationDelta = {
   messageId: string;
@@ -76,29 +91,34 @@ function notify(sessionId: string, delta: ConversationDelta): void {
 
 /**
  * Resolve which provider + model a session should use (see `chooseModel`):
- *   session binding → scene binding → last used → first provider.
- * The model likewise: session override → scene model → last used → first.
+ *   session binding → model override → last used → first provider.
  */
 export async function resolveModelChoice(
   db: DB,
   session: AiSessionRow,
-  sceneModel?: SceneModelJson,
+  modelOverride?: SceneModelJson,
 ): Promise<{ config: AiConfigRow | null; model: string }> {
   const configs = await listConfigs(db);
   const last = await getLastUsedModel(db);
-  const choice = chooseModel({ configs, sceneModel, session, lastUsed: last });
+  const choice = chooseModel({ configs, sceneModel: modelOverride, session, lastUsed: last });
   const config = choice.configId
     ? configs.find(row => row.id === choice.configId) ?? null
     : null;
   return { config, model: choice.model };
 }
 
-/** Overlay `scene_model_json` on the provider defaults (empty = no override). */
+/**
+ * Overlay a model override on the provider defaults. `model` is the actually
+ * selected model, used to look up its built-in output ceiling, which is
+ * authoritative over any configured `max_tokens`.
+ */
 export function applySceneModelOverrides(
   config: AiConfigRow,
   sceneModel: SceneModelJson,
+  model?: string,
 ): AiConfigRow {
-  if (Object.keys(sceneModel).length === 0) {
+  const builtinMax = modelMaxOutputTokens(model ?? config.model);
+  if (Object.keys(sceneModel).length === 0 && builtinMax === undefined) {
     return config;
   }
   const extra = parseExtra(config.extra_json);
@@ -124,30 +144,169 @@ export function applySceneModelOverrides(
   return {
     ...config,
     temperature: sceneModel.temperature ?? config.temperature,
-    max_tokens: sceneModel.max_tokens ?? config.max_tokens,
+    max_tokens: builtinMax ?? sceneModel.max_tokens ?? config.max_tokens,
     extra_json: serializeExtra(nextExtra),
   };
 }
 
-/** Reuse the empty session for a scope when possible, otherwise create one. */
-export async function openSession(
-  bookId: string | null,
-  presetSceneId: string | null = null,
-): Promise<AiSessionRow> {
-  const db = await getDb();
-  const empty = await findEmpty(db, bookId);
-  const reuse = pickSessionToReuse(empty, presetSceneId);
-  if (reuse && !(await hasMessages(db, reuse.session.id))) {
-    if (reuse.changed) {
-      await setScene(db, reuse.session.id, reuse.sceneId);
-    }
-    return reuse.session;
+function mergeModelOverride(
+  base: SceneModelJson | undefined,
+  over: SceneModelJson | undefined,
+): SceneModelJson | undefined {
+  if (!base && !over) {
+    return undefined;
   }
-  return createSession(db, { bookId, sceneId: presetSceneId });
+  return { ...(base ?? {}), ...(over ?? {}) };
 }
 
-/** Append a user message and stream the assistant reply. */
-export async function send(session: AiSessionRow, input: string): Promise<void> {
+function parseSnippetIds(raw: string | null | undefined): string[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string' && !!id.trim())
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+type SessionSetup = {
+  capabilityKey: string;
+  presetId: string | null;
+  configJson: string;
+};
+
+/** Build the initial capability/attachments/config for a session. */
+async function buildSetup(
+  db: DB,
+  bookId: string | null,
+  capabilityKey: string,
+  preset: PresetRow | null,
+): Promise<SessionSetup> {
+  const capability = getCapability(capabilityKey) ?? getCapability('chat');
+  if (!capability) {
+    throw new Error('未知能力');
+  }
+  if (preset) {
+    const config: SessionConfig = {
+      attachments: parseContentRefs(preset.attachments_json),
+      snippetIds: parseSnippetIds(preset.snippet_ids_json),
+      instruction: preset.instruction,
+    };
+    const model = parseSceneModel(preset.model_json);
+    if (Object.keys(model).length > 0) {
+      config.model = model;
+    }
+    return {
+      capabilityKey: preset.capability_key,
+      presetId: preset.id,
+      configJson: serializeSessionConfig(config),
+    };
+  }
+  const attachments = await resolveSources(db, bookId, capability.sources);
+  const config: SessionConfig = {
+    attachments,
+    snippetIds: [],
+    instruction: '',
+  };
+  if (capability.model) {
+    config.model = capability.model;
+  }
+  return {
+    capabilityKey: capability.key,
+    presetId: null,
+    configJson: serializeSessionConfig(config),
+  };
+}
+
+export type OpenSessionOptions = {
+  capabilityKey?: string;
+  presetId?: string | null;
+};
+
+/**
+ * Open a session bound to a capability/preset, reusing the book's empty session
+ * when possible. When reusing an empty session whose binding differs, the
+ * binding/config is updated in place (only before the first turn).
+ */
+export async function openSession(
+  bookId: string | null,
+  options: OpenSessionOptions = {},
+): Promise<AiSessionRow> {
+  const db = await getDb();
+  const desiredPresetId = options.presetId ?? null;
+  const preset = desiredPresetId ? await getPreset(db, desiredPresetId) : null;
+  const capabilityKey = preset
+    ? preset.capability_key
+    : options.capabilityKey ?? 'chat';
+
+  const setup = await buildSetup(db, bookId, capabilityKey, preset);
+
+  const empty = await findEmpty(db, bookId);
+  if (empty && !(await hasMessages(db, empty.id))) {
+    const same =
+      empty.capability_key === setup.capabilityKey &&
+      (empty.preset_id ?? null) === setup.presetId;
+    if (!same) {
+      await setSetup(db, empty.id, setup);
+      return {
+        ...empty,
+        capability_key: setup.capabilityKey,
+        preset_id: setup.presetId,
+        config_json: setup.configJson,
+      };
+    }
+    return empty;
+  }
+
+  return createSession(db, {
+    bookId,
+    capabilityKey: setup.capabilityKey,
+    presetId: setup.presetId,
+    configJson: setup.configJson,
+  });
+}
+
+/**
+ * Apply a capability/preset binding to an existing (empty) session and rebuild
+ * its config. Used by the AI Tab preset switcher.
+ */
+export async function setSessionPreset(
+  db: DB,
+  session: AiSessionRow,
+  options: OpenSessionOptions,
+): Promise<AiSessionRow> {
+  const preset = options.presetId ? await getPreset(db, options.presetId) : null;
+  const capabilityKey = preset ? preset.capability_key : options.capabilityKey ?? 'chat';
+  const setup = await buildSetup(db, session.book_id, capabilityKey, preset);
+  await setSetup(db, session.id, setup);
+  return {
+    ...session,
+    capability_key: setup.capabilityKey,
+    preset_id: setup.presetId,
+    config_json: setup.configJson,
+  };
+}
+
+/**
+ * Append a user message and stream the assistant reply.
+ *
+ * The system prompt (capability prompt + protocol) is assembled once on the
+ * first turn and frozen; later turns reuse that snapshot. Associations are no
+ * longer part of the system — the caller passes this turn's `@` tags, which are
+ * resolved and frozen into the user message so the model sees them in history.
+ *
+ * `refs` omitted = legacy behaviour: the session's initial associations are
+ * tagged on the first turn only (BookIdea flow).
+ */
+export async function send(
+  session: AiSessionRow,
+  input: string,
+  refs?: ContentRef[],
+): Promise<void> {
   const text = input.trim();
   if (!text) {
     return;
@@ -158,29 +317,61 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
 
   const db = await getDb();
   const current = (await getSession(db, session.id)) ?? session;
-  const scene = current.scene_id ? await getScene(db, current.scene_id) : null;
-  const sceneModel = parseSceneModel(scene?.scene_model_json);
-  const { config, model } = await resolveModelChoice(db, current, sceneModel);
-  if (!config) {
+  const capability: Capability =
+    applyCapabilityOverride(
+      getCapability(current.capability_key) ?? (getCapability('chat') as Capability),
+      await getCapabilityOverride(db, current.capability_key),
+    );
+  const config = parseSessionConfig(current.config_json);
+  const modelOverride = mergeModelOverride(capability.model, config.model);
+  const { config: provider, model } = await resolveModelChoice(db, current, modelOverride);
+  if (!provider) {
     throw new Error('请先在设置 · AI 配置里添加模型');
   }
 
-  let system = current.system_snapshot;
-  if (current.turn_count === 0) {
-    system = await buildSystem(db, current.scene_id);
+  // Freeze on the first turn: assemble once, then reuse the snapshot verbatim.
+  let system: string | null;
+  if (current.turn_count > 0 && current.system_snapshot !== null) {
+    system = current.system_snapshot;
+  } else {
+    const prompt =
+      [capability.prompt, config.instruction]
+        .filter(part => part && part.trim())
+        .join('\n\n') || null;
+    system = await buildSystem(db, {
+      bookId: current.book_id,
+      prompt,
+      refs: [],
+      protocol: protocolForOutput(capability.output),
+    });
     await setSnapshot(db, current.id, system);
+  }
+  if (current.turn_count === 0) {
     await setTitle(db, current.id, makeTitle(text));
   }
 
+  // This turn's tags: explicit refs, or (legacy callers) the session's initial
+  // associations on the first turn only — later turns rely on history.
+  const turnRefs =
+    refs ?? (current.turn_count === 0 ? config.attachments : []);
+  const turnBlocks = turnRefs.length
+    ? await resolveContentRefs(db, current.book_id, turnRefs, {})
+    : [];
+  const turnRender = renderRelated(turnBlocks) ?? '';
+
   const baseMeta = {
     type: 'text' as const,
-    sceneId: current.scene_id,
+    capabilityKey: current.capability_key,
   };
 
   const contextJson = JSON.stringify({
     model,
     systemChars: system?.length ?? 0,
-    sceneConfigId: sceneModel.configId ?? null,
+    capabilityKey: current.capability_key,
+    presetId: current.preset_id,
+    snippetIds: config.snippetIds,
+    turnRefs,
+    turnRender,
   });
   await createMessage(db, {
     sessionId: current.id,
@@ -214,7 +405,16 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     if (message.role === 'assistant' && isBrokenReply(message.content)) {
       continue;
     }
-    messages.push({ role: message.role, content: message.content });
+    // Re-attach a turn's frozen `@` associations to its user message so later
+    // turns still see them via history (the UI bubble only shows the text).
+    let content = message.content;
+    if (message.role === 'user') {
+      const turn = parseTurnContext(message.context_json);
+      if (turn.render) {
+        content = `${content}\n\n${turn.render}`;
+      }
+    }
+    messages.push({ role: message.role, content });
   }
 
   const runtime: Runtime = {
@@ -287,7 +487,10 @@ export async function send(session: AiSessionRow, input: string): Promise<void> 
     );
   };
 
-  const requestConfig = { ...applySceneModelOverrides(config, sceneModel), model };
+  const requestConfig = {
+    ...applySceneModelOverrides(provider, modelOverride ?? {}, model),
+    model,
+  };
 
   const startFallback = () => {
     chatOnce(requestConfig, messages)
@@ -382,4 +585,4 @@ export function setActiveSession(sessionId: string | null): void {
   activeSessionId = sessionId;
 }
 
-export { makeTitle, pickSessionToReuse };
+export { makeTitle };

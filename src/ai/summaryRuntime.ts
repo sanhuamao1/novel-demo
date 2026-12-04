@@ -1,25 +1,20 @@
 import { listConfigs } from '../db/repos/aiConfigs';
-import { getScene } from '../db/repos/scenes';
+import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getLastUsedModel } from '../db/repos/settings';
-import { presetSceneId } from '../db/presets';
 import { getDb } from '../db/db';
 import { chatOnce } from '../lib/sse';
-import { chooseModel, parseSceneModel } from '../lib/sceneModel';
+import { chooseModel } from '../lib/sceneModel';
+import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
 import { applySceneModelOverrides } from './conversationStore';
-import { buildSystem } from './contextBuilder';
+import { buildSystem, protocolForOutput } from './contextBuilder';
 import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './summaryMessages';
 
 export { SUMMARY_SYSTEM_PROMPT, buildSummaryMessages } from './summaryMessages';
 
 /**
- * One-shot, non-streaming chapter summary. Runs against the built-in global
- * 「生成摘要」 scene (`role='summary'`), so its system prompt / model / output
- * template / "前置环境" are user-editable exactly like other scenes.
- *
- * The chapter body is injected via the scene's `context_json` (default
- * `['chapter']`) rather than being hard-coded into the user message. The
- * chapter to summarize is provided by the caller (the editor) — a scene never
- * knows about chapters by itself.
+ * One-shot, non-streaming chapter summary. Runs against the built-in `summary`
+ * capability. The chapter body is supplied as the `chapter:current` runtime
+ * association rather than being hard-coded into the user message.
  */
 export async function generateSummary(input: {
   chapterTitle: string;
@@ -30,12 +25,19 @@ export async function generateSummary(input: {
   }
 
   const db = await getDb();
-  const scene = await getScene(db, presetSceneId('summary'));
-  const sceneModel = parseSceneModel(scene?.scene_model_json);
+  const base = getCapability('summary');
+  const capability = base
+    ? applyCapabilityOverride(base, await getCapabilityOverride(db, base.key))
+    : null;
 
   const configs = await listConfigs(db);
   const lastUsed = await getLastUsedModel(db);
-  const choice = chooseModel({ configs, sceneModel, session: null, lastUsed });
+  const choice = chooseModel({
+    configs,
+    sceneModel: capability?.model,
+    session: null,
+    lastUsed,
+  });
   const config = choice.configId
     ? configs.find(row => row.id === choice.configId) ?? null
     : null;
@@ -43,18 +45,21 @@ export async function generateSummary(input: {
     throw new Error('请先在设置 · AI 配置里添加模型');
   }
 
-  const system = scene
-    ? (await buildSystem(
-        db,
-        scene.id,
-        { chapter: { title: input.chapterTitle, content: input.content } },
-        'oneshot',
-      )) ?? SUMMARY_SYSTEM_PROMPT
+  const system = capability
+    ? await buildSystem(db, {
+        bookId: null,
+        prompt: capability.prompt,
+        refs: [{ kind: 'chapter', id: 'current' }],
+        protocol: protocolForOutput(capability.output),
+        runtime: {
+          chapter: { title: input.chapterTitle, content: input.content },
+        },
+      })
     : SUMMARY_SYSTEM_PROMPT;
 
   const messages = buildSummaryMessages(system);
   const requestConfig = {
-    ...applySceneModelOverrides(config, sceneModel),
+    ...applySceneModelOverrides(config, capability?.model ?? {}, choice.model),
     model: choice.model,
   };
   const text = await chatOnce(requestConfig, messages);

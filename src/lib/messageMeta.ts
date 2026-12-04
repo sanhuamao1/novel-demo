@@ -5,14 +5,17 @@ import type { ReplyType } from './reply';
 export type MessageMeta = {
   /** Reply kind recorded when the message finished streaming. */
   type: ReplyType;
-  sceneId: string | null;
+  capabilityKey: string | null;
   error: string | null;
+  /** Cards from this reply have been adopted via the review page. */
+  adopted: boolean;
 };
 
 const EMPTY: MessageMeta = {
   type: 'text',
-  sceneId: null,
+  capabilityKey: null,
   error: null,
+  adopted: false,
 };
 
 function asField(value: unknown): string | null {
@@ -38,7 +41,8 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
     source.type === 'cards' || source.type === 'question' ? source.type : 'text';
   return {
     type,
-    sceneId: asField(source.sceneId),
+    capabilityKey: asField(source.capabilityKey),
     error: asField(source.error),
+    adopted: source.adopted === true,
   };
 }

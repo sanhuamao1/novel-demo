@@ -6,7 +6,9 @@ import type { AiSessionRow } from '../types';
 export type CreateSessionInput = {
   /** `null` = global scope (book-idea sessions, not tied to a book). */
   bookId: string | null;
-  sceneId?: string | null;
+  capabilityKey?: string;
+  presetId?: string | null;
+  configJson?: string;
   title?: string;
 };
 
@@ -36,24 +38,26 @@ export async function createSession(
   const id = makeId();
   const ts = now();
   const title = input.title?.trim() || '未命名会话';
-  const sceneId = input.sceneId ?? null;
+  const capabilityKey = input.capabilityKey ?? 'chat';
+  const presetId = input.presetId ?? null;
+  const configJson = input.configJson ?? '{}';
   await run(
     db,
     `INSERT INTO ai_sessions
-       (id, book_id, scene_id, ai_config_id, model, anchor_type, anchor_id, title,
-        system_snapshot, pinned, unread, draft, turn_count, last_message_at,
+       (id, book_id, capability_key, preset_id, config_json, ai_config_id, model,
+        title, system_snapshot, pinned, unread, draft, turn_count, last_message_at,
         created_at, updated_at)
-     VALUES (?, ?, ?, NULL, NULL, 'book', NULL, ?, NULL, 0, 0, '', 0, NULL, ?, ?)`,
-    [id, input.bookId, sceneId, title, ts, ts],
+     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, 0, 0, '', 0, NULL, ?, ?)`,
+    [id, input.bookId, capabilityKey, presetId, configJson, title, ts, ts],
   );
   return {
     id,
     book_id: input.bookId,
-    scene_id: sceneId,
+    capability_key: capabilityKey,
+    preset_id: presetId,
+    config_json: configJson,
     ai_config_id: null,
     model: null,
-    anchor_type: 'book',
-    anchor_id: null,
     title,
     system_snapshot: null,
     pinned: 0,
@@ -116,12 +120,19 @@ export async function setTitle(db: DB, id: string, title: string): Promise<void>
   ]);
 }
 
-export async function setScene(db: DB, id: string, sceneId: string | null): Promise<void> {
-  await run(db, 'UPDATE ai_sessions SET scene_id = ?, updated_at = ? WHERE id = ?', [
-    sceneId,
-    now(),
-    id,
-  ]);
+/** Update the capability/preset/config binding (only before the first turn). */
+export async function setSetup(
+  db: DB,
+  id: string,
+  setup: { capabilityKey: string; presetId: string | null; configJson: string },
+): Promise<void> {
+  await run(
+    db,
+    `UPDATE ai_sessions
+        SET capability_key = ?, preset_id = ?, config_json = ?, updated_at = ?
+      WHERE id = ?`,
+    [setup.capabilityKey, setup.presetId, setup.configJson, now(), id],
+  );
 }
 
 export async function setModel(

@@ -13,14 +13,6 @@ export type SceneModelJson = {
   reasoning_effort?: SceneReasoningEffort;
 };
 
-export type SceneEditableField =
-  | 'name'
-  | 'icon'
-  | 'system_prompt'
-  | 'role'
-  | 'scene_model_json'
-  | 'context_json';
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -99,25 +91,6 @@ export function serializeSceneModel(value: SceneModelJson): string {
 
 export function isEmptySceneModel(value: SceneModelJson): boolean {
   return serializeSceneModel(value) === '{}';
-}
-
-/**
- * Built-in scenes can edit their system prompt plus the model/parameter
- * overrides (`scene_model_json`) and their "前置环境" selection
- * (`context_json`). Name, icon and output type stay locked. Custom scenes are
- * fully editable; `null` means a new (not-yet-created) scene.
- */
-export function canEditSceneField(
-  scene: { is_builtin: number } | null | undefined,
-  field: SceneEditableField,
-): boolean {
-  if (!scene) {
-    return true;
-  }
-  if (field === 'system_prompt' || field === 'scene_model_json' || field === 'context_json') {
-    return true;
-  }
-  return scene.is_builtin !== 1;
 }
 
 export type ModelConfigLite = {

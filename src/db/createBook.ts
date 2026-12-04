@@ -1,11 +1,8 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../lib/id';
 import {
-  BOOK_SCENES,
-  CATEGORY_SCENE_MAP,
+  CATEGORY_CAPABILITY_MAP,
   PRESET_CATEGORIES,
-  SKELETONS,
-  presetTemplateId,
 } from './presets';
 import { nextSort, now } from './sql';
 import { SETTING_CURRENT_BOOK } from './repos/settings';
@@ -13,14 +10,14 @@ import { DEFAULT_CATEGORY_ICONS } from '../lib/categoryIcon';
 import type { BookStatus } from './types';
 
 /**
- * Manual book creation (PRODUCT §4.2 / WIREFRAMES §3) in one transaction:
+ * Manual book creation in one transaction:
  *
- *   book → copy 8 preset categories → 2 document cards (work/world) →
- *   4 per-book generator scenes (role='card', skeleton via `@`) →
- *   bind `lore_categories.card_gen_scene_id` → set `currentBookId`.
+ *   book → copy 10 preset categories (with key + card_template_id + default
+ *   generator capability) → one empty document card per document category →
+ *   set `currentBookId`.
  *
- * If any step fails the whole thing rolls back, so the shelf never sees a
- * half-built book.
+ * Capabilities are code constants, so no scene rows are written. If any step
+ * fails the whole thing rolls back, so the shelf never sees a half-built book.
  */
 export async function createBookWithPresets(
   db: DB,
@@ -39,22 +36,30 @@ export async function createBookWithPresets(
       [bookId, bookTitle, status, bookSort, ts, ts],
     );
 
-    // 1. Copy preset categories (each gets its default icon + prefill template).
-    //    category owns its new-card prefill template (the skeleton with the
-    //    same key); scenes stay AI-only.
+    // Resolve skeleton template ids by stable key (seeded at boot).
+    const templateRows = await tx.execute(
+      'SELECT id, key FROM md_templates WHERE key IS NOT NULL',
+    );
+    const templateIdByKey = new Map<string, string>();
+    for (const row of (templateRows.rows ?? []) as { id: string; key: string }[]) {
+      templateIdByKey.set(row.key, row.id);
+    }
+
+    // 1. Copy preset categories.
     const categoryIdByKey = new Map<string, string>();
-    const skeletonContentByKey = new Map(SKELETONS.map(s => [s.key, s.content.trim()]));
     for (let i = 0; i < PRESET_CATEGORIES.length; i++) {
       const c = PRESET_CATEGORIES[i];
       const categoryId = makeId();
       categoryIdByKey.set(c.key, categoryId);
-      const templateId = skeletonContentByKey.has(c.key) ? presetTemplateId(c.key) : null;
+      const templateId = templateIdByKey.get(c.key) ?? null;
+      const generatorCapability = CATEGORY_CAPABILITY_MAP[c.key] ?? null;
       await tx.execute(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-            card_template_id, card_gen_scene_id, preset_key, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, NULL, ?, ?, ?, ?)`,
+            card_template_id, card_gen_capability, card_gen_preset_id, key,
+            sort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, ?, NULL, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -66,6 +71,7 @@ export async function createBookWithPresets(
           c.relBoth,
           c.relDesc,
           templateId,
+          generatorCapability,
           c.key,
           i,
           ts,
@@ -74,11 +80,7 @@ export async function createBookWithPresets(
       );
     }
 
-    // 2. Document-type categories get one empty card each (title only). The
-    //    body starts blank so the writer fills it in; card-type categories get
-    //    no cards at creation time. Document cards are titled to match their
-    //    category (作品 uses the book title; every other document uses its
-    //    category name, e.g. 世界观 / 总纲).
+    // 2. Document-type categories get one empty card each.
     for (const c of PRESET_CATEGORIES) {
       if (c.view !== 'document') {
         continue;
@@ -96,46 +98,7 @@ export async function createBookWithPresets(
       );
     }
 
-    // 3. Copy 4 per-book generator scenes. The skeleton ref lives inside the
-    //    prompt (`[[t:..]]`), so no scene_templates/scene_cards rows are written.
-    const sceneIdByKey = new Map<string, string>();
-    for (let i = 0; i < BOOK_SCENES.length; i++) {
-      const s = BOOK_SCENES[i];
-      const sceneId = makeId();
-      sceneIdByKey.set(s.key, sceneId);
-      await tx.execute(
-        `INSERT INTO scenes
-           (id, book_id, name, icon, role, system_prompt, scene_model_json,
-            context_json, is_builtin, sort, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, ?, ?, 1, ?, ?, ?)`,
-        [
-          sceneId,
-          bookId,
-          s.name,
-          s.role,
-          s.systemPrompt,
-          JSON.stringify(s.sceneModel ?? {}),
-          JSON.stringify(s.contexts ?? []),
-          i,
-          ts,
-          ts,
-        ],
-      );
-    }
-
-    // 4. Bind each generator scene to its category (category owns the scene).
-    for (const [categoryKey, sceneKey] of Object.entries(CATEGORY_SCENE_MAP)) {
-      const categoryId = categoryIdByKey.get(categoryKey);
-      const sceneId = sceneIdByKey.get(sceneKey);
-      if (categoryId && sceneId) {
-        await tx.execute('UPDATE lore_categories SET card_gen_scene_id = ? WHERE id = ?', [
-          sceneId,
-          categoryId,
-        ]);
-      }
-    }
-
-    // 5. Point the app at the new book.
+    // 3. Point the app at the new book.
     await tx.execute(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

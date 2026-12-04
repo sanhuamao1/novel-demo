@@ -23,16 +23,17 @@
 | `books` | 书籍容器 | — |
 | `chapters` | 章节正文与摘要 | `book_id → books` |
 | `chapter_snapshots` | 章节版本快照 | `chapter_id → chapters` |
-| `md_templates` | Markdown 模板（骨架 / 输出模板） | — |
+| `md_templates` | Markdown 骨架模板（内置带 `key`） | — |
 | `ai_configs` | AI 厂商与模型配置 | — |
-| `scenes` | AI 场景（提示词 + 用途 role + 场景级模型） | `book_id → books` |
-| `lore_categories` | 分类（设定/大纲/事件） | `book_id → books`、`card_template_id → md_templates`、`card_gen_scene_id → scenes` |
+| `presets` | 用户预设（能力 + 关联 + 片段 + 模型） | `book_id → books` |
+| `prompt_snippets` | 快捷提示词片段 | `book_id → books` |
+| `lore_categories` | 分类（设定/大纲/事件） | `book_id → books`、`card_template_id → md_templates`、`card_gen_preset_id → presets` |
 | `lore_items` | 卡片（标题 + Markdown 正文） | `book_id → books`、`category_id → lore_categories` |
-| `ai_sessions` | AI 会话 | `book_id → books`、`scene_id → scenes`、`ai_config_id → ai_configs` |
+| `ai_sessions` | AI 会话 | `book_id → books`、`preset_id → presets`、`ai_config_id → ai_configs` |
 | `ai_messages` | 会话消息 | `session_id → ai_sessions` |
 | `app_settings` | 键值设置 | — |
-| ~~`scene_templates`~~ | **废弃**：场景↔模板绑定，已不读写 | — |
-| ~~`scene_cards`~~ | **废弃**：场景↔卡片绑定，已不读写 | — |
+| ~~`scenes`~~ | **v11 删除**：改为能力（代码）+ 预设（表） | — |
+| ~~`scene_templates`~~ / ~~`scene_cards`~~ | **v11 删除** | — |
 
 ---
 
@@ -112,40 +113,56 @@
 
 > 无 `is_default` 列（v4 删除）；「上次使用」记在 `app_settings.aiLastModel`。
 
-### scenes
+### ~~scenes~~（v11 删除）
+
+v11 起删除 `scenes` / `scene_templates` / `scene_cards`，改为「能力（代码）+ 预设（表）」。
+详见 `REFACTOR_CAPABILITIES.md`。
+
+### presets（v11）
+
+用户从一次对话保存的配置；只属于一本书。
 
 | 字段 | 类型 | 含义 | 可变 |
 |---|---|---|---|
-| `id` | TEXT PK | 全局预设为 `preset_scene_<key>`；本书生成器与自定义为随机 | 只读 |
-| `book_id` | TEXT? FK | `NULL` = 全局场景；否则属于本书 | 只读 |
-| `name` | TEXT | 场景名 | 写（内置只读） |
-| `icon` | TEXT | 图标键 | 写 |
-| `role` | TEXT | **用途**：`polish` / `summary` / `card` / `idea`。入口、执行、输出格式、输出模板全部由它推导（见 §6.7） | 写（内置只读） |
-| `system_prompt` | TEXT | 系统提示词（可含 `[[c:..]]` / `[[t:..]]`） | 写 |
-| `scene_model_json` | TEXT | 场景级模型覆盖（见 §4） | 写 |
-| `context_json` | TEXT | **前置环境**：运行时注入系统提示词的上下文来源（JSON 字符串数组，见下方「scenes.context_json」小节） | 写（内置也可改） |
-| `is_builtin` | INTEGER | 是否内置（不可删） | 只读 |
+| `id` | TEXT PK | 随机 id | 只读 |
+| `book_id` | TEXT NOT NULL FK | 所属书（级联删除） | 只读 |
+| `name` | TEXT | 预设名 | 写 |
+| `icon` | TEXT | 图标键（空则回退能力图标） | 写 |
+| `capability_key` | TEXT | 绑定的能力 key（见 `lib/capabilities.ts`） | 写 |
+| `instruction` | TEXT | 补充指令（追加到能力 prompt 后） | 写 |
+| `attachments_json` | TEXT | `ContentRef[]` 关联内容（见 §4 `ContentRef`） | 写 |
+| `snippet_ids_json` | TEXT | `prompt_snippets.id[]` | 写 |
+| `model_json` | TEXT | 预设级模型覆盖（见 §4） | 写 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
-> **已删除列**（v8 起）：`group` / `run_mode` / `output_template_id` / `target_category_id`，以及历史死列 `output_kind` / `ai_config_id` / `switches`。全部由 `role` 推导或改由分类侧承载（`lore_categories.card_gen_scene_id`）。
-> **role 决定输出模板**：`polish`/`summary` → 纯文本模板；`card`/`idea` → 卡片模板。改模板页的「输出模板」即同时影响所有同格式场景。
-> **role 与前置环境分工**（v9 起）：`role` 只决定入口分组 / 执行方式 / 结果去向 / 输出模板；**系统提示词里注入哪些上下文由 `context_json` 决定**，不再由 role 隐含（例如「摘要」不再硬编码把章节塞进 user 消息）。见下方「scenes.context_json」小节。
+### prompt_snippets（v11）
 
-### scenes.context_json（前置环境，v9）
+快捷提示词片段，点击填入输入框（第一版不改写 system）。
 
-`context_json` 是字符串数组，每个元素是一种运行时上下文来源：
-
-| key | 含义 | 来源 | 可选范围 |
+| 字段 | 类型 | 含义 | 可变 |
 |---|---|---|---|
-| `chapter` | 当前章（标题 + 正文） | 章节编辑器在运行时提供 | 仅 `menu` 分组 |
-| 文档分类 id | 作品 / 世界观 / 自定义 `view='document'` 分类 | 按当前书动态查分类，再取其唯一文档卡正文 | `menu` + `card` 的**本书场景** |
+| `id` | TEXT PK | 随机 id | 只读 |
+| `book_id` | TEXT? FK | `NULL` = 全局；否则属于本书 | 只读 |
+| `name` | TEXT | 片段名 | 写 |
+| `content` | TEXT | 正文 | 写 |
+| `sort` | REAL | 顺序 | 写 |
+| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
-- 候选由 `lib/sceneContexts.listSceneContextOptions` 动态生成：**不硬编码**作品/世界观，直接用当前书的 document 分类（改名不影响，因为存的是分类 id）。
-- **全局场景**（`book_id IS NULL`）不提供文档分类（分类是书级的）；只有 `menu` 可勾 `chapter`。
-- `idea`（灵感起书）不提供任何前置环境。
-- 运行时 `contextBuilder.buildSystem(db, sceneId, runtime)` 读取 `context_json` → `resolveContextBlocks` 解析；**拿不到就跳过**（无当前章、分类不存在、卡片属于别的书、正文为空），不会报错。
-- 章节正文按 `CONTEXT_MAX_CHARS = 12000` 截断后注入。
+### 关联内容 ContentRef（v11）
+
+落库的关联统一为三种（不再有 document / categoryKey 变体）：
+
+```ts
+type ContentRef =
+  | { kind: 'card'; id: string }                 // lore_items（含文档卡）
+  | { kind: 'template'; id: string }             // md_templates
+  | { kind: 'chapter'; id: string | 'current' }; // 'current' = 本章（运行时解析）
+```
+
+能力在代码里用「语义层」`CapabilitySource` 描述默认关联，建会话 / 存预设时由
+`resolveSources` 解析成 `ContentRef[]` 落库：`template.key` → 模板 id；`bookDoc.key`
+→ 本书该分类的文档卡 id；`chapter` → `{kind:'chapter', id:'current'}`。
 
 ### lore_categories
 
@@ -164,8 +181,9 @@
 | `relations_text` | TEXT | 一行一条关系文本（见 §4） | 写 |
 | `graph_layout_json` | TEXT | 关系图节点坐标（见 §4） | 写 |
 | `card_template_id` | TEXT? FK | 新建卡片的预填骨架（v2 引入） | 写 |
-| `card_gen_scene_id` | TEXT? FK | 本分类的卡片生成场景（分类页「AI 生成」用它）；`NULL` = 未配置 | 写 |
-| `preset_key` | TEXT? | 内置分类的稳定 key（如 `outline_volume`）；自定义为 `NULL`（取代旧的 `is_preset`）。篇纲定位靠它，与分类名无关 | 只读 |
+| `card_gen_capability` | TEXT? | 本分类默认的卡片生成能力 key（如 `character`）；`NULL` = 未配置 | 写 |
+| `card_gen_preset_id` | TEXT? FK | 可选的生成器预设（`presets.id`）；`NULL` = 用默认能力 | 写 |
+| `key` | TEXT? | 内置分类的稳定 key（如 `outline_volume`）；自定义为 `NULL`。篇纲 / 作品 / 世界观定位靠它，与分类名无关（v11 由 `preset_key` 改名） | 只读 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -187,17 +205,17 @@
 |---|---|---|---|
 | `id` | TEXT PK | 会话 id | 只读 |
 | `book_id` | TEXT? FK | 所属书 | 只读 |
-| `scene_id` | TEXT? FK | 绑定的场景；`NULL` = 默认对话 | 写（首条消息后锁定） |
+| `capability_key` | TEXT | 绑定能力 key；默认 `'chat'`（v11 取代 `scene_id`） | 写（首条消息后冻结） |
+| `preset_id` | TEXT? FK | 绑定的预设（`presets.id`）；`NULL` = 未用预设 | 写（首条消息后冻结） |
+| `config_json` | TEXT | 本次对话装配：`{ attachments: ContentRef[], snippetIds, instruction, model }` | 写（首条后冻结） |
 | `ai_config_id` | TEXT? FK | 会话级厂商覆盖 | 写 |
 | `model` | TEXT? | 会话级模型覆盖（v3 引入） | 写 |
-| `anchor_type` | TEXT | 锚点：`chapter` / `category` / `card` / `book` / `global` | 只读 |
-| `anchor_id` | TEXT? | 锚点 id | 只读 |
 | `title` | TEXT | 会话标题 | 写 |
-| `system_snapshot` | TEXT? | 首条消息时冻结的 system；`NULL` 表示默认对话 | 只读（冻结后） |
+| `system_snapshot` | TEXT? | 首轮构建的 system 快照 | 只读（冻结后） |
 | `pinned` | INTEGER | 置顶 | 写 |
 | `unread` | INTEGER | 未读红点 | 写 |
 | `draft` | TEXT | 输入草稿 | 写 |
-| `turn_count` | INTEGER | 轮数（>0 即锁定场景） | 派生 |
+| `turn_count` | INTEGER | 轮数（>0 即冻结配置） | 派生 |
 | `last_message_at` | INTEGER? | 最后消息时间 | 派生 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -317,16 +335,17 @@ type CardsPayload = { items: CardItem[] };
 
 ---
 
-## 5. 预设行标识（确定性 id）
+## 5. 内置行标识（id + key，v11）
 
-| 类别 | id 规则 | 示例 |
-|---|---|---|
-| 骨架/输出模板 | `preset_tpl_<key>` | `preset_tpl_character`、`preset_tpl_output_cards` |
-| 全局场景 | `preset_scene_<key>` | `preset_scene_polish`、`preset_scene_summary`、`preset_scene_book_idea` |
+| 类别 | id | key | 说明 |
+|---|---|---|---|
+| 骨架模板 | `makeId()` 随机 | `character` / `place` / `org` / `item` / `world` / `work` / `outline_overall` / `outline_volume` / `outline_chapter` / `event` | `key IS NOT NULL` 即内置；seed 按 key 幂等 |
+| 章节级分类 | `makeId()` 随机 | `character` / `place` / `org` / `item` / `world` / `work` / `outline_overall` / `outline_volume` / `outline_chapter` / `event` | 建书复制，`(book_id, key)` 唯一 |
+| 预设 | `makeId()` 随机 | — | 用户数据 |
+| 提示词片段 | `makeId()` 随机 | — | 用户数据 |
 
-> 本书生成器场景（人物/地点/组织/物品生成）为 `makeId()` 随机 id，不靠 id 识别；分类用 `card_gen_scene_id` 指向它。
-
-> 内置场景清单、建书与冷启动播种的完整内容见 **§6**。
+> 不再使用 `preset_tpl_*` / `preset_scene_*` 决定性 id 前缀；内置定位一律按 `key` 查。
+> 能力（人物生成 / 润色 / 摘要 / 灵感起书等）是**代码常量**，不建数据库行，见 `lib/capabilities.ts`。
 
 ---
 
@@ -343,22 +362,20 @@ type CardsPayload = { items: CardItem[] };
 | 1 | `books` | 1 行：书名 + 状态（默认 `writing`） |
 | 2 | `lore_categories` | 复制 **10 个预设分类**（见 §6.3），各带默认图标与 `card_template_id`（= 同名骨架） |
 | 3 | `lore_items` | **3 行空文档卡**：「作品」（标题=书名）、「世界观」、「总纲」（标题=分类名，正文空） |
-| 4 | `scenes` | 复制 **4 个本书生成器**（见 §6.6），`role='card'` |
-| 5 | `lore_categories.card_gen_scene_id` | 把 4 个生成器分别写回对应分类（人物/地点/组织/物品） |
-| 6 | `app_settings` | `currentBookId = 新书 id` |
+| 4 | `lore_categories.card_gen_capability` | 把 4 个生成能力（`character` / `place` / `org` / `item`）写回对应分类 |
+| 5 | `app_settings` | `currentBookId = 新书 id` |
 
-> **不在建书时复制**：全局模板（10 份）、全局场景（润色/摘要/灵感起书）、AI 配置。
+> **不在建书时复制**：骨架模板（10 份）、能力（代码常量）、AI 配置。**不再有本书生成器场景**。
 
 ### 6.2 冷启动播种清单（`seed`，幂等）
 
-| 类别 | 数量 | id 规则 |
+| 类别 | 数量 | 标识 |
 |---|---|---|
-| 骨架模板 `kind='skeleton'` | 10 | `preset_tpl_<key>` |
-| 全局场景 `book_id IS NULL` | 3 | `preset_scene_<key>` |
-| **合计模板** | **10** | |
+| 骨架模板 `kind='skeleton'` | 10 | 随机 `id` + 稳定 `key`（按 key 幂等） |
 
 - `ai_configs` **不播种**（API Key 在清库时保留）。
-- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 10 / templates 10 / scenes 3）。
+- 不再播种 scenes（能力是代码常量）。
+- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 10 / templates 10）。
 
 ### 6.3 预设分类（10 个）
 

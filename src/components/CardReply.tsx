@@ -1,258 +1,115 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { findRefs } from '../lib/refs';
 import type { ParsedCard } from '../lib/cards';
 import { resolveCardCategory, type CategoryLite } from '../lib/adoptCards';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
-import { ActionSheet, type ActionSheetItem } from './ActionSheet';
-import { ChevronIcon } from './CopyIcon';
-import { MarkdownBlock } from './MarkdownView';
 import { iconFor } from '../lib/categoryIcon';
-
-export type AdoptEntry = { card: ParsedCard; categoryId: string };
 
 type Props = {
   cards: ParsedCard[];
-  itemNameById: Map<string, string>;
   categories: CategoryLite[];
-  /** Once adopted, the card reply becomes read-only and dimmed. */
+  /** Card ids present in this session's associations; ids outside it are "new". */
+  allowedCardIds?: Set<string>;
+  /** Once adopted, the reply becomes a read-only summary. */
   adopted?: boolean;
-  onAdopt?: (entries: AdoptEntry[]) => void;
+  /** Open the full review page (diff + per-card accept). */
+  onReview?: () => void;
 };
 
-type Resolved = { categoryId: string | null; categoryName: string | null; icon: string };
+type Resolved = {
+  categoryId: string | null;
+  icon: string;
+  isUpdate: boolean;
+  invalidId: boolean;
+};
 
 /**
- * Renders an assistant "cards" reply: each card is collapsible (expanded by
- * default), shows the resolved category as an icon, and can be checked for
- * adoption. Cards whose category cannot be resolved show a「选择分类」affordance
- * and stay un-adoptable until the user picks one.
+ * Renders an assistant "cards" reply as a header-only summary: each card shows
+ * its category icon, 新建 / 更新 tag and title. No inline body or collapse —
+ * full content and diffs live on the CardReview page, reached via a single
+ * 审核 button.
  */
 export function CardReply({
   cards,
-  itemNameById,
   categories,
+  allowedCardIds,
   adopted = false,
-  onAdopt,
+  onReview,
 }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
-  const [selected, setSelected] = useState<Set<number>>(() => new Set());
-  const [pickerIndex, setPickerIndex] = useState<number | null>(null);
-  /** Manual category overrides (session-only; reset when the reply changes). */
-  const [overrides, setOverrides] = useState<Record<number, string>>({});
-
   const resolved = useMemo<Resolved[]>(() => {
     const byId = new Map(categories.map(category => [category.id, category]));
-    return cards.map((card, index) => {
-      const categoryId = overrides[index] ?? resolveCardCategory(card, categories);
+    return cards.map(card => {
+      const categoryId = resolveCardCategory(card, categories);
       const category = categoryId ? byId.get(categoryId) ?? null : null;
+      const hasId = !!card.id;
+      const validId = hasId && !!allowedCardIds?.has(card.id as string);
       return {
         categoryId,
-        categoryName: category?.name ?? null,
         icon: category ? iconFor(category) : 'file',
+        isUpdate: validId,
+        invalidId: hasId && allowedCardIds !== undefined && !validId,
       };
     });
-  }, [cards, categories, overrides]);
+  }, [cards, categories, allowedCardIds]);
 
-  const adoptable = useMemo(() => {
-    const out: number[] = [];
-    resolved.forEach((item, index) => {
-      if (item.categoryId) {
-        out.push(index);
-      }
-    });
-    return out;
-  }, [resolved]);
-
-  // Default to selecting every adoptable card; reset when the reply changes.
-  useEffect(() => {
-    setSelected(new Set(adoptable));
-    setCollapsed(new Set());
-  }, [adoptable]);
-
-  useEffect(() => {
-    setOverrides({});
-  }, [cards]);
-
-  // Include names carried by the reply's own refs so unseen cards still render
-  // as valid chips instead of "无效引用".
-  const names = useMemo(() => {
-    const map = new Map(itemNameById);
-    for (const card of cards) {
-      for (const ref of findRefs(card.contentMd)) {
-        if (!map.has(ref.id)) {
-          map.set(ref.id, ref.name);
-        }
+  const stats = useMemo(() => {
+    let updates = 0;
+    for (const item of resolved) {
+      if (item.isUpdate) {
+        updates += 1;
       }
     }
-    return map;
-  }, [cards, itemNameById]);
-
-  const toggle = (index: number) => {
-    setCollapsed(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  };
-
-  const toggleSelect = (index: number) => {
-    if (!resolved[index]?.categoryId || adopted) {
-      return;
-    }
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  };
-
-  const handleAdopt = () => {
-    if (!onAdopt || adopted) {
-      return;
-    }
-    const entries: AdoptEntry[] = [];
-    for (const index of selected) {
-      const categoryId = resolved[index]?.categoryId;
-      if (categoryId) {
-        entries.push({ card: cards[index], categoryId });
-      }
-    }
-    if (entries.length > 0) {
-      onAdopt(entries);
-    }
-  };
-
-  const categoryItems: ActionSheetItem[] = useMemo(
-    () =>
-      categories.map(category => ({
-        label: category.name,
-        onPress: () => {
-          const index = pickerIndex;
-          setPickerIndex(null);
-          if (index === null) {
-            return;
-          }
-          setOverrides(prev => ({ ...prev, [index]: category.id }));
-          setSelected(prev => {
-            const next = new Set(prev);
-            next.add(index);
-            return next;
-          });
-        },
-      })),
-    [categories, pickerIndex],
-  );
+    return { total: cards.length, updates, creates: cards.length - updates };
+  }, [cards.length, resolved]);
 
   return (
     <View style={styles.container}>
       <View style={styles.toolbar}>
         <Text style={styles.toolbarLabel}>
-          已选 {selected.size}/{adoptable.length}
+          共 {stats.total} 张 · 新建 {stats.creates} · 更新 {stats.updates}
         </Text>
-        {adopted ? (
-          <Text style={styles.adoptedTag}>已采纳</Text>
-        ) : (
-          <View style={styles.toolbarActions}>
-            <Pressable onPress={() => setSelected(new Set(adoptable))} hitSlop={6}>
-              <Text style={styles.toolbarLink}>全选</Text>
-            </Pressable>
-            <Pressable onPress={() => setSelected(new Set())} hitSlop={6}>
-              <Text style={styles.toolbarLink}>全不选</Text>
-            </Pressable>
-          </View>
-        )}
+        {adopted ? <Text style={styles.adoptedTag}>已采纳</Text> : null}
       </View>
 
       {cards.map((card, index) => {
-        const open = !collapsed.has(index);
         const target = resolved[index];
-        const checked = selected.has(index);
         const missing = !target?.categoryId;
-        const disabled = missing || adopted;
         return (
           <View key={`${index}-${card.title}`} style={styles.card}>
-            <View style={styles.header}>
-              <Pressable
-                onPress={() => toggleSelect(index)}
-                disabled={disabled}
-                hitSlop={8}
-                style={styles.checkboxHit}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked }}>
-                <View
-                  style={[
-                    styles.checkbox,
-                    checked && styles.checkboxOn,
-                    disabled && styles.checkboxDisabled,
-                  ]}>
-                  {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+            <View style={styles.headerMain}>
+              <View style={styles.titleWrap}>
+                <View style={styles.titleRow}>
+                  <CategoryIcon
+                    name={target?.icon ?? 'file'}
+                    size={15}
+                    color={missing ? colors.danger : colors.textMuted}
+                  />
+                  <Text style={[styles.tag, target?.isUpdate ? styles.tagUpdate : styles.tagNew]}>
+                    {target?.isUpdate ? '更新' : '新建'}
+                  </Text>
+                  <Text style={[styles.title, adopted && styles.titleAdopted]} numberOfLines={1}>
+                    {card.title}
+                  </Text>
                 </View>
-              </Pressable>
-              <Pressable
-                onPress={() => toggle(index)}
-                style={({ pressed }) => [styles.headerMain, pressed && styles.pressed]}>
-                <View style={styles.titleWrap}>
-                  <View style={styles.titleRow}>
-                    <CategoryIcon
-                      name={target?.icon ?? 'file'}
-                      size={15}
-                      color={missing ? colors.danger : colors.textMuted}
-                    />
-                    <Text style={[styles.title, adopted && styles.titleAdopted]} numberOfLines={2}>
-                      {card.title}
-                    </Text>
-                  </View>
-                  {missing ? (
-                    <Pressable
-                      onPress={() => setPickerIndex(index)}
-                      disabled={adopted}
-                      hitSlop={6}>
-                      <Text style={styles.categoryMissing}>选择分类</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-                <ChevronIcon open={open} color={colors.textMuted} size={18} />
-              </Pressable>
-            </View>
-            {open && card.contentMd.trim() ? (
-              <View style={styles.body}>
-                <MarkdownBlock value={card.contentMd} itemNameById={names} selectable />
+                {missing ? (
+                  <Text style={styles.categoryMissing}>未匹配分类，审核时选择</Text>
+                ) : target?.invalidId ? (
+                  <Text style={styles.categoryMissing}>id 不在关联中，将按新建处理</Text>
+                ) : null}
               </View>
-            ) : null}
+            </View>
           </View>
         );
       })}
 
-      <ActionSheet
-        visible={pickerIndex !== null}
-        items={categoryItems}
-        onClose={() => setPickerIndex(null)}
-      />
-
-      {adopted ? null : (
+      {adopted ? null : onReview ? (
         <Pressable
-          onPress={handleAdopt}
-          disabled={selected.size === 0}
-          style={({ pressed }) => [
-            styles.adoptButton,
-            selected.size === 0 && styles.adoptDisabled,
-            pressed && selected.size > 0 && styles.pressed,
-          ]}>
-          <Text style={styles.adoptLabel}>
-            {selected.size === 0 ? '选择要采纳的卡片' : `采纳选中 ${selected.size} 张`}
-          </Text>
+          onPress={onReview}
+          style={({ pressed }) => [styles.reviewButton, pressed && styles.pressed]}>
+          <Text style={styles.reviewLabel}>审核</Text>
         </Pressable>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -272,15 +129,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     fontWeight: '600',
   },
-  toolbarActions: {
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
-  toolbarLink: {
-    color: colors.accent,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-  },
   adoptedTag: {
     color: colors.success,
     fontSize: fontSize.xs,
@@ -293,45 +141,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
     overflow: 'hidden',
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   headerMain: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
     paddingVertical: spacing.md,
-    paddingRight: spacing.md,
-  },
-  checkboxHit: {
-    paddingLeft: spacing.md,
-    paddingRight: spacing.sm,
-    paddingVertical: spacing.md,
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: colors.textMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxOn: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  checkboxDisabled: {
-    opacity: 0.35,
-  },
-  checkMark: {
-    color: colors.onAccent,
-    fontSize: 12,
-    fontWeight: '900',
-    lineHeight: 14,
+    paddingHorizontal: spacing.md,
   },
   pressed: {
     opacity: 0.7,
@@ -344,6 +160,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+  },
+  tag: {
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 1,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+  },
+  tagNew: {
+    color: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.16)',
+  },
+  tagUpdate: {
+    color: colors.warning,
+    backgroundColor: 'rgba(251,191,36,0.16)',
   },
   title: {
     flex: 1,
@@ -359,24 +191,14 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     fontWeight: '700',
   },
-  body: {
-    paddingHorizontal: spacing.md,
-    paddingBottom: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingTop: spacing.xs,
-  },
-  adoptButton: {
+  reviewButton: {
     height: 42,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.accent,
   },
-  adoptDisabled: {
-    backgroundColor: colors.surfaceAlt,
-  },
-  adoptLabel: {
+  reviewLabel: {
     color: colors.onAccent,
     fontSize: fontSize.sm,
     fontWeight: '800',

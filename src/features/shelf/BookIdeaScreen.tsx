@@ -25,7 +25,6 @@ import { getDb } from '../../db/db';
 import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import { getSession } from '../../db/repos/aiSessions';
-import { presetSceneId } from '../../db/presets';
 import type { AiMessageRow, AiSessionRow } from '../../db/types';
 import {
   abort,
@@ -72,7 +71,7 @@ export function BookIdeaScreen() {
     setConfigured(await isAiConfigured(db));
     let target = sessionIdParam ? await getSession(db, sessionIdParam) : null;
     if (!target) {
-      target = await openSession(null, presetSceneId('book_idea'));
+      target = await openSession(null, { capabilityKey: 'idea' });
     }
     const rows = await listMessages(db, target.id);
     setSession(target);

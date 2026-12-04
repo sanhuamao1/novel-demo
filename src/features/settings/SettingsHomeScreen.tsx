@@ -15,7 +15,7 @@ import { ChevronIcon } from '../../components/CopyIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
-import { countScenesForBook } from '../../db/repos/scenes';
+import { countPresetsForBook } from '../../db/repos/presets';
 import { listWithUsage } from '../../db/repos/templates';
 import type { RootStackParamList, SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -50,18 +50,18 @@ export function SettingsHomeScreen() {
   const { bookId } = useCurrentBook();
   const toast = useToast();
 
-  const [sceneCount, setSceneCount] = useState(0);
+  const [presetCount, setPresetCount] = useState(0);
   const [templateCount, setTemplateCount] = useState(0);
   const [configCount, setConfigCount] = useState(0);
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const [scenes, templates, configs] = await Promise.all([
-      bookId ? countScenesForBook(db, bookId) : Promise.resolve(0),
+    const [presets, templates, configs] = await Promise.all([
+      bookId ? countPresetsForBook(db, bookId) : Promise.resolve(0),
       listWithUsage(db),
       listConfigs(db),
     ]);
-    setSceneCount(scenes);
+    setPresetCount(presets);
     setTemplateCount(templates.length);
     setConfigCount(configs.length);
   }, [bookId]);
@@ -86,11 +86,11 @@ export function SettingsHomeScreen() {
       title: '写作资源',
       items: [
         {
-          key: 'scenes',
-          label: '场景',
-          count: `${sceneCount}`,
+          key: 'presets',
+          label: '预设',
+          count: `${presetCount}`,
           icon: 'scene',
-          onPress: () => navigation.navigate('SceneList'),
+          onPress: () => navigation.navigate('PresetList'),
         },
         {
           key: 'templates',
@@ -105,6 +105,12 @@ export function SettingsHomeScreen() {
           count: `${configCount}`,
           icon: 'ai',
           onPress: () => navigation.navigate('AiConfigList'),
+        },
+        {
+          key: 'capabilities',
+          label: '高级能力',
+          icon: 'scene',
+          onPress: () => navigation.navigate('CapabilityList'),
         },
       ],
     },
@@ -141,7 +147,7 @@ export function SettingsHomeScreen() {
         </Pressable>
         <View style={styles.headerSpacer} />
         <Pressable
-          onPress={() => comingSoon('关于')}
+          onPress={() => navigation.navigate('About')}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="关于">

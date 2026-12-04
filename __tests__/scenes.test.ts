@@ -3,36 +3,12 @@
  */
 
 import {
-  canEditSceneField,
   chooseModel,
   isEmptySceneModel,
   parseSceneModel,
   serializeSceneModel,
   type ModelConfigLite,
 } from '../src/lib/sceneModel';
-
-describe('canEditSceneField', () => {
-  it('allows everything for new scenes', () => {
-    expect(canEditSceneField(null, 'name')).toBe(true);
-    expect(canEditSceneField(undefined, 'scene_model_json')).toBe(true);
-  });
-
-  it('allows only the system prompt, model overrides and contexts for built-in scenes', () => {
-    expect(canEditSceneField({ is_builtin: 1 }, 'system_prompt')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 1 }, 'scene_model_json')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 1 }, 'context_json')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 1 }, 'name')).toBe(false);
-    expect(canEditSceneField({ is_builtin: 1 }, 'icon')).toBe(false);
-    expect(canEditSceneField({ is_builtin: 1 }, 'role')).toBe(false);
-  });
-
-  it('allows everything for custom scenes', () => {
-    expect(canEditSceneField({ is_builtin: 0 }, 'name')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 0 }, 'role')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 0 }, 'scene_model_json')).toBe(true);
-    expect(canEditSceneField({ is_builtin: 0 }, 'context_json')).toBe(true);
-  });
-});
 
 describe('scene_model_json', () => {
   it('parses malformed or empty values as an empty override', () => {

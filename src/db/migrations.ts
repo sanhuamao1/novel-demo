@@ -62,7 +62,7 @@ CREATE TABLE ai_configs (
   api_key TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL,
   temperature REAL NOT NULL DEFAULT 0.8,
-  max_tokens INTEGER NOT NULL DEFAULT 2048,
+  max_tokens INTEGER NOT NULL DEFAULT 8192,
   extra_json TEXT NOT NULL DEFAULT '{}',
   is_default INTEGER NOT NULL DEFAULT 0,
   sort REAL NOT NULL DEFAULT 0,
@@ -266,6 +266,146 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       'ALTER TABLE chapters ADD COLUMN volume_id TEXT REFERENCES lore_items(id) ON DELETE SET NULL',
     );
   },
+  // v11: replace `scenes` with code-defined capabilities + book-scoped
+  // `presets`, and unify identity to `id` (random) + `key` (stable). See
+  // docs/REFACTOR_CAPABILITIES.md. Dev-stage: rebuild the affected tables
+  // (business data is wiped by the PRESET_VERSION sync runner afterwards).
+  async (db: DB) => {
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.execute('DROP TABLE IF EXISTS ai_messages');
+    await db.execute('DROP TABLE IF EXISTS ai_sessions');
+    await db.execute('DROP TABLE IF EXISTS scene_cards');
+    await db.execute('DROP TABLE IF EXISTS scene_templates');
+    await db.execute('DROP TABLE IF EXISTS scenes');
+    await db.execute('DROP TABLE IF EXISTS lore_items');
+    await db.execute('DROP TABLE IF EXISTS lore_categories');
+    await db.execute('DROP TABLE IF EXISTS md_templates');
+
+    await db.execute(`
+      CREATE TABLE md_templates (
+        id TEXT PRIMARY KEY,
+        key TEXT,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'skeleton',
+        content TEXT NOT NULL DEFAULT '',
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_templates_key ON md_templates(key) WHERE key IS NOT NULL;
+
+      CREATE TABLE lore_categories (
+        id TEXT PRIMARY KEY,
+        book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL DEFAULT '',
+        placement TEXT NOT NULL DEFAULT 'lore',
+        view TEXT NOT NULL DEFAULT 'card',
+        enable_relation INTEGER NOT NULL DEFAULT 0,
+        rel_forward INTEGER NOT NULL DEFAULT 0,
+        rel_both INTEGER NOT NULL DEFAULT 0,
+        rel_desc INTEGER NOT NULL DEFAULT 0,
+        relations_text TEXT NOT NULL DEFAULT '',
+        graph_layout_json TEXT NOT NULL DEFAULT '{}',
+        card_template_id TEXT REFERENCES md_templates(id) ON DELETE SET NULL,
+        card_gen_capability TEXT,
+        card_gen_preset_id TEXT,
+        key TEXT,
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_categories_book ON lore_categories(book_id, placement, sort);
+      CREATE UNIQUE INDEX idx_categories_key ON lore_categories(book_id, key) WHERE key IS NOT NULL;
+
+      CREATE TABLE lore_items (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        category_id TEXT NOT NULL REFERENCES lore_categories(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        content_md TEXT NOT NULL DEFAULT '',
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_items_book_cat ON lore_items(book_id, category_id, sort);
+      CREATE INDEX idx_items_title ON lore_items(book_id, title);
+
+      CREATE TABLE presets (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL DEFAULT '',
+        capability_key TEXT NOT NULL,
+        instruction TEXT NOT NULL DEFAULT '',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        snippet_ids_json TEXT NOT NULL DEFAULT '[]',
+        model_json TEXT NOT NULL DEFAULT '{}',
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_presets_book ON presets(book_id, sort);
+
+      CREATE TABLE prompt_snippets (
+        id TEXT PRIMARY KEY,
+        book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_snippets_book ON prompt_snippets(book_id, sort);
+
+      CREATE TABLE ai_sessions (
+        id TEXT PRIMARY KEY,
+        book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+        capability_key TEXT NOT NULL DEFAULT 'chat',
+        preset_id TEXT REFERENCES presets(id) ON DELETE SET NULL,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        ai_config_id TEXT REFERENCES ai_configs(id) ON DELETE SET NULL,
+        model TEXT,
+        title TEXT NOT NULL,
+        system_snapshot TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        unread INTEGER NOT NULL DEFAULT 0,
+        draft TEXT NOT NULL DEFAULT '',
+        turn_count INTEGER NOT NULL DEFAULT 0,
+        last_message_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_sessions_book ON ai_sessions(book_id, pinned DESC, last_message_at DESC);
+      CREATE INDEX idx_sessions_empty ON ai_sessions(book_id, turn_count);
+
+      CREATE TABLE ai_messages (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'done',
+        context_json TEXT,
+        meta_json TEXT NOT NULL DEFAULT '{}',
+        sort REAL NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_messages_session ON ai_messages(session_id, sort);
+    `);
+    await db.execute('PRAGMA foreign_keys = ON');
+  },
+  // v12: the old 2048 default truncated long structured replies (e.g. the
+  // 灵感起书 blueprint JSON) mid-object. Raise the provider default; only
+  // configs still on the old default are bumped so custom values are kept.
+  // AI configs survive the preset wipe, so this must run as a real migration.
+  async (db: DB) => {
+    await db.execute('UPDATE ai_configs SET max_tokens = 8192 WHERE max_tokens = 2048');
+  },
+  // v13: lore cards can be pinned to the top of their category's list. Purely
+  // a display-order flag; existing rows default to unpinned.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE lore_items ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -278,4 +418,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 13;

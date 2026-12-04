@@ -1,6 +1,6 @@
 /**
- * Row types mirroring the v1 DDL (TECH §5.1). op-sqlite returns untyped rows,
- * so repos cast to these shapes at the boundary.
+ * Row types mirroring the v11 DDL. op-sqlite returns untyped rows, so repos cast
+ * to these shapes at the boundary.
  */
 
 export type BookStatus = 'writing' | 'done' | 'archived';
@@ -47,10 +47,12 @@ export type CategoryRow = {
   relations_text: string;
   graph_layout_json: string;
   card_template_id: string | null;
-  /** Card-generator scene bound to this category (nullable). */
-  card_gen_scene_id: string | null;
+  /** Default card-generator capability key (e.g. `character`); null = none. */
+  card_gen_capability: string | null;
+  /** Optional generator preset id; null = use the default capability. */
+  card_gen_preset_id: string | null;
   /** Stable preset key (`'outline_volume'` etc.); null for custom categories. */
-  preset_key: string | null;
+  key: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -62,6 +64,8 @@ export type LoreItemRow = {
   category_id: string;
   title: string;
   content_md: string;
+  /** Pinned cards sort ahead of the rest within their category. */
+  pinned: number;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -71,36 +75,44 @@ export type TemplateKind = 'skeleton';
 
 export type MdTemplateRow = {
   id: string;
+  /** Stable key for built-in skeletons (`character` …); null for user templates. */
+  key: string | null;
   name: string;
   kind: TemplateKind;
   content: string;
-  is_preset: number;
   sort: number;
   created_at: number;
   updated_at: number;
 };
 
 /**
- * A scene's single role. It derives the entry group, execution, output format
- * and shared output template (see `lib/sceneRole.ts`):
- *   polish  → menu group,  selection polish,      text   (纯文本模板)
- *   summary → menu group,  chapter summary,       text   (纯文本模板)
- *   card    → card group,  card generator,        cards  (卡片模板)
- *   idea    → idea group,  灵感起书,               cards  (卡片模板)
+ * User preset: a saved conversation configuration (capability + instruction +
+ * attachments + snippets + model). Book-scoped. See `docs/REFACTOR_CAPABILITIES.md`.
  */
-export type SceneRole = 'polish' | 'summary' | 'card' | 'idea';
+export type PresetRow = {
+  id: string;
+  book_id: string;
+  name: string;
+  icon: string;
+  capability_key: string;
+  instruction: string;
+  /** JSON array of `ContentRef`. */
+  attachments_json: string;
+  /** JSON array of `prompt_snippets.id`. */
+  snippet_ids_json: string;
+  /** JSON model override. */
+  model_json: string;
+  sort: number;
+  created_at: number;
+  updated_at: number;
+};
 
-export type SceneRow = {
+/** Quick prompt snippet; `book_id` null = global. */
+export type PromptSnippetRow = {
   id: string;
   book_id: string | null;
   name: string;
-  icon: string;
-  role: SceneRole;
-  system_prompt: string;
-  scene_model_json: string;
-  /** JSON array of context keys injected into the system prompt ("前置环境"). */
-  context_json: string;
-  is_builtin: number;
+  content: string;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -126,12 +138,15 @@ export type AiConfigRow = {
 export type AiSessionRow = {
   id: string;
   book_id: string | null;
-  scene_id: string | null;
+  /** Bound capability key; `'chat'` = default dialogue. */
+  capability_key: string;
+  /** Bound user preset id; null = no preset. */
+  preset_id: string | null;
+  /** JSON `SessionConfig`: { attachments, snippetIds, instruction, model }. */
+  config_json: string;
   ai_config_id: string | null;
   /** Model chosen for this session; null falls back to the provider default. */
   model: string | null;
-  anchor_type: string;
-  anchor_id: string | null;
   title: string;
   system_snapshot: string | null;
   pinned: number;

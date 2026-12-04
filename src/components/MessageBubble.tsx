@@ -10,7 +10,7 @@ import {
 import type { CategoryLite } from '../lib/adoptCards';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
-import { CardReply, type AdoptEntry } from './CardReply';
+import { CardReply } from './CardReply';
 import { CopyButton } from './CopyButton';
 import { GeneratingIndicator } from './GeneratingIndicator';
 import { MarkdownBlock } from './MarkdownView';
@@ -23,8 +23,10 @@ type Props = {
   metaJson?: string;
   itemNameById: Map<string, string>;
   categories?: CategoryLite[];
-  adopted?: boolean;
-  onAdopt?: (entries: AdoptEntry[]) => void;
+  /** Card ids from this session's associations (for 新建 / 更新 tagging). */
+  allowedCardIds?: Set<string>;
+  /** Open the card review page for this message's cards. */
+  onReview?: () => void;
   /** Question reply support. */
   questionAnswered?: boolean;
   questionAnswerText?: string;
@@ -33,6 +35,8 @@ type Props = {
   /** `idea` renders card replies as a blueprint summary instead of adoptable cards. */
   variant?: 'chat' | 'idea';
   onOpenBlueprint?: () => void;
+  /** Read-only `@` association tags shown above a user message's text. */
+  turnTags?: { key: string; label: string }[];
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -42,14 +46,15 @@ export const MessageBubble = memo(function MessageBubbleView({
   metaJson,
   itemNameById,
   categories,
-  adopted,
-  onAdopt,
+  allowedCardIds,
+  onReview,
   questionAnswered,
   questionAnswerText,
   onAnswerQuestion,
   onReroll,
   variant = 'chat',
   onOpenBlueprint,
+  turnTags,
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
@@ -69,9 +74,23 @@ export const MessageBubble = memo(function MessageBubbleView({
     return (
       <View style={[styles.row, styles.rowUser]}>
         <View style={[styles.bubble, styles.userBubble]}>
+          {turnTags && turnTags.length > 0 ? (
+            <View style={styles.userTagRow}>
+              {turnTags.map(tag => (
+                <View key={tag.key} style={styles.userTag}>
+                  <Text style={styles.userTagText} numberOfLines={1}>
+                    @{tag.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
           <Text style={styles.userText} selectable>
             {content}
           </Text>
+          <View style={styles.userActions}>
+            <CopyButton text={content} />
+          </View>
         </View>
       </View>
     );
@@ -143,10 +162,10 @@ export const MessageBubble = memo(function MessageBubbleView({
           ) : (
             <CardReply
               cards={reply.items}
-              itemNameById={itemNameById}
               categories={categories ?? []}
-              adopted={adopted}
-              onAdopt={onAdopt}
+              allowedCardIds={allowedCardIds}
+              adopted={meta.adopted}
+              onReview={onReview}
             />
           )
         ) : reply && reply.type === 'text' && reply.content ? (
@@ -231,6 +250,31 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     lineHeight: 24,
+  },
+  userTagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  userTag: {
+    maxWidth: 220,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.45)',
+    backgroundColor: 'rgba(56,189,248,0.12)',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 1,
+  },
+  userTagText: {
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  userActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 2,
   },
   placeholder: {
     color: colors.textMuted,

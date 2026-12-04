@@ -33,12 +33,12 @@ import { EditIcon } from '../../components/EditorModeIcon';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
 import { CardsIcon, RelationIcon } from '../../components/ViewModeIcon';
+import { PinIcon } from '../../components/PinIcon';
 import { RefPopover } from '../../components/RefPopover';
 import { RelationEditor } from '../../components/RelationEditor';
 import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
 import type { RelationConfig } from '../../components/RelationRow';
 import { getDb } from '../../db/db';
-import { listAllScenes } from '../../db/repos/scenes';
 import {
   countCardsByCategory,
   getCategory,
@@ -55,6 +55,7 @@ import {
   listByCategory,
   prefillTemplateForCategory,
   renameItemCascade,
+  setPinned,
 } from '../../db/repos/items';
 import {
   setGraphLayout as saveGraphLayout,
@@ -91,7 +92,10 @@ export function CategoryListScreen() {
   );
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
-  const [generatorSceneId, setGeneratorSceneId] = useState<string | null>(null);
+  const [generatorTarget, setGeneratorTarget] = useState<{
+    capabilityKey?: string;
+    presetId?: string;
+  } | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [view, setView] = useState<ViewMode>('cards');
@@ -227,13 +231,14 @@ export function CategoryListScreen() {
     if (bookId) {
       setCounts(await countCardsByCategory(db, bookId));
     }
-    const scenes = bookId ? await listAllScenes(db, bookId) : [];
-    const boundSceneId = cat?.card_gen_scene_id ?? null;
-    const generator =
-      boundSceneId && scenes.some(scene => scene.id === boundSceneId && scene.role === 'card')
-        ? boundSceneId
-        : null;
-    setGeneratorSceneId(generator);
+    if (cat?.card_gen_capability || cat?.card_gen_preset_id) {
+      setGeneratorTarget({
+        capabilityKey: cat.card_gen_capability ?? undefined,
+        presetId: cat.card_gen_preset_id ?? undefined,
+      });
+    } else {
+      setGeneratorTarget(null);
+    }
     if (cat && cat.view === 'card' && resolvedId) {
       setItems(await listByCategory(db, resolvedId));
     } else {
@@ -358,6 +363,15 @@ export function CategoryListScreen() {
     [renaming, load, toast],
   );
 
+  const handlePin = useCallback(
+    async (item: LoreItemRow) => {
+      const db = await getDb();
+      await setPinned(db, item.id, item.pinned === 1 ? 0 : 1);
+      await load();
+    },
+    [load],
+  );
+
   const handleDelete = useCallback(async () => {
     if (!deleting) {
       return;
@@ -451,21 +465,27 @@ export function CategoryListScreen() {
     },
     {
       key: 'ai',
-      label: generatorSceneId ? 'AI 生成' : 'AI 生成（未配置场景）',
-      disabled: !generatorSceneId,
+      label: generatorTarget ? 'AI 生成' : 'AI 生成（未配置能力）',
+      disabled: !generatorTarget,
       onPress: () => {
-        if (!generatorSceneId) {
+        if (!generatorTarget) {
           return;
         }
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', { sceneId: generatorSceneId });
+          ?.navigate('Ai', generatorTarget);
       },
     },
   ];
 
   const menuItems: ActionSheetItem[] = menuItem
     ? [
+        {
+          label: menuItem.pinned === 1 ? '取消置顶' : '置顶',
+          onPress: () => {
+            handlePin(menuItem).catch(error => console.log('[Moxia] pin item failed', error));
+          },
+        },
         { label: '重命名', onPress: () => setRenaming(menuItem) },
         { label: '复制', onPress: () => handleDuplicate(menuItem) },
         { label: '删除', onPress: () => setDeleting(menuItem), destructive: true },
@@ -482,9 +502,12 @@ export function CategoryListScreen() {
         onLongPress={() => setMenuItem(item)}
         delayLongPress={350}
         style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-        <Text style={styles.cardTitle} numberOfLines={1}>
-          {item.title}
-        </Text>
+        <View style={styles.cardTitleRow}>
+          {item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
+          <Text style={styles.cardTitle} numberOfLines={1}>
+            {item.title}
+          </Text>
+        </View>
         {preview ? (
           <Text style={styles.cardPreview} numberOfLines={2}>
             {preview}
@@ -645,6 +668,8 @@ export function CategoryListScreen() {
               data={visible}
               keyExtractor={item => item.id}
               renderItem={renderItem}
+              numColumns={2}
+              columnWrapperStyle={styles.row}
               contentContainerStyle={[
                 styles.listContent,
                 { paddingBottom: insets.bottom + spacing.xl },
@@ -758,7 +783,12 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     gap: spacing.sm,
   },
+  row: {
+    gap: spacing.sm,
+  },
   card: {
+    flex: 1,
+    maxWidth: '50%',
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: spacing.md,
@@ -766,7 +796,13 @@ const styles = StyleSheet.create({
   cardPressed: {
     opacity: 0.85,
   },
+  cardTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
   cardTitle: {
+    flexShrink: 1,
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '700',

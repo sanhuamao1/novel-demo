@@ -3,6 +3,7 @@ import { listCategories } from '../db/repos/categories';
 import {
   createItem,
   getDocumentItem,
+  getItem,
   listByCategory,
   saveItem,
 } from '../db/repos/items';
@@ -24,6 +25,11 @@ export type AdoptItem = {
   contentMd: string;
   /** Only consulted when the target category already has a card with this title. */
   policy?: ConflictPolicy;
+  /**
+   * Card id to update in place. The caller must have validated it belongs to the
+   * session's associations; an unknown id falls back to create.
+   */
+  id?: string;
 };
 
 export type AdoptResult = {
@@ -100,7 +106,23 @@ export async function adoptCards(
     const title = item.title.trim() || '未命名';
     const contentMd = item.contentMd.trim();
 
-    if (!category || !contentMd) {
+    if (!contentMd) {
+      result.skipped += 1;
+      continue;
+    }
+
+    // Update an existing card in place when a validated id is supplied.
+    if (item.id) {
+      const existing = await getItem(db, item.id);
+      if (existing && existing.book_id === input.bookId) {
+        await saveItem(db, { id: item.id, title, contentMd });
+        result.overwritten += 1;
+        continue;
+      }
+      // Unknown / foreign id: fall through and treat as a new card.
+    }
+
+    if (!category) {
       result.skipped += 1;
       continue;
     }

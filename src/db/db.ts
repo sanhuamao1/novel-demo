@@ -16,7 +16,8 @@ async function logBootStats(instance: DB): Promise<void> {
     'chapters',
     'chapter_snapshots',
     'md_templates',
-    'scenes',
+    'presets',
+    'prompt_snippets',
     'lore_categories',
     'lore_items',
     'ai_configs',
@@ -32,8 +33,7 @@ async function logBootStats(instance: DB): Promise<void> {
   console.log(
     `[Moxia] user_version=${version} ` +
       `categories=${counts.lore_categories}/${SEED_EXPECTED.categories} ` +
-      `templates=${counts.md_templates}/${SEED_EXPECTED.templates} ` +
-      `scenes=${counts.scenes}/${SEED_EXPECTED.scenes}`,
+      `templates=${counts.md_templates}/${SEED_EXPECTED.templates}`,
   );
   console.log('[Moxia] table counts', counts);
 }
@@ -63,11 +63,12 @@ async function syncPresetData(instance: DB): Promise<void> {
       for (const table of [
         'ai_messages',
         'ai_sessions',
+        'prompt_snippets',
+        'presets',
         'chapter_snapshots',
         'chapters',
         'lore_items',
         'lore_categories',
-        'scenes',
         'md_templates',
         'books',
       ]) {
@@ -98,8 +99,11 @@ export function getDb(): Promise<DB> {
   dbPromise ??= (async () => {
     const instance = open({ name: DB_NAME, location: 'default' });
     await instance.execute('PRAGMA journal_mode = WAL');
-    await instance.execute('PRAGMA foreign_keys = ON');
+    // Migrations may rebuild tables with foreign-key references; enforcing FKs
+    // mid-migration would block drops. Re-enable before seeding.
+    await instance.execute('PRAGMA foreign_keys = OFF');
     await migrate(instance);
+    await instance.execute('PRAGMA foreign_keys = ON');
     await syncPresetData(instance);
     await seed(instance);
     await logBootStats(instance);

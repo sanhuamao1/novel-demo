@@ -1,40 +1,19 @@
 import { listConfigs } from '../db/repos/aiConfigs';
-import { getChapter } from '../db/repos/chapters';
-import { getScene } from '../db/repos/scenes';
+import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getLastUsedModel } from '../db/repos/settings';
 import { getDb } from '../db/db';
 import { streamChat } from '../lib/sse';
-import { chooseModel, parseSceneModel } from '../lib/sceneModel';
-import {
-  CHAPTER_CONTEXT_KEY,
-  parseSceneContexts,
-  type RuntimeContext,
-} from '../lib/sceneContexts';
+import { chooseModel } from '../lib/sceneModel';
+import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
+import { buildSystem, protocolForOutput } from './contextBuilder';
 import { applySceneModelOverrides } from './conversationStore';
-import { buildSystem } from './contextBuilder';
 import { buildPolishMessages } from './polishMessages';
-
-/** Only load the chapter when the scene actually opted into the `chapter` context. */
-async function buildRuntimeContext(
-  db: Awaited<ReturnType<typeof getDb>>,
-  scene: { context_json: string } | null,
-  args: PolishArgs,
-): Promise<RuntimeContext> {
-  const keys = scene ? parseSceneContexts(scene.context_json) : [];
-  if (!keys.includes(CHAPTER_CONTEXT_KEY) || !args.chapterId) {
-    return {};
-  }
-  const chapter = await getChapter(db, args.chapterId);
-  return chapter
-    ? { chapter: { title: chapter.title, content: chapter.content } }
-    : {};
-}
 
 export type PolishArgs = {
   bookId: string;
   chapterId: string;
-  /** `type='menu'` scene (may be a global scene such as 「润色」). */
-  sceneId: string;
+  /** Capability to run (typically `'polish'`). */
+  capabilityKey: string;
   /** The selected source text. */
   selection: string;
   /** Optional extra steer from the popover input. */
@@ -48,9 +27,8 @@ export type PolishArgs = {
  * One-shot streaming polish. Does not create a session or persist anything;
  * the popover owns the result and aborts/discards it on close.
  *
- * The system prompt comes from `contextBuilder.buildSystem` so `@`-referenced
- * cards/templates and the bound output template match the scene editor preview.
- * The returned function aborts the request (or cancels setup before it starts).
+ * The system prompt comes from the capability registry (plus any global
+ * advanced prompt override). The returned function aborts the request.
  */
 export function runPolish(args: PolishArgs): () => void {
   let cancelled = false;
@@ -67,14 +45,22 @@ export function runPolish(args: PolishArgs): () => void {
   (async () => {
     try {
       const db = await getDb();
-      const scene = await getScene(db, args.sceneId);
-      if (cancelled) {
-        return;
+      const base = getCapability(args.capabilityKey) ?? getCapability('polish');
+      if (!base) {
+        throw new Error('未知能力');
       }
-      const sceneModel = parseSceneModel(scene?.scene_model_json);
+      const capability = applyCapabilityOverride(
+        base,
+        await getCapabilityOverride(db, base.key),
+      );
       const configs = await listConfigs(db);
       const lastUsed = await getLastUsedModel(db);
-      const choice = chooseModel({ configs, sceneModel, session: null, lastUsed });
+      const choice = chooseModel({
+        configs,
+        sceneModel: capability.model,
+        session: null,
+        lastUsed,
+      });
       const config = choice.configId
         ? configs.find(row => row.id === choice.configId) ?? null
         : null;
@@ -82,15 +68,18 @@ export function runPolish(args: PolishArgs): () => void {
         throw new Error('请先在设置 · AI 配置里添加模型');
       }
 
-      const system = scene
-        ? await buildSystem(db, args.sceneId, await buildRuntimeContext(db, scene, args), 'oneshot')
-        : null;
+      const system = await buildSystem(db, {
+        bookId: args.bookId,
+        prompt: capability.prompt,
+        refs: [],
+        protocol: protocolForOutput(capability.output),
+      });
       if (cancelled) {
         return;
       }
       const messages = buildPolishMessages(system, args.selection, args.direction);
       const requestConfig = {
-        ...applySceneModelOverrides(config, sceneModel),
+        ...applySceneModelOverrides(config, capability.model ?? {}, choice.model),
         model: choice.model,
       };
 

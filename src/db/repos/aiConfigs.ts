@@ -1,6 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { parseModels, serializeModels, type ProviderKey } from '../../lib/aiProviders';
+import { modelMaxOutputTokens } from '../../lib/modelLimits';
 import { nextSort, now, queryAll, queryOne } from '../sql';
 import type { AiConfigRow } from '../types';
 
@@ -50,11 +51,11 @@ export async function createConfig(db: DB, input: AiConfigInput): Promise<AiConf
   const baseUrl = normalizeBaseUrl(input.base_url);
   const apiKey = input.api_key?.trim() ?? '';
   const temperature = input.temperature ?? 0.8;
-  const maxTokens = input.max_tokens ?? 2048;
   const extraJson = input.extra_json?.trim() ? input.extra_json : '{}';
   const models = input.models.map(model => model.trim()).filter(Boolean);
   const modelsJson = serializeModels(models);
   const model = models[0] ?? '';
+  const maxTokens = input.max_tokens ?? modelMaxOutputTokens(model) ?? 8192;
 
   await db.transaction(async tx => {
     await tx.execute(
@@ -117,7 +118,7 @@ export async function updateConfig(
       model,
       modelsJson,
       input.temperature ?? 0.8,
-      input.max_tokens ?? 2048,
+      input.max_tokens ?? modelMaxOutputTokens(model) ?? 8192,
       extraJson,
       now(),
       id,

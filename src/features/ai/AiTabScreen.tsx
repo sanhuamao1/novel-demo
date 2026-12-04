@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -19,12 +20,14 @@ import {
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
-import { CascadePopover, type CascadeRoot } from '../../components/CascadePopover';
 import { SendIcon } from '../../components/SendIcon';
+import { ContentRefPicker } from '../../components/ContentRefPicker';
+import { ContextRing } from '../../components/ContextRing';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
@@ -34,19 +37,20 @@ import {
   getSession,
   listSessions,
   setModel,
-  setScene,
   setUnread,
 } from '../../db/repos/aiSessions';
+import { createPreset, listPresets } from '../../db/repos/presets';
+import { listSnippets } from '../../db/repos/promptSnippets';
 import { listCategories } from '../../db/repos/categories';
-import { listByCategory, listItemTitles } from '../../db/repos/items';
-import { listAllScenes } from '../../db/repos/scenes';
+import { listItemTitles } from '../../db/repos/items';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
 import type {
   AiConfigRow,
   AiMessageRow,
   AiSessionRow,
   CategoryRow,
-  SceneRow,
+  PresetRow,
+  PromptSnippetRow,
 } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import {
@@ -55,17 +59,32 @@ import {
   parseExtra,
   parseModels,
 } from '../../lib/aiProviders';
-import { adoptCards, type ConflictPolicy } from '../../lib/adoptCards';
-import type { AdoptEntry } from '../../components/CardReply';
-import { chooseModel, parseSceneModel } from '../../lib/sceneModel';
+import { chooseModel } from '../../lib/sceneModel';
+import { modelContextWindow } from '../../lib/modelLimits';
+import { estimateTokens } from '../../lib/tokenEstimate';
+import { protocolForOutput } from '../../ai/contextBuilder';
+import { getCapability, listChatCapabilities } from '../../lib/capabilities';
+import {
+  listContentRefCandidates,
+  refKey,
+  serializeContentRefs,
+  type ContentRef,
+} from '../../lib/contentRefs';
+import { parseTurnContext } from '../../lib/turnContext';
+import { run } from '../../db/sql';
+import {
+  parseSessionConfig,
+  serializeSessionConfig,
+} from '../../lib/sessionConfig';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
-import type { TabParamList } from '../../nav/types';
+import type { RootStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
   abort,
   openSession,
   send,
   setActiveSession,
+  setSessionPreset,
   subscribe,
 } from '../../ai/conversationStore';
 import { SessionSwitcherSheet } from './SessionSwitcherSheet';
@@ -94,31 +113,34 @@ export function AiTabScreen() {
   const toast = useToast();
   const inputRef = useRef<TextInputInstance | null>(null);
   const listRef = useRef<FlatList<AiMessageRow>>(null);
-  const sceneChipRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const presetChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   const modelChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   /** True while the viewport is pinned to the bottom (so new content auto-follows). */
   const stickToBottomRef = useRef(true);
-  const conflictResolveRef = useRef<((policy: ConflictPolicy) => void) | null>(null);
-  const batchPolicyRef = useRef<ConflictPolicy | null>(null);
+  /** Latest route params, read inside `load` without re-triggering it. */
+  const paramsRef = useRef(route.params);
+  paramsRef.current = route.params;
 
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
-  const [scenes, setScenes] = useState<SceneRow[]>([]);
+  const [presets, setPresets] = useState<PresetRow[]>([]);
+  const [snippets, setSnippets] = useState<PromptSnippetRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [adoptedMessageIds, setAdoptedMessageIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [conflict, setConflict] = useState<{ title: string; categoryName: string } | null>(
-    null,
-  );
   const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
+  const [refLabels, setRefLabels] = useState<Map<string, string>>(new Map());
+  /** This turn's `@` associations, shown as chips inside the input area. */
+  const [pendingRefs, setPendingRefs] = useState<ContentRef[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [sceneAnchor, setSceneAnchor] = useState<Anchor | null>(null);
   const [modelAnchor, setModelAnchor] = useState<Anchor | null>(null);
   const [switcher, setSwitcher] = useState(false);
+  const [presetSheet, setPresetSheet] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [namingPreset, setNamingPreset] = useState(false);
+  const [presetDraftName, setPresetDraftName] = useState('');
+  const [presetDraftPrompt, setPresetDraftPrompt] = useState('');
   const [focusTick, setFocusTick] = useState(0);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
 
@@ -127,17 +149,32 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const [nextConfigs, nextScenes, nextCategories, titles, last] = await Promise.all([
-      listConfigs(db),
-      listAllScenes(db, bookId),
-      listCategories(db, bookId),
-      listItemTitles(db, bookId),
-      getLastUsedModel(db),
-    ]);
+    const [nextConfigs, nextPresets, nextSnippets, nextCategories, titles, last, candidates] =
+      await Promise.all([
+        listConfigs(db),
+        listPresets(db, bookId),
+        listSnippets(db, bookId),
+        listCategories(db, bookId),
+        listItemTitles(db, bookId),
+        getLastUsedModel(db),
+        listContentRefCandidates(db, bookId),
+      ]);
     setConfigs(nextConfigs);
-    setScenes(nextScenes);
+    setPresets(nextPresets);
+    setSnippets(nextSnippets);
     setCategories(nextCategories);
     setItemNameById(new Map(titles.map(item => [item.id, item.title])));
+    const labels = new Map<string, string>();
+    for (const card of candidates.cards) {
+      labels.set(`card:${card.id}`, card.title);
+    }
+    for (const template of candidates.templates) {
+      labels.set(`template:${template.id}`, template.name);
+    }
+    for (const chapter of candidates.chapters) {
+      labels.set(`chapter:${chapter.id}`, chapter.title);
+    }
+    setRefLabels(labels);
     setLastUsed(last);
   }, [bookId]);
 
@@ -147,29 +184,59 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const presetSceneId = route.params?.sceneId ?? null;
+    const presetId = route.params?.presetId ?? null;
+    const capabilityKey = route.params?.capabilityKey ?? null;
+    const itemId = paramsRef.current?.itemId ?? null;
     let target: AiSessionRow;
-    if (presetSceneId) {
-      target = await openSession(bookId, presetSceneId);
-      if (target.scene_id !== presetSceneId && target.turn_count === 0) {
-        await setScene(db, target.id, presetSceneId);
-        target = { ...target, scene_id: presetSceneId };
-      }
+    if (presetId || capabilityKey) {
+      target = await openSession(bookId, {
+        capabilityKey: capabilityKey ?? undefined,
+        presetId,
+      });
     } else {
       target = await pickInitialSession(bookId);
     }
     const rows = await listMessages(db, target.id);
-    setSession(target);
+
+    // Tag the card the user opened the AI tab from (deduped). On an empty
+    // session this is persisted so a params-clearing reload keeps it; on an
+    // active session it only applies to this turn.
+    const baseRefs =
+      target.turn_count === 0 ? parseSessionConfig(target.config_json).attachments : [];
+    let pending = baseRefs;
+    let resolved = target;
+    if (itemId) {
+      const cardRef: ContentRef = { kind: 'card', id: itemId };
+      if (!baseRefs.some(ref => refKey(ref) === refKey(cardRef))) {
+        pending = [...baseRefs, cardRef];
+        if (target.turn_count === 0) {
+          const nextConfig = {
+            ...parseSessionConfig(target.config_json),
+            attachments: pending,
+          };
+          const configJson = serializeSessionConfig(nextConfig);
+          await setSessionConfigJson(db, target.id, configJson);
+          resolved = { ...target, config_json: configJson };
+        }
+      }
+    }
+
+    setSession(resolved);
     setMessages(rows);
     setStreaming(false);
+    setPendingRefs(pending);
     await setUnread(db, target.id, 0);
     await loadMeta();
     setLoading(false);
     stickToBottomRef.current = true;
-    if (presetSceneId) {
-      navigation.setParams({ sceneId: undefined });
+    if (presetId || capabilityKey || itemId) {
+      navigation.setParams({
+        presetId: undefined,
+        capabilityKey: undefined,
+        itemId: undefined,
+      });
     }
-  }, [bookId, loadMeta, route.params?.sceneId, navigation]);
+  }, [bookId, loadMeta, route.params?.presetId, route.params?.capabilityKey, navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -215,12 +282,10 @@ export function AiTabScreen() {
         return next;
       });
       setStreaming(delta.status === 'streaming');
-      // Follow the growing reply only while the user is pinned to the bottom.
       if (delta.status === 'streaming' && stickToBottomRef.current) {
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
       }
       if (delta.status !== 'streaming') {
-        // Reload from DB so the final `meta_json` (type / error) takes effect.
         getDb()
           .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
           .then(([row, rows]) => {
@@ -237,40 +302,123 @@ export function AiTabScreen() {
     };
   }, [sessionId, focusTick]);
 
-  const activeScene = useMemo(
-    () => (session?.scene_id ? scenes.find(scene => scene.id === session.scene_id) ?? null : null),
-    [scenes, session?.scene_id],
+  const config = useMemo(
+    () => parseSessionConfig(session?.config_json),
+    [session?.config_json],
   );
+
+  const capability = useMemo(
+    () => getCapability(session?.capability_key ?? 'chat'),
+    [session?.capability_key],
+  );
+
+  const locked = useMemo(() => messages.some(message => message.role === 'user'), [messages]);
+
+  // Cumulative card ids tagged anywhere up to each message. These are the only
+  // cards the model may update; anything else it returns is treated as new.
+  const allowedIdsByIndex = useMemo(() => {
+    const out: Set<string>[] = [];
+    let acc = new Set<string>();
+    for (const message of messages) {
+      if (message.role === 'user') {
+        for (const ref of parseTurnContext(message.context_json).refs) {
+          if (ref.kind === 'card') {
+            acc.add(ref.id);
+          }
+        }
+      }
+      out.push(new Set(acc));
+    }
+    return out;
+  }, [messages]);
+
+  // Read-only `@` tags per message (labels from current data, id fallback).
+  const turnTagsByIndex = useMemo(
+    () =>
+      messages.map(message => {
+        if (message.role !== 'user') {
+          return undefined;
+        }
+        const refs = parseTurnContext(message.context_json).refs;
+        if (refs.length === 0) {
+          return undefined;
+        }
+        return refs.map(ref => ({
+          key: refKey(ref),
+          label: refLabels.get(refKey(ref)) ?? ref.id,
+        }));
+      }),
+    [messages, refLabels],
+  );
+
+  const modelOverride = useMemo(() => {
+    const base = capability?.model ?? {};
+    return { ...base, ...(config.model ?? {}) };
+  }, [capability?.model, config.model]);
 
   const modelChoice = useMemo(
     () =>
       chooseModel({
         configs,
-        sceneModel: activeScene ? parseSceneModel(activeScene.scene_model_json) : null,
+        sceneModel: modelOverride,
         session: session
           ? { ai_config_id: session.ai_config_id, model: session.model }
           : null,
         lastUsed,
       }),
-    [configs, activeScene, session, lastUsed],
+    [configs, modelOverride, session, lastUsed],
   );
 
   const currentConfig = useMemo(
-    () => configs.find(config => config.id === modelChoice.configId) ?? null,
+    () => configs.find(item => item.id === modelChoice.configId) ?? null,
     [configs, modelChoice.configId],
   );
 
-  const sceneNameById = useMemo(
-    () => new Map(scenes.map(scene => [scene.id, scene.name])),
-    [scenes],
+  const presetNameById = useMemo(
+    () => new Map(presets.map(preset => [preset.id, preset.name])),
+    [presets],
   );
 
-  const locked = useMemo(() => messages.some(message => message.role === 'user'), [messages]);
-
   const currentModel = modelChoice.model;
-
-  const sceneLabel = session?.scene_id ? activeScene?.name ?? '场景' : '默认对话';
+  const presetLabel = session?.preset_id
+    ? presetNameById.get(session.preset_id) ?? '预设'
+    : capability?.name ?? '默认对话';
   const configLabel = currentModel || '未配置模型';
+
+  // Approximate share of the model's context window the next request will use:
+  // the (frozen) system prompt plus all history, with each user turn's `@`
+  // snapshot re-attached — mirroring how `send()` assembles the request.
+  const contextWindow = useMemo(() => modelContextWindow(currentModel), [currentModel]);
+  const contextRatio = useMemo(() => {
+    if (!contextWindow) {
+      return 0;
+    }
+    let used = 0;
+    const systemText =
+      session?.system_snapshot ??
+      [
+        capability?.prompt ?? '',
+        config.instruction,
+        protocolForOutput(capability?.output ?? 'auto') ?? '',
+      ]
+        .filter(part => part && part.trim())
+        .join('\n\n');
+    used += estimateTokens(systemText);
+    for (const message of messages) {
+      if (!message.content) {
+        continue;
+      }
+      let text = message.content;
+      if (message.role === 'user') {
+        const render = parseTurnContext(message.context_json).render;
+        if (render) {
+          text = `${text}\n\n${render}`;
+        }
+      }
+      used += estimateTokens(text) + 4;
+    }
+    return Math.min(1, used / contextWindow);
+  }, [contextWindow, session?.system_snapshot, capability?.prompt, capability?.output, config.instruction, messages]);
 
   const refreshSession = useCallback(async () => {
     if (!session) {
@@ -284,7 +432,7 @@ export function AiTabScreen() {
   }, [session]);
 
   const submitText = useCallback(
-    async (raw: string) => {
+    async (raw: string, refs: ContentRef[]) => {
       if (!session || !bookId) {
         return;
       }
@@ -293,7 +441,7 @@ export function AiTabScreen() {
         return;
       }
       try {
-        await send(session, text);
+        await send(session, text, refs);
         const db = await getDb();
         const [rows, row] = await Promise.all([
           listMessages(db, session.id),
@@ -303,6 +451,8 @@ export function AiTabScreen() {
         if (row) {
           setSession(row);
         }
+        // Tags belong to a single turn: reset after sending.
+        setPendingRefs([]);
         requestAnimationFrame(() => {
           stickToBottomRef.current = true;
           listRef.current?.scrollToEnd({ animated: true });
@@ -320,25 +470,25 @@ export function AiTabScreen() {
       return;
     }
     setInput('');
-    await submitText(text);
-  }, [input, submitText]);
+    await submitText(text, pendingRefs);
+  }, [input, pendingRefs, submitText]);
 
   const handleAnswerQuestion = useCallback(
     (question: ReplyQuestion, payload: Parameters<typeof formatAnswer>[1]) => {
-      submitText(formatAnswer(question, payload)).catch(error =>
+      submitText(formatAnswer(question, payload), pendingRefs).catch(error =>
         console.log('[Moxia] answer question failed', error),
       );
     },
-    [submitText],
+    [pendingRefs, submitText],
   );
 
   const handleRerollQuestion = useCallback(
     (question: ReplyQuestion) => {
-      submitText(`换个方向，重新给「${question.topic}」这题的选项`).catch(error =>
+      submitText(`换个方向，重新给「${question.topic}」这题的选项`, pendingRefs).catch(error =>
         console.log('[Moxia] reroll question failed', error),
       );
     },
-    [submitText],
+    [pendingRefs, submitText],
   );
 
   const handleStop = useCallback(() => {
@@ -359,6 +509,7 @@ export function AiTabScreen() {
       setMessages(rows);
       setStreaming(false);
       setInput('');
+      setPendingRefs([]);
       stickToBottomRef.current = true;
       await setUnread(db, target.id, 0);
       requestAnimationFrame(() => {
@@ -382,6 +533,7 @@ export function AiTabScreen() {
       setSession(target);
       setMessages(rows);
       setStreaming(false);
+      setPendingRefs([]);
       stickToBottomRef.current = true;
       await setUnread(db, target.id, 0);
       requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
@@ -390,40 +542,116 @@ export function AiTabScreen() {
     }
   }, []);
 
-  const handleSceneSelect = useCallback(
-    async (sceneId: string | null) => {
-      setSceneAnchor(null);
+  const writeConfig = useCallback(
+    async (nextConfigJson: string) => {
+      if (!session) {
+        return;
+      }
+      const db = await getDb();
+      await setSessionConfigJson(db, session.id, nextConfigJson);
+      setSession({ ...session, config_json: nextConfigJson });
+    },
+    [session],
+  );
+
+  // `@` tags live for one turn. Before the first send we also persist them into
+  // the session config so reloading keeps the initial tags; after that they are
+  // per-turn only and reset once the turn is sent.
+  const handlePendingRefsChange = useCallback(
+    (refs: ContentRef[]) => {
+      setPendingRefs(refs);
+      if (session && session.turn_count === 0) {
+        const next = { ...config, attachments: refs };
+        writeConfig(serializeSessionConfig(next)).catch(error =>
+          console.log('[Moxia] update initial tags failed', error),
+        );
+      }
+    },
+    [session, config, writeConfig],
+  );
+
+  const removePendingRef = useCallback(
+    (ref: ContentRef) => {
+      handlePendingRefsChange(pendingRefs.filter(item => refKey(item) !== refKey(ref)));
+    },
+    [pendingRefs, handlePendingRefsChange],
+  );
+
+  const applyBinding = useCallback(
+    async (options: { capabilityKey?: string; presetId?: string | null }) => {
+      setPresetSheet(false);
       if (!session || locked) {
         return;
       }
       try {
         const db = await getDb();
-        await setScene(db, session.id, sceneId);
-        const scene = sceneId ? scenes.find(row => row.id === sceneId) ?? null : null;
-        const bound = scene ? parseSceneModel(scene.scene_model_json) : {};
-        if (scene && bound.configId) {
-          const choice = chooseModel({
-            configs,
-            sceneModel: bound,
-            session: { ai_config_id: bound.configId, model: null },
-            lastUsed,
-          });
-          await setModel(db, session.id, choice.configId, choice.model || null);
-          setSession({
-            ...session,
-            scene_id: sceneId,
-            ai_config_id: choice.configId,
-            model: choice.model || null,
-          });
-        } else {
-          setSession({ ...session, scene_id: sceneId });
-        }
+        const next = await setSessionPreset(db, session, options);
+        setSession(next);
+        // Selecting a capability / preset prefills its associations as @ tags.
+        setPendingRefs(parseSessionConfig(next.config_json).attachments);
       } catch (error) {
-        console.log('[Moxia] set scene failed', error);
+        console.log('[Moxia] set binding failed', error);
       }
     },
-    [session, locked, scenes, configs, lastUsed],
+    [session, locked],
   );
+
+  const openSavePreset = useCallback(() => {
+    setPresetDraftName(presetLabel === '默认对话' ? '新预设' : presetLabel);
+    setPresetDraftPrompt(input.trim());
+    setNamingPreset(true);
+  }, [presetLabel, input]);
+
+  const handleSavePreset = useCallback(
+    async (name: string, extraPrompt: string) => {
+      setNamingPreset(false);
+      if (!bookId || !session) {
+        return;
+      }
+      try {
+        const db = await getDb();
+        const current = parseSessionConfig(session.config_json);
+        // Self-contained preset: freeze the effective prompt (capability + extra)
+        // and the actually-used model, and detach from any capability.
+        const effectivePrompt = [capability?.prompt, current.instruction, extraPrompt]
+          .filter(part => part && part.trim())
+          .join('\n\n');
+        const modelJson =
+          modelChoice.configId && modelChoice.model
+            ? JSON.stringify({ configId: modelChoice.configId, model: modelChoice.model })
+            : '{}';
+        await createPreset(db, {
+          bookId,
+          name,
+          capabilityKey: 'chat',
+          instruction: effectivePrompt,
+          attachmentsJson: serializeContentRefs(current.attachments),
+          snippetIdsJson: JSON.stringify(current.snippetIds),
+          modelJson,
+        });
+        await loadMeta();
+        toast.success('已保存为预设');
+      } catch (error) {
+        console.log('[Moxia] save preset failed', error);
+        toast.error('保存预设失败，请稍后重试。');
+      }
+    },
+    [bookId, session, capability?.prompt, modelChoice.configId, modelChoice.model, loadMeta, toast],
+  );
+
+  const handleSnippetTap = useCallback((snippet: PromptSnippetRow) => {
+    setInput(current => {
+      const body = snippet.content.trim();
+      if (!body) {
+        return current;
+      }
+      if (!current.trim()) {
+        return body;
+      }
+      return `${current.replace(/\s+$/, '')}\n${body}`;
+    });
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
 
   const handleModelSelect = useCallback(
     async (configId: string, model: string) => {
@@ -444,11 +672,11 @@ export function AiTabScreen() {
     [session],
   );
 
-  const openScenePopover = useCallback(() => {
+  const openPresetPicker = useCallback(() => {
     if (locked) {
       return;
     }
-    sceneChipRef.current?.measureInWindow((x, y, w, h) => setSceneAnchor({ x, y, w, h }));
+    setPresetSheet(true);
   }, [locked]);
 
   const openModelPopover = useCallback(() => {
@@ -459,68 +687,28 @@ export function AiTabScreen() {
     modelChipRef.current?.measureInWindow((x, y, w, h) => setModelAnchor({ x, y, w, h }));
   }, [configs.length, toast]);
 
-  const sceneRoots: CascadeRoot[] = useMemo(() => {
-    const currentSceneId = session?.scene_id ?? null;
-    const cardScenes = scenes.filter(scene => scene.role === 'card');
-
-    const selectScene = (sceneId: string | null) => {
-      handleSceneSelect(sceneId).catch(error =>
-        console.log('[Moxia] scene select failed', error),
-      );
-    };
-
-    const roots: CascadeRoot[] = [
-      {
-        key: 'default',
-        label: '默认对话',
-        active: currentSceneId === null,
-        onPress: () => selectScene(null),
-      },
-    ];
-
-    if (cardScenes.length > 0) {
-      roots.push({
-        key: 'card',
-        label: '生成器',
-        children: cardScenes.map(scene => ({
-          key: scene.id,
-          label: scene.name,
-          active: currentSceneId === scene.id,
-          onPress: () => selectScene(scene.id),
-        })),
-      });
-    }
-
-    return roots;
-  }, [scenes, session?.scene_id, handleSceneSelect]);
-
   const modelItems: PopoverItem[] = useMemo(() => {
     const items: PopoverItem[] = [];
-    for (const config of configs) {
-      const models = parseModels(config.models_json);
-      const list = models.length > 0 ? models : config.model ? [config.model] : [];
+    for (const item of configs) {
+      const models = parseModels(item.models_json);
+      const list = models.length > 0 ? models : item.model ? [item.model] : [];
       if (list.length === 0) {
         continue;
       }
       const providerName =
-        config.name.trim() ||
+        item.name.trim() ||
         getProvider(
-          parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url),
+          parseExtra(item.extra_json).provider ?? inferProviderByBaseUrl(item.base_url),
         ).name;
-      items.push({
-        key: `h-${config.id}`,
-        label: providerName,
-        header: true,
-        onPress: () => {},
-      });
+      items.push({ key: `h-${item.id}`, label: providerName, header: true, onPress: () => {} });
       for (const model of list) {
-        const active = currentConfig?.id === config.id && currentModel === model;
+        const active = currentConfig?.id === item.id && currentModel === model;
         items.push({
-          key: `${config.id}-${model}`,
+          key: `${item.id}-${model}`,
           label: model,
           active,
           onPress: () => {
-            handleModelSelect(config.id, model).catch(error =>
+            handleModelSelect(item.id, model).catch(error =>
               console.log('[Moxia] model select failed', error),
             );
           },
@@ -530,83 +718,13 @@ export function AiTabScreen() {
     return items;
   }, [configs, currentConfig?.id, currentModel, handleModelSelect]);
 
-  const askConflict = useCallback((title: string, categoryName: string) => {
-    return new Promise<ConflictPolicy>(resolve => {
-      conflictResolveRef.current = resolve;
-      setConflict({ title, categoryName });
-    });
-  }, []);
-
-  const finishConflict = useCallback((policy: ConflictPolicy, applyAll: boolean) => {
-    if (applyAll) {
-      batchPolicyRef.current = policy;
-    }
-    setConflict(null);
-    const resolve = conflictResolveRef.current;
-    conflictResolveRef.current = null;
-    resolve?.(policy);
-  }, []);
-
-  const handleAdoptCards = useCallback(
-    async (messageId: string, entries: AdoptEntry[]) => {
-      if (!bookId) {
-        return;
-      }
-      try {
-        const db = await getDb();
-        batchPolicyRef.current = null;
-        const items: {
-          categoryId: string;
-          title: string;
-          contentMd: string;
-          policy?: ConflictPolicy;
-        }[] = [];
-        let empty = 0;
-        const planned = new Map<string, Set<string>>();
-
-        for (const entry of entries) {
-          const contentMd = entry.card.contentMd.trim();
-          const category = categories.find(row => row.id === entry.categoryId);
-          if (!contentMd || !category) {
-            empty += 1;
-            continue;
-          }
-          const title = entry.card.title.trim() || '未命名';
-          let policy: ConflictPolicy | undefined;
-          if (category.view === 'card') {
-            const rows = await listByCategory(db, category.id);
-            const taken = new Set(rows.map(row => row.title.trim()));
-            const pending = planned.get(category.id);
-            if (pending) {
-              for (const value of pending) {
-                taken.add(value);
-              }
-            }
-            if (taken.has(title)) {
-              policy = batchPolicyRef.current ?? (await askConflict(title, category.name));
-            }
-            const queued = planned.get(category.id) ?? new Set<string>();
-            queued.add(title);
-            planned.set(category.id, queued);
-          }
-          items.push({ categoryId: entry.categoryId, title, contentMd, policy });
-        }
-
-        const result = await adoptCards(db, { bookId, items });
-        setAdoptedMessageIds(previous => {
-          const next = new Set(previous);
-          next.add(messageId);
-          return next;
-        });
-        await loadMeta();
-        toast.success(
-          `采纳完成：新建 ${result.created} · 覆盖 ${result.overwritten} · 跳过 ${result.skipped + empty}`,
-        );
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : '请稍后重试。');
-      }
+  const openCardReview = useCallback(
+    (messageId: string) => {
+      navigation
+        .getParent<NativeStackNavigationProp<RootStackParamList>>()
+        ?.navigate('CardReview', { messageId });
     },
-    [bookId, categories, askConflict, loadMeta, toast],
+    [navigation],
   );
 
   const handleListScroll = useCallback(
@@ -619,7 +737,6 @@ export function AiTabScreen() {
   );
 
   const handleContentSizeChange = useCallback(() => {
-    // Fires after layout, so this reliably lands at the bottom on first show.
     if (stickToBottomRef.current) {
       listRef.current?.scrollToEnd({ animated: false });
     }
@@ -635,12 +752,9 @@ export function AiTabScreen() {
           metaJson={item.meta_json}
           itemNameById={itemNameById}
           categories={categories}
-          adopted={adoptedMessageIds.has(item.id)}
-          onAdopt={entries => {
-            handleAdoptCards(item.id, entries).catch(error =>
-              console.log('[Moxia] adopt cards failed', error),
-            );
-          }}
+          allowedCardIds={allowedIdsByIndex[index]}
+          turnTags={turnTagsByIndex[index]}
+          onReview={() => openCardReview(item.id)}
           questionAnswered={questionAnswered(messages, index)}
           questionAnswerText={messages
             .slice(index + 1)
@@ -653,8 +767,9 @@ export function AiTabScreen() {
     [
       itemNameById,
       categories,
-      adoptedMessageIds,
-      handleAdoptCards,
+      allowedIdsByIndex,
+      turnTagsByIndex,
+      openCardReview,
       messages,
       handleAnswerQuestion,
       handleRerollQuestion,
@@ -672,6 +787,7 @@ export function AiTabScreen() {
             {session?.title ?? 'AI'}
           </Text>
         </Pressable>
+        {contextWindow ? <ContextRing ratio={contextRatio} /> : null}
         <Pressable
           onPress={() => {
             handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
@@ -689,7 +805,7 @@ export function AiTabScreen() {
           </View>
         ) : messages.length === 0 ? (
           <View style={styles.center}>
-            <Text style={styles.emptyBody}>发送首条消息后会锁定场景并冻结上下文。</Text>
+            <Text style={styles.emptyBody}>选择预设或直接输入消息开始对话。</Text>
           </View>
         ) : (
           <FlatList
@@ -709,12 +825,12 @@ export function AiTabScreen() {
 
         <View style={styles.chips}>
           <Pressable
-            ref={sceneChipRef}
-            onPress={openScenePopover}
+            ref={presetChipRef}
+            onPress={openPresetPicker}
             style={[styles.chip, locked && styles.chipLocked]}>
-            <Text style={styles.chipLabel}>场景</Text>
+            <Text style={styles.chipLabel}>能力/预设</Text>
             <Text style={styles.chipText} numberOfLines={1}>
-              {sceneLabel}
+              {presetLabel}
             </Text>
           </Pressable>
           <Pressable ref={modelChipRef} onPress={openModelPopover} style={styles.chip}>
@@ -725,13 +841,60 @@ export function AiTabScreen() {
           </Pressable>
         </View>
 
+        {snippets.length > 0 ? (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.snippetRow}>
+            {snippets.map(snippet => (
+              <Pressable
+                key={snippet.id}
+                onPress={() => handleSnippetTap(snippet)}
+                style={styles.snippetChip}>
+                <Text style={styles.snippetText} numberOfLines={1}>
+                  {snippet.name}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {pendingRefs.length > 0 ? (
+          <View style={styles.turnChipRow}>
+            {pendingRefs.map(ref => (
+              <View key={refKey(ref)} style={styles.turnChip}>
+                <Text style={styles.turnChipText} numberOfLines={1}>
+                  @{refLabels.get(refKey(ref)) ?? ref.id}
+                </Text>
+                <Pressable
+                  onPress={() => removePendingRef(ref)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="移除关联"
+                  style={styles.turnChipRemove}>
+                  <Text style={styles.turnChipRemoveText}>×</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
         <View style={styles.inputBar}>
+          <Pressable
+            onPress={() => setPickerOpen(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="关联内容"
+            style={styles.atButton}>
+            <Text style={styles.atButtonText}>@</Text>
+          </Pressable>
           <TextInput
             ref={inputRef}
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder={session?.scene_id ? '描述你想生成的内容…' : '输入消息…'}
+            placeholder={session?.capability_key && session.capability_key !== 'chat' ? '描述你想生成的内容…' : '输入消息…'}
             placeholderTextColor={colors.textMuted}
             selectionColor={colors.accent}
             multiline
@@ -757,18 +920,6 @@ export function AiTabScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      <CascadePopover
-        visible={sceneAnchor !== null}
-        roots={sceneRoots}
-        onClose={() => setSceneAnchor(null)}
-        bottom={sceneAnchor ? height - sceneAnchor.y + 6 : 0}
-        right={
-          sceneAnchor
-            ? Math.max(spacing.lg, width - (sceneAnchor.x + sceneAnchor.w))
-            : spacing.lg
-        }
-      />
-
       <Popover
         visible={modelAnchor !== null}
         items={modelItems}
@@ -781,10 +932,145 @@ export function AiTabScreen() {
         }
       />
 
+      <Modal
+        visible={presetSheet}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPresetSheet(false)}>
+        <Pressable style={styles.presetBackdrop} onPress={() => setPresetSheet(false)}>
+          <Pressable
+            style={[styles.presetSheet, { paddingBottom: insets.bottom + spacing.md }]}
+            onPress={() => {}}>
+            <View style={styles.presetHandle} />
+            <Text style={styles.presetTitle}>选择能力 / 预设</Text>
+            <ScrollView style={styles.presetList}>
+              <Text style={styles.presetSection}>能力</Text>
+              <View style={styles.presetGrid}>
+                {listChatCapabilities().map(item => {
+                  const active =
+                    !session?.preset_id && (session?.capability_key ?? 'chat') === item.key;
+                  return (
+                    <Pressable
+                      key={item.key}
+                      onPress={() => {
+                        applyBinding({ capabilityKey: item.key }).catch(error =>
+                          console.log('[Moxia] set capability failed', error),
+                        );
+                      }}
+                      style={[styles.gridCell, active && styles.gridCellActive]}>
+                      <Text
+                        style={[styles.gridCellText, active && styles.gridCellTextActive]}
+                        numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      {active ? <Text style={styles.gridCheck}>✓</Text> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.presetSection}>预设</Text>
+              {presets.length === 0 ? (
+                <Text style={styles.presetEmpty}>还没有预设</Text>
+              ) : (
+                <View style={styles.presetGrid}>
+                  {presets.map(preset => {
+                    const active = session?.preset_id === preset.id;
+                    return (
+                      <Pressable
+                        key={preset.id}
+                        onPress={() => {
+                          applyBinding({ presetId: preset.id }).catch(error =>
+                            console.log('[Moxia] set preset failed', error),
+                          );
+                        }}
+                        style={[styles.gridCell, active && styles.gridCellActive]}>
+                        <Text
+                          style={[styles.gridCellText, active && styles.gridCellTextActive]}
+                          numberOfLines={1}>
+                          {preset.name}
+                        </Text>
+                        {active ? <Text style={styles.gridCheck}>✓</Text> : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </ScrollView>
+            <Pressable onPress={openSavePreset} style={styles.savePresetButton}>
+              <Text style={styles.savePresetText}>保存当前为预设</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {bookId ? (
+        <ContentRefPicker
+          visible={pickerOpen}
+          bookId={bookId}
+          value={pendingRefs}
+          onChange={handlePendingRefsChange}
+          onClose={() => setPickerOpen(false)}
+        />
+      ) : null}
+
+      <Modal
+        visible={namingPreset}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNamingPreset(false)}>
+        <View style={styles.saveBackdrop}>
+          <View style={styles.saveCard}>
+            <Text style={styles.saveTitle}>保存为预设</Text>
+            <Text style={styles.saveLabel}>名称</Text>
+            <TextInput
+              value={presetDraftName}
+              onChangeText={setPresetDraftName}
+              placeholder="预设名称"
+              placeholderTextColor={colors.textMuted}
+              selectionColor={colors.accent}
+              style={styles.saveInput}
+            />
+            <Text style={styles.saveLabel}>提示词（可选）</Text>
+            <TextInput
+              value={presetDraftPrompt}
+              onChangeText={setPresetDraftPrompt}
+              placeholder="可留空；保存后每次用预设直接写任务即可"
+              placeholderTextColor={colors.textMuted}
+              selectionColor={colors.accent}
+              multiline
+              textAlignVertical="top"
+              style={[styles.saveInput, styles.saveTextarea]}
+            />
+            <View style={styles.saveActions}>
+              <Pressable
+                onPress={() => setNamingPreset(false)}
+                style={[styles.saveAction, styles.saveCancel]}>
+                <Text style={styles.saveCancelText}>取消</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const name = presetDraftName.trim();
+                  if (!name) {
+                    toast.info('预设名称不能为空。');
+                    return;
+                  }
+                  handleSavePreset(name, presetDraftPrompt).catch(error =>
+                    console.log('[Moxia] save preset failed', error),
+                  );
+                }}
+                style={[styles.saveAction, styles.saveConfirm]}>
+                <Text style={styles.saveConfirmText}>保存</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <SessionSwitcherSheet
         visible={switcher}
         bookId={bookId}
-        sceneNames={sceneNameById}
+        presetNames={presetNameById}
         activeSessionId={session?.id ?? null}
         onSelect={target => {
           handleSelectSession(target).catch(error =>
@@ -797,38 +1083,22 @@ export function AiTabScreen() {
         onActiveDeleted={handleActiveDeleted}
         onClose={() => setSwitcher(false)}
       />
-
-      <Modal
-        visible={conflict !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => finishConflict('skip', false)}>
-        <Pressable
-          style={styles.conflictBackdrop}
-          onPress={() => finishConflict('skip', false)}>
-          <Pressable style={styles.conflictSheet} onPress={() => {}}>
-            <Text style={styles.conflictTitle}>「{conflict?.title ?? ''}」已存在</Text>
-            <Text style={styles.conflictBody}>分类：{conflict?.categoryName ?? ''}</Text>
-            {[
-              { label: '覆盖', policy: 'overwrite' as ConflictPolicy, all: false },
-              { label: '另存为新卡片', policy: 'copy' as ConflictPolicy, all: false },
-              { label: '跳过', policy: 'skip' as ConflictPolicy, all: false },
-              { label: '全部覆盖', policy: 'overwrite' as ConflictPolicy, all: true },
-              { label: '全部另存为新卡片', policy: 'copy' as ConflictPolicy, all: true },
-              { label: '全部跳过', policy: 'skip' as ConflictPolicy, all: true },
-            ].map(option => (
-              <Pressable
-                key={option.label}
-                onPress={() => finishConflict(option.policy, option.all)}
-                style={({ pressed }) => [styles.conflictOption, pressed && styles.conflictPressed]}>
-                <Text style={styles.conflictOptionText}>{option.label}</Text>
-              </Pressable>
-            ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
     </View>
   );
+}
+
+// Config JSON is written directly (setSessionPreset rebuilds, then this applies
+// the user's attachment/snippet edits). Kept out of the component for clarity.
+async function setSessionConfigJson(
+  db: Awaited<ReturnType<typeof getDb>>,
+  sessionId: string,
+  configJson: string,
+): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET config_json = ?, updated_at = ? WHERE id = ?', [
+    configJson,
+    Date.now(),
+    sessionId,
+  ]);
 }
 
 const styles = StyleSheet.create({
@@ -907,6 +1177,75 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '700',
   },
+  snippetRow: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xs,
+    gap: spacing.sm,
+  },
+  snippetChip: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    maxWidth: 180,
+  },
+  snippetText: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '600',
+  },
+  turnChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xs,
+    gap: spacing.sm,
+  },
+  turnChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    maxWidth: 220,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.45)',
+    backgroundColor: 'rgba(56,189,248,0.12)',
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    paddingVertical: spacing.xs,
+  },
+  turnChipText: {
+    flexShrink: 1,
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  turnChipRemove: {
+    paddingHorizontal: spacing.xs,
+  },
+  turnChipRemoveText: {
+    color: colors.textMuted,
+    fontSize: fontSize.md,
+    fontWeight: '800',
+    lineHeight: 16,
+  },
+  atButton: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  atButtonText: {
+    color: colors.accent,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+  },
   center: {
     flex: 1,
     alignItems: 'center',
@@ -975,42 +1314,160 @@ const styles = StyleSheet.create({
   stopLabel: {
     color: colors.text,
   },
-  conflictBackdrop: {
+  presetBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xl,
+    justifyContent: 'flex-end',
   },
-  conflictSheet: {
+  presetSheet: {
+    maxHeight: '70%',
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    paddingTop: spacing.sm,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.sm,
   },
-  conflictTitle: {
+  presetHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceAlt,
+    marginBottom: spacing.sm,
+  },
+  presetTitle: {
     color: colors.text,
     fontSize: fontSize.lg,
     fontWeight: '800',
+    paddingVertical: spacing.sm,
   },
-  conflictBody: {
-    color: colors.textMuted,
+  presetList: {
+    flexGrow: 0,
+  },
+  presetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  gridCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '48%',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  gridCellActive: {
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
+  gridCellText: {
+    flexShrink: 1,
+    color: colors.text,
     fontSize: fontSize.sm,
-    marginTop: spacing.xs,
-    marginBottom: spacing.md,
+    fontWeight: '700',
   },
-  conflictOption: {
+  gridCellTextActive: {
+    color: colors.accent,
+  },
+  gridCheck: {
+    color: colors.accent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
+    marginLeft: spacing.xs,
+  },
+  savePresetButton: {
+    marginTop: spacing.md,
     paddingVertical: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
     alignItems: 'center',
   },
-  conflictPressed: {
-    opacity: 0.6,
+  savePresetText: {
+    color: colors.accent,
+    fontSize: fontSize.md,
+    fontWeight: '800',
   },
-  conflictOptionText: {
+  presetSection: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  presetEmpty: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    paddingVertical: spacing.sm,
+  },
+  saveBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  saveCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+  },
+  saveTitle: {
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+    marginBottom: spacing.md,
+  },
+  saveLabel: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  saveInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     color: colors.text,
     fontSize: fontSize.md,
-    fontWeight: '600',
+    backgroundColor: colors.bg,
+  },
+  saveTextarea: {
+    minHeight: 96,
+  },
+  saveActions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.xl,
+  },
+  saveAction: {
+    flex: 1,
+    height: 44,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveCancel: {
+    backgroundColor: colors.surfaceAlt,
+  },
+  saveCancelText: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '700',
+  },
+  saveConfirm: {
+    backgroundColor: colors.accent,
+  },
+  saveConfirmText: {
+    color: colors.onAccent,
+    fontSize: fontSize.md,
+    fontWeight: '800',
   },
 });

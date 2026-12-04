@@ -24,6 +24,22 @@ describe('parseCardsPayload', () => {
     });
   });
 
+  it('keeps an optional update id', () => {
+    const result = parseCardsPayload(
+      JSON.stringify({
+        items: [
+          { id: 'card_1', categoryName: '人物', title: '苏晚', contentMd: '新正文' },
+          { categoryName: '人物', title: '林墨', contentMd: '新卡' },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.cards[0].id).toBe('card_1');
+      expect(result.cards[1].id).toBeUndefined();
+    }
+  });
+
   it('strips a ```json fence', () => {
     const raw = '```json\n{"items":[{"title":"甲","contentMd":"正文"}]}\n```';
     const result = parseCardsPayload(raw);
@@ -121,14 +137,15 @@ describe('readMessageMeta', () => {
       readMessageMeta(
         JSON.stringify({
           type: 'cards',
-          sceneId: 's1',
+          capabilityKey: 'character',
           error: 'boom',
         }),
       ),
     ).toEqual({
       type: 'cards',
-      sceneId: 's1',
+      capabilityKey: 'character',
       error: 'boom',
+      adopted: false,
     });
   });
 
@@ -140,8 +157,9 @@ describe('readMessageMeta', () => {
   it('falls back to empty fields for malformed or missing input', () => {
     const empty = {
       type: 'text',
-      sceneId: null,
+      capabilityKey: null,
       error: null,
+      adopted: false,
     };
     expect(readMessageMeta(undefined)).toEqual(empty);
     expect(readMessageMeta('')).toEqual(empty);

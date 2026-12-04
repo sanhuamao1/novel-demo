@@ -1,12 +1,11 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { findRefs } from '../../lib/refs';
 import { nextSort, now, queryAll, queryOne, run } from '../sql';
 import type { MdTemplateRow, TemplateKind } from '../types';
 
 export type { TemplateKind };
 
-/** A category or scene that references a template (for the usage pills). */
+/** A category that references a template (for the usage pills). */
 export type TemplateBinding = {
   id: string;
   name: string;
@@ -17,8 +16,6 @@ export type TemplateWithUsage = MdTemplateRow & {
   usage: number;
   /** Categories that prefill new cards from this skeleton. */
   categories: TemplateBinding[];
-  /** Scenes that bind this skeleton for AI generation. */
-  scenes: TemplateBinding[];
 };
 
 export async function listByKind(db: DB, kind: TemplateKind): Promise<MdTemplateRow[]> {
@@ -27,6 +24,10 @@ export async function listByKind(db: DB, kind: TemplateKind): Promise<MdTemplate
     'SELECT * FROM md_templates WHERE kind = ? ORDER BY sort ASC, created_at ASC',
     [kind],
   );
+}
+
+export async function getTemplateByKey(db: DB, key: string): Promise<MdTemplateRow | null> {
+  return queryOne<MdTemplateRow>(db, 'SELECT * FROM md_templates WHERE key = ? LIMIT 1', [key]);
 }
 
 export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
@@ -47,19 +48,6 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
       WHERE card_template_id IS NOT NULL`,
   );
 
-  // Scenes bind templates only via `@` refs in their prompt (`[[t:..]]`); the
-  // output template is derived from the scene role, not stored, so it is not a
-  // template "usage" here.
-  const sceneRows = await queryAll<{
-    id: string;
-    name: string;
-    icon: string;
-    system_prompt: string;
-  }>(
-    db,
-    `SELECT id, name, icon, system_prompt FROM scenes`,
-  );
-
   const categoriesByTemplate = new Map<string, TemplateBinding[]>();
   for (const row of categoryRows) {
     const list = categoriesByTemplate.get(row.template_id) ?? [];
@@ -67,29 +55,12 @@ export async function listWithUsage(db: DB): Promise<TemplateWithUsage[]> {
     categoriesByTemplate.set(row.template_id, list);
   }
 
-  const scenesByTemplate = new Map<string, TemplateBinding[]>();
-  for (const row of sceneRows) {
-    const bound = new Set<string>();
-    for (const ref of findRefs(row.system_prompt)) {
-      if (ref.kind === 'template') {
-        bound.add(ref.id);
-      }
-    }
-    for (const templateId of bound) {
-      const list = scenesByTemplate.get(templateId) ?? [];
-      list.push({ id: row.id, name: row.name, icon: row.icon });
-      scenesByTemplate.set(templateId, list);
-    }
-  }
-
   return rows.map(row => {
     const categories = categoriesByTemplate.get(row.id) ?? [];
-    const scenes = scenesByTemplate.get(row.id) ?? [];
     return {
       ...row,
-      usage: scenes.length,
+      usage: categories.length,
       categories,
-      scenes,
     };
   });
 }
@@ -110,16 +81,16 @@ export async function createTemplate(
   await run(
     db,
     `INSERT INTO md_templates
-       (id, name, kind, content, is_preset, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
+       (id, key, name, kind, content, sort, created_at, updated_at)
+     VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
     [id, name, input.kind, content, sort, ts, ts],
   );
   return {
     id,
+    key: null,
     name,
     kind: input.kind,
     content,
-    is_preset: 0,
     sort,
     created_at: ts,
     updated_at: ts,
@@ -140,7 +111,7 @@ export async function updateTemplate(
 
 export async function deleteTemplate(db: DB, id: string): Promise<boolean> {
   const row = await getTemplate(db, id);
-  if (!row || row.is_preset === 1) {
+  if (!row || row.key !== null) {
     return false;
   }
   await run(db, 'DELETE FROM md_templates WHERE id = ?', [id]);

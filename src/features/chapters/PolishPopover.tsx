@@ -18,7 +18,7 @@ type Props = {
   visible: boolean;
   bookId: string;
   chapterId: string;
-  sceneId: string | null;
+  capabilityKey: string | null;
   selection: string;
   onClose: () => void;
   /** Persist a snapshot + replace the selection; throw to keep the popover open. */
@@ -34,7 +34,7 @@ export function PolishPopover({
   visible,
   bookId,
   chapterId,
-  sceneId,
+  capabilityKey,
   selection,
   onClose,
   onAdopt,
@@ -68,7 +68,7 @@ export function PolishPopover({
 
   const run = useCallback(
     (steer: string) => {
-      if (!sceneId || !selection.trim()) {
+      if (!capabilityKey || !selection.trim()) {
         return;
       }
       abortRef.current?.();
@@ -79,7 +79,7 @@ export function PolishPopover({
       abortRef.current = runPolish({
         bookId,
         chapterId,
-        sceneId,
+        capabilityKey,
         selection,
         direction: steer,
         onDelta: delta => {
@@ -106,7 +106,7 @@ export function PolishPopover({
         },
       });
     },
-    [bookId, chapterId, sceneId, selection],
+    [bookId, chapterId, capabilityKey, selection],
   );
 
   // Auto-run once when opened for a new selection; abort on close/replacement.
@@ -117,7 +117,7 @@ export function PolishPopover({
       setStreaming(false);
       return;
     }
-    if (!sceneId || !selection.trim()) {
+    if (!capabilityKey || !selection.trim()) {
       return;
     }
     setDirection('');
@@ -126,7 +126,7 @@ export function PolishPopover({
       abortRef.current?.();
       abortRef.current = null;
     };
-  }, [visible, sceneId, selection, run]);
+  }, [visible, capabilityKey, selection, run]);
 
   const handleClose = () => {
     stop();

@@ -13,9 +13,12 @@ import { ItemPreviewScreen } from '../features/lore/ItemPreviewScreen';
 import { OutlineHomeScreen } from '../features/outline/OutlineHomeScreen';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
 import { AiConfigListScreen } from '../features/settings/AiConfigListScreen';
-import { SceneEditScreen } from '../features/settings/SceneEditScreen';
-import { SceneListScreen } from '../features/settings/SceneListScreen';
+import { PresetEditScreen } from '../features/settings/PresetEditScreen';
+import { PresetListScreen } from '../features/settings/PresetListScreen';
+import { CapabilityEditScreen } from '../features/settings/CapabilityEditScreen';
+import { CapabilityListScreen } from '../features/settings/CapabilityListScreen';
 import { SettingsHomeScreen } from '../features/settings/SettingsHomeScreen';
+import { AboutScreen } from '../features/settings/AboutScreen';
 import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
 import { TemplateListScreen } from '../features/templates/TemplateListScreen';
 import { useCurrentBook } from '../state/CurrentBookContext';
@@ -77,10 +80,13 @@ function SettingsStackScreen() {
   return (
     <SettingsStack.Navigator screenOptions={{ headerShown: false }}>
       <SettingsStack.Screen name="SettingsHome" component={SettingsHomeScreen} />
+      <SettingsStack.Screen name="About" component={AboutScreen} />
       <SettingsStack.Screen name="TemplateList" component={TemplateListScreen} />
       <SettingsStack.Screen name="TemplateEdit" component={TemplateEditScreen} />
-      <SettingsStack.Screen name="SceneList" component={SceneListScreen} />
-      <SettingsStack.Screen name="SceneEdit" component={SceneEditScreen} />
+      <SettingsStack.Screen name="PresetList" component={PresetListScreen} />
+      <SettingsStack.Screen name="PresetEdit" component={PresetEditScreen} />
+      <SettingsStack.Screen name="CapabilityList" component={CapabilityListScreen} />
+      <SettingsStack.Screen name="CapabilityEdit" component={CapabilityEditScreen} />
       <SettingsStack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <SettingsStack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
     </SettingsStack.Navigator>
@@ -154,7 +160,7 @@ export function MainTabs() {
         component={ChaptersStackScreen}
         options={({ route }) => ({
           ...CHAPTERS_OPTIONS,
-          ...tabBarVisibility(route, ['ChapterList']),
+          ...tabBarVisibility(route, ['ChapterList', 'ItemPreview']),
         })}
       />
       <Tab.Screen
@@ -162,7 +168,7 @@ export function MainTabs() {
         component={OutlineStackScreen}
         options={({ route }) => ({
           ...OUTLINE_OPTIONS,
-          ...tabBarVisibility(route, ['OutlineHome']),
+          ...tabBarVisibility(route, ['OutlineHome', 'ItemPreview']),
         })}
       />
       <Tab.Screen
@@ -170,7 +176,7 @@ export function MainTabs() {
         component={LoreStackScreen}
         options={({ route }) => ({
           ...LORE_OPTIONS,
-          ...tabBarVisibility(route, ['CategoryList']),
+          ...tabBarVisibility(route, ['CategoryList', 'ItemPreview']),
         })}
       />
       <Tab.Screen

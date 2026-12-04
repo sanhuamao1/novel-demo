@@ -26,6 +26,7 @@ import {
   setTitle,
 } from '../../db/repos/aiSessions';
 import type { AiSessionRow } from '../../db/types';
+import { getCapability } from '../../lib/capabilities';
 import { relativeTime } from '../../lib/time';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -34,7 +35,8 @@ type Props = {
   /** `null` = global scope (book-idea history). */
   bookId: string | null;
   scope?: 'book' | 'global';
-  sceneNames: Map<string, string>;
+  /** preset id → name (for custom preset labels). */
+  presetNames?: Map<string, string>;
   activeSessionId: string | null;
   onSelect: (session: AiSessionRow) => void;
   onChanged: () => void;
@@ -44,11 +46,28 @@ type Props = {
 
 type Anchor = { x: number; y: number; w: number; h: number };
 
+function sessionPrefix(
+  session: AiSessionRow,
+  presetNames: Map<string, string> | undefined,
+  scope: 'book' | 'global',
+): string {
+  if (session.preset_id) {
+    const presetName = presetNames?.get(session.preset_id);
+    if (presetName) {
+      return presetName;
+    }
+  }
+  if (session.capability_key === 'chat') {
+    return scope === 'global' ? '起书' : '对话';
+  }
+  return getCapability(session.capability_key)?.name ?? (scope === 'global' ? '起书' : '对话');
+}
+
 export function SessionSwitcherSheet({
   visible,
   bookId,
   scope = 'book',
-  sceneNames,
+  presetNames,
   activeSessionId,
   onSelect,
   onChanged,
@@ -107,10 +126,10 @@ export function SessionSwitcherSheet({
   const filtered = query.trim()
     ? sessions.filter(session => {
         const term = query.trim().toLowerCase();
-        const sceneName = sceneNames.get(session.scene_id ?? '') ?? '';
+        const prefix = sessionPrefix(session, presetNames, scope);
         return (
           session.title.toLowerCase().includes(term) ||
-          sceneName.toLowerCase().includes(term)
+          prefix.toLowerCase().includes(term)
         );
       })
     : sessions;
@@ -188,7 +207,7 @@ export function SessionSwitcherSheet({
     : [];
 
   const renderItem = ({ item }: { item: AiSessionRow }) => {
-    const sceneName = sceneNames.get(item.scene_id ?? '') ?? (scope === 'global' ? '起书' : '对话');
+    const prefix = sessionPrefix(item, presetNames, scope);
     const active = item.id === activeSessionId;
     return (
       <Pressable
@@ -203,7 +222,7 @@ export function SessionSwitcherSheet({
             {item.unread === 1 ? <View style={styles.unreadDot} /> : null}
             {item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
             <Text style={styles.rowTitle} numberOfLines={1}>
-              {sceneName} · {item.title}
+              {prefix} · {item.title}
             </Text>
           </View>
           <Text style={styles.rowTime}>

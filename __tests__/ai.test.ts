@@ -2,8 +2,8 @@
  * @format
  */
 
-import { assembleSystem, selectRelations } from '../src/ai/contextBuilder';
-import { makeTitle, pickSessionToReuse } from '../src/ai/sessionUtils';
+import { assembleSystem, protocolForOutput } from '../src/ai/contextBuilder';
+import { makeTitle } from '../src/ai/sessionUtils';
 import {
   firstModel,
   inferProviderByBaseUrl,
@@ -13,97 +13,63 @@ import {
   serializeModels,
 } from '../src/lib/aiProviders';
 import { bodyFor, parseModelsResponse } from '../src/lib/aiRequest';
-import type { AiSessionRow } from '../src/db/types';
-
-function sessionRow(overrides: Partial<AiSessionRow> = {}): AiSessionRow {
-  return {
-    id: 's1',
-    book_id: 'b1',
-    scene_id: null,
-    ai_config_id: null,
-    model: null,
-    anchor_type: 'book',
-    anchor_id: null,
-    title: '未命名会话',
-    system_snapshot: null,
-    pinned: 0,
-    unread: 0,
-    draft: '',
-    turn_count: 0,
-    last_message_at: null,
-    created_at: 1,
-    updated_at: 1,
-    ...overrides,
-  };
-}
 
 describe('assembleSystem', () => {
-  it('returns null for the default (scene-less) dialogue', () => {
-    expect(assembleSystem({ scene: null })).toBeNull();
+  it('returns null when there is no prompt, related content or protocol', () => {
+    expect(assembleSystem({ prompt: null })).toBeNull();
+    expect(assembleSystem({ prompt: '' })).toBeNull();
   });
 
   it('replaces card and template refs with their names in the body', () => {
     const out = assembleSystem({
-      scene: {
-        system_prompt: '参考 [[c:item1234|苏晚]] 与 [[t:preset_tpl_character|人物]]。',
-      },
+      prompt: '参考 [[c:item1234|苏晚]] 与 [[t:preset_tpl_character|人物]]。',
     });
     expect(out).toBe('参考 苏晚 与 人物。');
     expect(out).not.toContain('## 关联内容');
     expect(out).not.toContain('## 输出要求');
   });
 
-  it('renders related items in the given order with two-level labels', () => {
+  it('renders card content under 关联内容 and templates under 骨架模板, fenced', () => {
     const out = assembleSystem({
-      scene: { system_prompt: '生成卡片' },
+      prompt: '生成卡片',
       related: [
-        {
-          kind: 'card',
-          categoryName: '人物',
-          title: '苏晚',
-          content: '人物正文，见 [[c:char2|李长风]]。',
-        },
-        { kind: 'template', name: '人物', content: '## 基础\n- 身份：' },
-        { kind: 'card', categoryName: '地点', title: '落雁城', content: '地点正文' },
+        { kind: 'card', label: '人物 · 苏晚', content: '人物正文，见 [[c:char2|李长风]]。' },
+        { kind: 'template', label: '模板 · 人物', content: '## 基础\n- 身份：' },
+        { kind: 'card', label: '地点 · 落雁城', content: '地点正文' },
       ],
     });
 
     expect(out).not.toBeNull();
     const text = out ?? '';
     expect(text).toContain('## 关联内容');
+    expect(text).toContain('## 骨架模板');
     expect(text).toContain('### 人物 · 苏晚');
-    expect(text).toContain('### 模板 · 人物');
     expect(text).toContain('### 地点 · 落雁城');
+    // Template label lives in the 骨架模板 section, fenced so its own `##` headings
+    // don't collide with the outer structure.
+    expect(text).toContain('### 模板 · 人物');
     expect(text).toContain('```\n人物正文，见 李长风。\n```');
     expect(text).toContain('```\n## 基础\n- 身份：\n```');
-    expect(text).not.toContain('#### ');
-    expect(text).not.toContain('##### ');
 
-    const order = [
-      text.indexOf('### 人物 · 苏晚'),
-      text.indexOf('### 模板 · 人物'),
-      text.indexOf('### 地点 · 落雁城'),
-    ];
-    expect(order[0]).toBeGreaterThan(-1);
-    expect(order[0]).toBeLessThan(order[1]);
-    expect(order[1]).toBeLessThan(order[2]);
+    // Card content precedes the template section.
+    expect(text.indexOf('### 人物 · 苏晚')).toBeLessThan(text.indexOf('## 骨架模板'));
+    expect(text.indexOf('## 骨架模板')).toBeLessThan(text.indexOf('### 模板 · 人物'));
   });
 
-  it('keeps a heading when an item has empty content', () => {
+  it('drops related blocks whose content is empty', () => {
     const text =
       assembleSystem({
-        scene: { system_prompt: '生成' },
-        related: [{ kind: 'template', name: '人物', content: '   ' }],
+        prompt: '生成',
+        related: [{ kind: 'template', label: '模板 · 人物', content: '   ' }],
       }) ?? '';
-    expect(text).toContain('### 模板 · 人物');
-    expect(text).not.toContain('```');
+    expect(text).toBe('生成');
   });
 
   it('extends the fence when content contains backticks', () => {
     const text =
       assembleSystem({
-        scene: { system_prompt: '生成' },
-        related: [{ kind: 'card', categoryName: '人物', title: '甲', content: '```\ncode\n```' }],
+        prompt: '生成',
+        related: [{ kind: 'card', label: '人物 · 甲', content: '```\ncode\n```' }],
       }) ?? '';
     expect(text).toContain('````\n```\ncode\n```\n````');
   });
@@ -111,39 +77,26 @@ describe('assembleSystem', () => {
   it('appends a single output requirement section from the protocol', () => {
     const out =
       assembleSystem({
-        scene: { system_prompt: '生成' },
+        prompt: '生成',
         protocol: '只输出正文。',
       }) ?? '';
     expect(out).toContain('## 输出要求\n只输出正文。');
     expect(out.match(/## 输出要求/g)).toHaveLength(1);
   });
 
-  it('omits empty related content and protocol sections', () => {
-    const out = assembleSystem({
-      scene: { system_prompt: '生成' },
-      related: [],
-      protocol: '   ',
-    });
-    expect(out).toBe('生成');
-  });
-});
-
-describe('selectRelations', () => {
-  it('keeps only lines touching bound card titles', () => {
-    const text = [
-      '苏晚 -> 李长风 | 师徒',
-      '李长风 - 落雁城',
-      '无关 -> 其他',
-    ].join('\n');
-    expect(selectRelations(text, ['苏晚', '李长风'])).toEqual([
-      '苏晚 -> 李长风 | 师徒',
-      '李长风 - 落雁城',
-    ]);
-  });
-
-  it('returns an empty list when nothing matches', () => {
-    expect(selectRelations('甲 -> 乙', ['丙'])).toEqual([]);
-    expect(selectRelations('', ['丙'])).toEqual([]);
+  it('maps capability output types to protocols', () => {
+    // text → plain text only, no card rules.
+    expect(protocolForOutput('text')).toContain('纯文本');
+    expect(protocolForOutput('text')).not.toContain('卡片格式');
+    // auto → schema + card rules + routing (can take text / question / cards).
+    const auto = protocolForOutput('auto') ?? '';
+    expect(auto).toContain('卡片格式');
+    expect(auto).toContain('按用户需求选择输出形态');
+    // cards → schema + card rules + forced cards instruction.
+    const cards = protocolForOutput('cards') ?? '';
+    expect(cards).toContain('卡片格式');
+    expect(cards).toContain('必须输出一个 cards JSON');
+    expect(cards).not.toContain('按用户需求选择输出形态');
   });
 });
 
@@ -160,32 +113,6 @@ describe('makeTitle', () => {
   it('falls back for blank input', () => {
     expect(makeTitle('   ')).toBe('未命名会话');
     expect(makeTitle('\n\n')).toBe('未命名会话');
-  });
-});
-
-describe('pickSessionToReuse', () => {
-  it('returns null when there is no empty session', () => {
-    expect(pickSessionToReuse(null, 'scene-1')).toBeNull();
-  });
-
-  it('keeps the empty session scene when already chosen', () => {
-    const empty = sessionRow({ scene_id: 'scene-1' });
-    const result = pickSessionToReuse(empty, 'scene-2');
-    expect(result?.sceneId).toBe('scene-1');
-    expect(result?.changed).toBe(false);
-  });
-
-  it('fills in a preset scene when the empty session has none', () => {
-    const result = pickSessionToReuse(sessionRow(), 'scene-2');
-    expect(result?.sceneId).toBe('scene-2');
-    expect(result?.changed).toBe(true);
-    expect(result?.session.scene_id).toBe('scene-2');
-  });
-
-  it('leaves the scene null when no preset is given', () => {
-    const result = pickSessionToReuse(sessionRow(), null);
-    expect(result?.sceneId).toBeNull();
-    expect(result?.changed).toBe(false);
   });
 });
 

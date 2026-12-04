@@ -12,7 +12,8 @@ export type CategoryPatch = Partial<{
   rel_both: number;
   rel_desc: number;
   card_template_id: string | null;
-  card_gen_scene_id: string | null;
+  card_gen_capability: string | null;
+  card_gen_preset_id: string | null;
 }>;
 
 const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
@@ -24,7 +25,8 @@ const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
   rel_both: 'rel_both',
   rel_desc: 'rel_desc',
   card_template_id: 'card_template_id',
-  card_gen_scene_id: 'card_gen_scene_id',
+  card_gen_capability: 'card_gen_capability',
+  card_gen_preset_id: 'card_gen_preset_id',
 };
 
 /** Settings-grid categories only (`placement='lore'`), fixed sort order. */
@@ -49,16 +51,25 @@ export async function getCategory(db: DB, id: string): Promise<CategoryRow | nul
   return queryOne<CategoryRow>(db, 'SELECT * FROM lore_categories WHERE id = ?', [id]);
 }
 
+/** Find one of a book's preset categories by its stable key. */
+export async function getCategoryByKey(
+  db: DB,
+  bookId: string,
+  key: string,
+): Promise<CategoryRow | null> {
+  return queryOne<CategoryRow>(
+    db,
+    'SELECT * FROM lore_categories WHERE book_id = ? AND key = ? LIMIT 1',
+    [bookId, key],
+  );
+}
+
 /** The book's 篇纲 category (a chapter's volume source), located by stable key. */
 export async function getVolumeCategory(
   db: DB,
   bookId: string,
 ): Promise<CategoryRow | null> {
-  return queryOne<CategoryRow>(
-    db,
-    "SELECT * FROM lore_categories WHERE book_id = ? AND preset_key = 'outline_volume' LIMIT 1",
-    [bookId],
-  );
+  return getCategoryByKey(db, bookId, 'outline_volume');
 }
 
 /** Card counts per category in one grouped query (avoids N+1 on the grid). */
@@ -80,7 +91,7 @@ export async function countCardsByCategory(
 
 /**
  * Create a custom category (`placement='lore'`, never preset). A document-view
- * category gets its single card created in the same transaction (PRODUCT §3.1).
+ * category gets its single card created in the same transaction.
  */
 export async function createCategory(
   db: DB,
@@ -90,7 +101,8 @@ export async function createCategory(
     icon?: string;
     view: CategoryView;
     templateId?: string | null;
-    generatorSceneId?: string | null;
+    generatorCapability?: string | null;
+    generatorPresetId?: string | null;
   },
 ): Promise<CategoryRow> {
   const id = makeId();
@@ -98,7 +110,8 @@ export async function createCategory(
   const name = input.name.trim() || '新分类';
   const icon = input.icon ?? '';
   const templateId = input.templateId ?? null;
-  const generatorSceneId = input.generatorSceneId ?? null;
+  const generatorCapability = input.generatorCapability ?? null;
+  const generatorPresetId = input.generatorPresetId ?? null;
   const sort = await nextSort(db, 'lore_categories', 'book_id = ?', [input.bookId]);
 
   const initialContent = templateId
@@ -114,9 +127,22 @@ export async function createCategory(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
-          card_template_id, card_gen_scene_id, preset_key, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, ?, NULL, ?, ?, ?)`,
-      [id, input.bookId, name, icon, input.view, templateId, generatorSceneId, sort, ts, ts],
+          card_template_id, card_gen_capability, card_gen_preset_id, key,
+          sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, '', '{}', ?, ?, ?, NULL, ?, ?, ?)`,
+      [
+        id,
+        input.bookId,
+        name,
+        icon,
+        input.view,
+        templateId,
+        generatorCapability,
+        generatorPresetId,
+        sort,
+        ts,
+        ts,
+      ],
     );
     if (input.view === 'document') {
       await tx.execute(
@@ -142,8 +168,9 @@ export async function createCategory(
     relations_text: '',
     graph_layout_json: '{}',
     card_template_id: templateId,
-    card_gen_scene_id: generatorSceneId,
-    preset_key: null,
+    card_gen_capability: generatorCapability,
+    card_gen_preset_id: generatorPresetId,
+    key: null,
     sort,
     created_at: ts,
     updated_at: ts,

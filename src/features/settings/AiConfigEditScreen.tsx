@@ -41,6 +41,7 @@ import {
   type ProviderKey,
   type ReasoningEffort,
 } from '../../lib/aiProviders';
+import { modelMaxOutputTokens } from '../../lib/modelLimits';
 import { listModels, testConnection } from '../../lib/sse';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -74,7 +75,7 @@ const EMPTY_FORM: Form = {
   apiKey: '',
   models: [],
   temperature: '0.8',
-  maxTokens: '2048',
+  maxTokens: '8192',
   topP: '',
   thinkingEnabled: true,
   reasoningEffort: 'high',
@@ -122,7 +123,7 @@ function parseTemperature(value: string): number {
 function parseMaxTokens(value: string): number {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) {
-    return 2048;
+    return 8192;
   }
   return Math.max(1, parsed);
 }
@@ -176,6 +177,7 @@ export function AiConfigEditScreen() {
           name: provider === 'custom' ? '' : preset.name,
           baseUrl: preset.baseUrl,
           models: preset.models.slice(),
+          maxTokens: String(modelMaxOutputTokens(preset.models[0]) ?? 8192),
         };
         setUsedProviders(used);
         formRef.current = initial;
@@ -224,7 +226,6 @@ export function AiConfigEditScreen() {
       nonEmptyModels(current.models).join('\u0000') !==
         nonEmptyModels(original.models).join('\u0000') ||
       current.temperature.trim() !== original.temperature.trim() ||
-      current.maxTokens.trim() !== original.maxTokens.trim() ||
       current.topP.trim() !== original.topP.trim() ||
       current.thinkingEnabled !== original.thinkingEnabled ||
       current.reasoningEffort !== original.reasoningEffort
@@ -256,7 +257,9 @@ export function AiConfigEditScreen() {
       models,
       provider: current.provider,
       temperature: parseTemperature(current.temperature),
-      max_tokens: parseMaxTokens(current.maxTokens),
+      // Not user-editable: derive from the model's built-in ceiling, falling
+      // back to the stored value for unknown / custom models.
+      max_tokens: modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens),
       extra_json: serializeExtra(extra),
     };
     if (isNew) {
@@ -331,7 +334,7 @@ export function AiConfigEditScreen() {
       api_key: current.apiKey.trim(),
       model: models[0] ?? '',
       temperature: parseTemperature(current.temperature),
-      max_tokens: parseMaxTokens(current.maxTokens),
+      max_tokens: modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens),
       extra_json: serializeExtra(extra),
     };
   }, []);
@@ -400,6 +403,7 @@ export function AiConfigEditScreen() {
       name: key === 'custom' ? '' : preset.name,
       baseUrl: preset.baseUrl || current.baseUrl,
       models,
+      maxTokens: String(modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens)),
     };
     formRef.current = next;
     setForm(next);
@@ -596,14 +600,6 @@ export function AiConfigEditScreen() {
           onChangeText={value => updateForm({ temperature: value })}
           placeholder="0.8"
           keyboardType="decimal-pad"
-        />
-
-        <Text style={styles.label}>max_tokens</Text>
-        <TextField
-          value={form.maxTokens}
-          onChangeText={value => updateForm({ maxTokens: value })}
-          placeholder="2048"
-          keyboardType="number-pad"
         />
 
         <Text style={styles.label}>top_p（0–1，留空不发送）</Text>

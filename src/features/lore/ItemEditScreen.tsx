@@ -28,7 +28,6 @@ import {
   getItem,
   saveItem,
 } from '../../db/repos/items';
-import { listAllScenes } from '../../db/repos/scenes';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { insertRef, type Sel } from '../../lib/refs';
 import {
@@ -256,32 +255,23 @@ export function ItemEditScreen() {
       });
   }, [clearTimer, enqueueSave, navigation]);
 
-  /** Jump to the AI Tab with this category's generator scene preselected. */
+  /** Jump to the AI Tab with this category's generator capability preselected. */
   const handleOpenAi = useCallback(() => {
     clearTimer();
     enqueueSave()
       .catch(error => console.log('[Moxia] save before AI failed', error))
       .finally(() => {
         const cat = categoryRef.current;
-        if (!cat) {
-          navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
-          return;
-        }
-        const boundSceneId = cat.card_gen_scene_id;
-        if (!boundSceneId) {
-          navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai');
-          return;
-        }
-        getDb()
-          .then(db => listAllScenes(db, cat.book_id ?? ''))
-          .then(scenes => {
-            const generator =
-              scenes.find(scene => scene.id === boundSceneId && scene.role === 'card') ?? null;
-            navigation
-              .getParent<BottomTabNavigationProp<TabParamList>>()
-              ?.navigate('Ai', generator ? { sceneId: generator.id } : undefined);
-          })
-          .catch(error => console.log('[Moxia] resolve generator scene failed', error));
+        const target =
+          cat && (cat.card_gen_capability || cat.card_gen_preset_id)
+            ? {
+                capabilityKey: cat.card_gen_capability ?? undefined,
+                presetId: cat.card_gen_preset_id ?? undefined,
+              }
+            : undefined;
+        navigation
+          .getParent<BottomTabNavigationProp<TabParamList>>()
+          ?.navigate('Ai', target);
       });
   }, [clearTimer, enqueueSave, navigation]);
 

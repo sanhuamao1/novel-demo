@@ -100,9 +100,18 @@ function escapeLike(input: string): string {
 export async function listByCategory(db: DB, categoryId: string): Promise<LoreItemRow[]> {
   return queryAll<LoreItemRow>(
     db,
-    'SELECT * FROM lore_items WHERE category_id = ? ORDER BY sort ASC, created_at ASC',
+    'SELECT * FROM lore_items WHERE category_id = ? ORDER BY pinned DESC, sort ASC, created_at ASC',
     [categoryId],
   );
+}
+
+/** Pin / unpin a card within its category (pinned cards sort to the top). */
+export async function setPinned(db: DB, id: string, value: number): Promise<void> {
+  await run(db, 'UPDATE lore_items SET pinned = ?, updated_at = ? WHERE id = ?', [
+    value ? 1 : 0,
+    now(),
+    id,
+  ]);
 }
 
 /** Title + body LIKE search scoped to a single category. */
@@ -120,7 +129,7 @@ export async function searchInCategory(
     db,
     `SELECT * FROM lore_items
       WHERE category_id = ? AND (title LIKE ? ESCAPE '\\' OR content_md LIKE ? ESCAPE '\\')
-      ORDER BY sort ASC, created_at ASC`,
+      ORDER BY pinned DESC, sort ASC, created_at ASC`,
     [categoryId, like, like],
   );
 }
@@ -237,6 +246,7 @@ export async function createItem(
     category_id: input.categoryId,
     title,
     content_md: content,
+    pinned: 0,
     sort,
     created_at: ts,
     updated_at: ts,

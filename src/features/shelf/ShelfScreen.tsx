@@ -33,8 +33,6 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'Shelf'>;
 
 const COVER_COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#ef4444'];
 
-const EMPTY_SCENE_NAMES: Map<string, string> = new Map();
-
 /** Simple plus glyph for the empty-shelf "手动新建" card. */
 function PlusGlyph({ color, size = 20 }: { color: string; size?: number }) {
   return (
@@ -91,7 +89,7 @@ export function ShelfScreen() {
   const debugItems: ActionSheetItem[] = [
     { label: '起书历史', onPress: () => setHistoryOpen(true) },
     { label: 'AI 配置', onPress: () => navigation.navigate('AiConfigList') },
-    { label: '场景编辑', onPress: () => navigation.navigate('SceneList') },
+    { label: '预设管理', onPress: () => navigation.navigate('PresetList') },
     { label: '骨架模板', onPress: () => navigation.navigate('TemplateList') },
   ];
 
@@ -276,7 +274,6 @@ export function ShelfScreen() {
         visible={historyOpen}
         bookId={null}
         scope="global"
-        sceneNames={EMPTY_SCENE_NAMES}
         activeSessionId={null}
         onSelect={session => {
           setHistoryOpen(false);

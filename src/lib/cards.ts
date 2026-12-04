@@ -7,6 +7,12 @@
  */
 
 export type ParsedCard = {
+  /**
+   * Existing card id the model wants to update. Only valid when it matches one
+   * of the session's associated cards; otherwise the card is treated as new.
+   * Absent = create a new card.
+   */
+  id?: string;
   /** Category name as returned by the model (resolved to a real id at adopt time). */
   categoryName: string;
   title: string;
@@ -172,11 +178,16 @@ function normalizeCard(entry: unknown): ParsedCard | null {
   if (!title && !contentMd) {
     return null;
   }
-  return {
+  const card: ParsedCard = {
     categoryName,
     title: title || UNTITLED,
     contentMd,
   };
+  const id = asString(source.id).trim();
+  if (id) {
+    card.id = id;
+  }
+  return card;
 }
 
 /** Parse a model reply into cards. Only `{ items: [...] }` is accepted. */

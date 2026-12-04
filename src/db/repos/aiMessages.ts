@@ -79,3 +79,28 @@ export async function setStatus(
 export async function deleteMessage(db: DB, id: string): Promise<void> {
   await run(db, 'DELETE FROM ai_messages WHERE id = ?', [id]);
 }
+
+/** Merge fields into an existing message's `meta_json` (e.g. mark adopted). */
+export async function mergeMessageMeta(
+  db: DB,
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const row = await getMessage(db, id);
+  if (!row) {
+    return;
+  }
+  let meta: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(row.meta_json);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      meta = parsed as Record<string, unknown>;
+    }
+  } catch {
+    meta = {};
+  }
+  await run(db, 'UPDATE ai_messages SET meta_json = ? WHERE id = ?', [
+    JSON.stringify({ ...meta, ...patch }),
+    id,
+  ]);
+}

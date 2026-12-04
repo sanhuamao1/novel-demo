@@ -4,11 +4,14 @@ export type RootStackParamList = {
   BookForm: undefined;
   BookIdea: { sessionId?: string } | undefined;
   Blueprint: { messageId: string };
+  CardReview: { messageId: string };
   // Debug/config screens reachable from the shelf (same components as Settings).
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };
-  SceneList: undefined;
-  SceneEdit: { sceneId?: string } | undefined;
+  PresetList: undefined;
+  PresetEdit: { presetId?: string } | undefined;
+  CapabilityList: undefined;
+  CapabilityEdit: { capabilityKey: string };
   TemplateList: undefined;
   TemplateEdit: { templateId?: string };
 };
@@ -17,7 +20,7 @@ export type TabParamList = {
   Chapters: undefined;
   Outline: undefined;
   Lore: undefined;
-  Ai: { sceneId?: string } | undefined;
+  Ai: { capabilityKey?: string; presetId?: string; itemId?: string } | undefined;
   Settings: undefined;
 };
 
@@ -50,10 +53,13 @@ export type LoreStackParamList = {
 
 export type SettingsStackParamList = {
   SettingsHome: undefined;
+  About: undefined;
   TemplateList: undefined;
   TemplateEdit: { templateId?: string };
-  SceneList: undefined;
-  SceneEdit: { sceneId?: string } | undefined;
+  PresetList: undefined;
+  PresetEdit: { presetId?: string } | undefined;
+  CapabilityList: undefined;
+  CapabilityEdit: { capabilityKey: string };
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };
 };
