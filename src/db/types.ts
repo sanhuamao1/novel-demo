@@ -48,10 +48,6 @@ export type CategoryRow = {
   relations_text: string;
   graph_layout_json: string;
   card_template_id: string | null;
-  /** Default card-generator capability key (e.g. `character`); null = none. */
-  card_gen_capability: string | null;
-  /** Optional generator preset id; null = use the default capability. */
-  card_gen_preset_id: string | null;
   /** Stable preset key (`'outline_volume'` etc.); null for custom categories. */
   key: string | null;
   sort: number;

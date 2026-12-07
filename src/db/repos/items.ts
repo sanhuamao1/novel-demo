@@ -157,25 +157,6 @@ export async function searchByBook(
   );
 }
 
-/**
- * Body prefill for a brand-new card, sourced purely from the category's own
- * `card_template_id` (managed in the category editor). It is intentionally
- * decoupled from AI scenes — scenes only drive generation, not new-card bodies.
- * Returns '' when no template is bound.
- */
-export async function prefillTemplateForCategory(db: DB, categoryId: string): Promise<string> {
-  const row = await queryOne<{ content: string }>(
-    db,
-    `SELECT t.content AS content
-       FROM lore_categories c
-       JOIN md_templates t ON t.id = c.card_template_id AND t.kind = 'skeleton'
-      WHERE c.id = ?
-      LIMIT 1`,
-    [categoryId],
-  );
-  return row?.content.trim() ?? '';
-}
-
 export async function listItemTitles(
   db: DB,
   bookId: string,

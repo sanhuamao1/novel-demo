@@ -1,9 +1,4 @@
-import {
-  CARD_GEN_PROMPT,
-  POLISH_PROMPT,
-  SUMMARY_PROMPT,
-  getCardModule,
-} from '../db/prompts';
+import { POLISH_PROMPT, SUMMARY_PROMPT, getCardModule } from '../db/prompts';
 import { STAGE1_WORK_PROMPT, STAGE2_WORK_PROMPT } from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
 import { CAPABILITY, CATEGORY } from './keys';
@@ -17,32 +12,34 @@ import { parseSceneModel, type SceneModelJson } from './sceneModel';
  * Users customize by: (a) saving a preset on top of a capability, and
  * (b) advanced global overrides of `prompt` / `model` stored in app_settings.
  */
-export type CapabilityKind = 'chat' | 'action' | 'generator' | 'idea' | 'stage';
 export type CapabilityOutput = 'text' | 'cards' | 'auto';
 
 export type Capability = {
   key: string;
   name: string;
   icon: string;
-  kind: CapabilityKind;
   prompt: string;
   output: CapabilityOutput;
   model?: SceneModelJson;
   sources: CapabilitySource[];
-  /** Category key this generator targets (character / place / …). */
-  categoryKey?: string;
-  /** Whether this capability is offered in the AI-Tab 能力/预设 picker. */
-  chatPicker?: boolean;
+  /** Offered in the editor AI bar (plain text one-shots: polish / summary). */
+  editorAction?: boolean;
 };
 
 /**
- * Compose a card-generator prompt: role body (positioning) + category name +
- * skeleton reference + the card module's generation guide + output shape.
+ * Build the card-generation instruction for one category at session setup.
+ * Category name + its skeleton's generation guide are injected so a single
+ * generic `card` capability can generate for any (preset or custom) category.
  */
-function cardGenPrompt(roleBody: string, categoryName: string, moduleKey: string): string {
-  const guide = getCardModule(moduleKey)?.guide ?? '';
+export function buildCardInstruction(
+  categoryName: string,
+  moduleKey: string | null,
+  isDocument: boolean,
+): string {
+  const guide = moduleKey ? getCardModule(moduleKey)?.guide ?? '' : '';
+  const target = isDocument ? '文档' : '卡片';
   return [
-    roleBody.trim(),
+    `你是「${categoryName}」设定助手，根据用户方向生成${target}。`,
     `categoryName 固定填「${categoryName}」。`,
     '正文按「骨架模板」中对应分类的骨架小节与顺序填写（格式细则见输出要求，不要照抄示例）。',
     guide,
@@ -52,27 +49,20 @@ function cardGenPrompt(roleBody: string, categoryName: string, moduleKey: string
     .join('\n');
 }
 
-const WORK_WORLD: CapabilitySource[] = [
-  { kind: 'cards', key: CATEGORY.work },
-  { kind: 'cards', key: CATEGORY.world },
-];
-
 export const CAPABILITIES: Capability[] = [
   {
     key: CAPABILITY.chat,
     name: '默认对话',
     icon: 'ai',
-    kind: 'chat',
     prompt: '',
     output: 'auto',
     sources: [],
-    chatPicker: true,
   },
   {
     key: CAPABILITY.polish,
     name: '润色',
     icon: 'edit',
-    kind: 'action',
+    editorAction: true,
     prompt: POLISH_PROMPT,
     output: 'text',
     sources: [],
@@ -81,16 +71,15 @@ export const CAPABILITIES: Capability[] = [
     key: CAPABILITY.summary,
     name: '生成摘要',
     icon: 'list',
-    kind: 'action',
+    editorAction: true,
     prompt: SUMMARY_PROMPT,
     output: 'text',
     sources: [{ kind: 'chapter', current: true }],
   },
   {
-    key: CAPABILITY.idea,
+    key: CAPABILITY.map_work,
     name: '导向',
     icon: 'idea',
-    kind: 'idea',
     prompt: STAGE1_WORK_PROMPT,
     output: 'auto',
     sources: [
@@ -99,10 +88,9 @@ export const CAPABILITIES: Capability[] = [
     ],
   },
   {
-    key: CAPABILITY.outline_overall,
+    key: CAPABILITY.map_outline,
     name: '总纲生成',
     icon: 'list',
-    kind: 'stage',
     prompt: STAGE2_WORK_PROMPT,
     output: 'auto',
     sources: [
@@ -112,45 +100,12 @@ export const CAPABILITIES: Capability[] = [
     ],
   },
   {
-    key: CATEGORY.character,
-    name: '人物生成',
-    icon: 'user',
-    kind: 'generator',
-    prompt: cardGenPrompt('你是人物设定助手，根据用户方向生成人物卡片。', '人物', CATEGORY.character),
+    key: CAPABILITY.card,
+    name: '卡片生成',
+    icon: 'ai',
+    prompt: '',
     output: 'auto',
-    sources: [{ kind: 'template', key: CATEGORY.character }, ...WORK_WORLD],
-    categoryKey: CATEGORY.character,
-    chatPicker: true,
-  },
-  {
-    key: CATEGORY.place,
-    name: '地点生成',
-    icon: 'map',
-    kind: 'generator',
-    prompt: cardGenPrompt('你是地点设定助手，根据用户方向生成地点卡片。', '地点', CATEGORY.place),
-    output: 'auto',
-    sources: [{ kind: 'template', key: CATEGORY.place }, ...WORK_WORLD],
-    categoryKey: CATEGORY.place,
-  },
-  {
-    key: CATEGORY.org,
-    name: '组织生成',
-    icon: 'landmark',
-    kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '组织', CATEGORY.org),
-    output: 'auto',
-    sources: [{ kind: 'template', key: CATEGORY.org }, ...WORK_WORLD],
-    categoryKey: CATEGORY.org,
-  },
-  {
-    key: CATEGORY.item,
-    name: '物品生成',
-    icon: 'sword',
-    kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '物品', CATEGORY.item),
-    output: 'auto',
-    sources: [{ kind: 'template', key: CATEGORY.item }],
-    categoryKey: CATEGORY.item,
+    sources: [],
   },
 ];
 
@@ -169,33 +124,15 @@ export function isKnownCapability(key: string | null | undefined): boolean {
 
 /** Editor AI bar actions (plain text one-shots). */
 export function listMenuCapabilities(): Capability[] {
-  return CAPABILITIES.filter(capability => capability.kind === 'action');
-}
-
-/** Card generator capabilities, for the category editor / "AI 生成". */
-export function listGeneratorCapabilities(): Capability[] {
-  return CAPABILITIES.filter(capability => capability.kind === 'generator');
+  return CAPABILITIES.filter(capability => capability.editorAction);
 }
 
 /**
- * Capabilities selectable inside an AI-Tab conversation (chat + generators +
- * idea). Excludes editor-only one-shots (polish / summary).
- */
-export function listChatCapabilities(): Capability[] {
-  return CAPABILITIES.filter(
-    capability =>
-      capability.kind === 'chat' ||
-      capability.kind === 'generator' ||
-      capability.kind === 'idea',
-  );
-}
-
-/**
- * Capabilities offered in the AI-Tab 能力/预设 picker. Each capability opts in
- * via `chatPicker` so the picker stays curated instead of listing everything.
+ * Capabilities offered in the AI-Tab 能力/预设 picker: only the default chat.
+ * Card generation is reached from a category's 「AI 生成」, not this picker.
  */
 export function listChatPickerCapabilities(): Capability[] {
-  return CAPABILITIES.filter(capability => capability.chatPicker);
+  return CAPABILITIES.filter(capability => capability.key === CAPABILITY.chat);
 }
 
 /**

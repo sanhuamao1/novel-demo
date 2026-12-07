@@ -29,11 +29,9 @@ import {
   getCategory,
   updateCategory,
 } from '../../db/repos/categories';
-import { listPresets } from '../../db/repos/presets';
 import { listByKind } from '../../db/repos/templates';
-import type { CategoryRow, CategoryView, MdTemplateRow, PresetRow } from '../../db/types';
+import type { CategoryRow, CategoryView, MdTemplateRow } from '../../db/types';
 import { iconFor } from '../../lib/categoryIcon';
-import { getCapability, listGeneratorCapabilities } from '../../lib/capabilities';
 import type { LoreStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -74,7 +72,6 @@ export function CategoryEditScreen() {
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
-  const [presets, setPresets] = useState<PresetRow[]>([]);
   const [cardCount, setCardCount] = useState(0);
   const [loading, setLoading] = useState(Boolean(categoryId));
   const [saving, setSaving] = useState(false);
@@ -88,13 +85,9 @@ export function CategoryEditScreen() {
   const [relOwn, setRelOwn] = useState(false);
   const [relDesc, setRelDesc] = useState(false);
   const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
-  const [cardGenCapability, setCardGenCapability] = useState<string | null>(null);
-  const [cardGenPresetId, setCardGenPresetId] = useState<string | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [templateSheetOpen, setTemplateSheetOpen] = useState(false);
-  const [generatorSheetOpen, setGeneratorSheetOpen] = useState(false);
-  const [generatorPresetSheetOpen, setGeneratorPresetSheetOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
@@ -105,7 +98,6 @@ export function CategoryEditScreen() {
     const db = await getDb();
     const templateRows = await listByKind(db, 'skeleton');
     setTemplates(templateRows);
-    setPresets(await listPresets(db, bookId));
 
     if (categoryId) {
       const cat = await getCategory(db, categoryId);
@@ -120,8 +112,6 @@ export function CategoryEditScreen() {
         setRelOwn(cat.rel_own === 1);
         setRelDesc(cat.rel_desc === 1);
         setCardTemplateId(cat.card_template_id);
-        setCardGenCapability(cat.card_gen_capability);
-        setCardGenPresetId(cat.card_gen_preset_id);
       }
       const counts = await countCardsByCategory(db, bookId);
       setCardCount(counts[categoryId] ?? 0);
@@ -158,40 +148,6 @@ export function CategoryEditScreen() {
       })),
   ];
 
-  const generatorCapabilities = useMemo(() => listGeneratorCapabilities(), []);
-
-  const generatorName = useMemo(() => {
-    if (!cardGenCapability) {
-      return '无（不启用 AI 生成）';
-    }
-    return getCapability(cardGenCapability)?.name ?? cardGenCapability;
-  }, [cardGenCapability]);
-
-  const generatorItems: ActionSheetItem[] = [
-    { label: '无（不启用 AI 生成）', onPress: () => setCardGenCapability(null) },
-    ...generatorCapabilities.map(item => ({
-      label: item.name,
-      onPress: () => setCardGenCapability(item.key),
-    })),
-  ];
-
-  const generatorPresetName = useMemo(() => {
-    if (!cardGenPresetId) {
-      return '无（用默认能力）';
-    }
-    return presets.find(preset => preset.id === cardGenPresetId)?.name ?? '无';
-  }, [cardGenPresetId, presets]);
-
-  const generatorPresetItems: ActionSheetItem[] = [
-    { label: '无（用默认能力）', onPress: () => setCardGenPresetId(null) },
-    // Presets are self-contained now (output auto), so any preset can be bound
-    // as a category's custom generator.
-    ...presets.map(preset => ({
-      label: preset.name,
-      onPress: () => setCardGenPresetId(preset.id),
-    })),
-  ];
-
   const handleSave = useCallback(async () => {
     const trimmed = name.trim();
     if (!trimmed) {
@@ -225,8 +181,6 @@ export function CategoryEditScreen() {
           rel_own: relationsOn && relOwn ? 1 : 0,
           rel_desc: relationsOn && relDesc ? 1 : 0,
           card_template_id: cardTemplateId,
-          card_gen_capability: isDocument ? null : cardGenCapability,
-          card_gen_preset_id: isDocument ? null : cardGenPresetId,
         });
       } else {
         await createCategory(db, {
@@ -235,8 +189,6 @@ export function CategoryEditScreen() {
           icon,
           view,
           templateId: cardTemplateId,
-          generatorCapability: isDocument ? null : cardGenCapability,
-          generatorPresetId: isDocument ? null : cardGenPresetId,
         });
       }
       navigation.goBack();
@@ -262,8 +214,6 @@ export function CategoryEditScreen() {
     relOwn,
     relDesc,
     cardTemplateId,
-    cardGenCapability,
-    cardGenPresetId,
     navigation,
     toast,
   ]);
@@ -408,24 +358,6 @@ export function CategoryEditScreen() {
             <Text style={styles.pickerChevron}>▾</Text>
           </Pressable>
         )}
-
-        {isDocument ? null : (
-          <>
-            <Text style={styles.label}>生成能力（分类页「AI 生成」用）</Text>
-            <Pressable onPress={() => setGeneratorSheetOpen(true)} style={styles.pickerRow}>
-              <Text style={styles.pickerValue}>{generatorName}</Text>
-              <Text style={styles.pickerChevron}>▾</Text>
-            </Pressable>
-
-            <Text style={styles.label}>生成预设（可选，覆盖默认能力）</Text>
-            <Pressable
-              onPress={() => setGeneratorPresetSheetOpen(true)}
-              style={styles.pickerRow}>
-              <Text style={styles.pickerValue}>{generatorPresetName}</Text>
-              <Text style={styles.pickerChevron}>▾</Text>
-            </Pressable>
-          </>
-        )}
       </ScrollView>
 
       <IconPicker
@@ -440,20 +372,6 @@ export function CategoryEditScreen() {
         title="卡片模板"
         items={templateItems}
         onClose={() => setTemplateSheetOpen(false)}
-      />
-
-      <ActionSheet
-        visible={generatorSheetOpen}
-        title="生成能力"
-        items={generatorItems}
-        onClose={() => setGeneratorSheetOpen(false)}
-      />
-
-      <ActionSheet
-        visible={generatorPresetSheetOpen}
-        title="生成预设"
-        items={generatorPresetItems}
-        onClose={() => setGeneratorPresetSheetOpen(false)}
       />
 
       <ConfirmDialog

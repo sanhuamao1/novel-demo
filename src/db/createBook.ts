@@ -1,9 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../lib/id';
-import {
-  CATEGORY_CAPABILITY_MAP,
-  PRESET_CATEGORIES,
-} from './presets';
+import { PRESET_CATEGORIES } from './presets';
 import { nextSort, now } from './sql';
 import { SETTING_CURRENT_BOOK } from './repos/settings';
 import { DEFAULT_CATEGORY_ICONS } from '../lib/categoryIcon';
@@ -13,12 +10,12 @@ import type { BookStatus } from './types';
 /**
  * Manual book creation in one transaction:
  *
- *   book → copy 10 preset categories (with key + card_template_id + default
- *   generator capability) → one empty document card per document category →
- *   set `currentBookId`.
+ *   book → copy 10 preset categories (with key + card_template_id) → one empty
+ *   document card per document category → set `currentBookId`.
  *
- * Capabilities are code constants, so no scene rows are written. If any step
- * fails the whole thing rolls back, so the shelf never sees a half-built book.
+ * Card generation is derived from a category's bound template at runtime, so no
+ * generator columns are written. If any step fails the whole thing rolls back,
+ * so the shelf never sees a half-built book.
  */
 export async function createBookWithPresets(
   db: DB,
@@ -53,14 +50,13 @@ export async function createBookWithPresets(
       const categoryId = makeId();
       categoryIdByKey.set(c.key, categoryId);
       const templateId = templateIdByKey.get(c.key) ?? null;
-      const generatorCapability = CATEGORY_CAPABILITY_MAP[c.key] ?? null;
       await tx.execute(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
             rel_forward, rel_both, rel_own, rel_desc, relations_text, graph_layout_json,
-            card_template_id, card_gen_capability, card_gen_preset_id, key,
+            card_template_id, key,
             sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', '{}', ?, ?, NULL, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', '{}', ?, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -73,7 +69,6 @@ export async function createBookWithPresets(
           c.relOwn,
           c.relDesc,
           templateId,
-          generatorCapability,
           c.key,
           i,
           ts,

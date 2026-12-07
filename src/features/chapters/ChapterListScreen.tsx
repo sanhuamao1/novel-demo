@@ -39,7 +39,6 @@ import {
   createItem,
   deleteItemCascade,
   listByCategory,
-  prefillTemplateForCategory,
   renameItemCascade,
 } from '../../db/repos/items';
 import type { CategoryRow, ChapterRow, ChapterStatus, LoreItemRow } from '../../db/types';
@@ -242,8 +241,7 @@ export function ChapterListScreen() {
       return;
     }
     const db = await getDb();
-    const skeleton = await prefillTemplateForCategory(db, volumeCategory.id);
-    await createItem(db, { bookId, categoryId: volumeCategory.id, content: skeleton });
+    await createItem(db, { bookId, categoryId: volumeCategory.id, content: '' });
     await load();
   }, [bookId, volumeCategory, load]);
 

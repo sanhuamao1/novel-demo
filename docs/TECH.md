@@ -69,7 +69,7 @@ src/
     presets.ts           预设分类 / 骨架定义 + PRESET_VERSION + 分类→能力映射
     prompts.ts           内置提示词文本（骨架正文、能力提示词、回复协议文案）
     seed.ts              冷启动播种骨架模板（按 key 幂等）
-    createBook.ts        建书事务（复制分类 / 文档卡 / 生成能力绑定）
+    createBook.ts        建书事务（复制分类 / 文档卡）
     sql.ts types.ts
     repos/               books chapters categories items templates relations versions
                          settings aiConfigs aiSessions aiMessages
@@ -138,7 +138,7 @@ src/
 ### 4.2 初始化与建书
 
 - `seed()`：按 `key` 幂等写入 10 份骨架模板（随机 id + 稳定 key）。
-- `createBookWithPresets()`（单事务）：写 `books` → 复制 10 个预设分类（含 `key` / `card_template_id` / `card_gen_capability`）→ 为每个 `document` 分类建一张空文档卡 → 写 `currentBookId`。
+- `createBookWithPresets()`（单事务）：写 `books` → 复制 10 个预设分类（含 `key` / `card_template_id`）→ 为每个 `document` 分类建一张空文档卡 → 写 `currentBookId`。
 - 能力是代码常量，建书不写任何能力 / 预设行；预设初始为空。
 
 ### 4.3 访问约定
@@ -285,18 +285,21 @@ type Capability = {
   key: string;
   name: string;
   icon: string;
-  kind: 'chat' | 'action' | 'generator' | 'idea';
   prompt: string;
   output: 'text' | 'cards' | 'auto';
   model?: SceneModelJson;
   sources: CapabilitySource[];
-  categoryKey?: string;
+  editorAction?: boolean; // 编辑器 AI 行（润色 / 摘要）
 };
 ```
 
-- 9 个能力是代码常量：`chat / polish / summary / idea / outline_overall / character / place / org / item`（见 `DATA.md` §4.4）。
-- 分类 key 单一来源：`lib/keys.ts` 的 `CATEGORY`（`lore_categories.key` / `md_templates.key`），由 `PRESET_CATEGORIES` / `CARD_MODULES` / `DEFAULT_CATEGORY_ICONS` 共同引用；内置非生成器能力 key 集中在 `CAPABILITY`（`chat / polish / summary / idea / outline_overall`），生成器能力直接复用 `CATEGORY` 同名 key。
-- 选择器：`listMenuCapabilities()`（action，进编辑器 AI 行）、`listGeneratorCapabilities()`（generator，分类生成）、`listChatPickerCapabilities()`（凭 `chatPicker` 开关，进 AI Tab 能力/预设选择器）。
+- 6 个能力是代码常量：`chat / polish / summary / card / map_work / map_outline`（见 `DATA.md` §4.4）。
+- 分类 key 单一来源：`lib/keys.ts` 的 `CATEGORY`（`lore_categories.key` / `md_templates.key`），由 `PRESET_CATEGORIES` / `CARD_MODULES` / `DEFAULT_CATEGORY_ICONS` 共同引用；能力 key 集中在 `CAPABILITY`。
+- 选择器：`listMenuCapabilities()`（`editorAction`，进编辑器 AI 行）、`listChatPickerCapabilities()`（仅默认对话 `chat`，进 AI Tab 能力/预设选择器）。
+- 卡片生成统一为 `card` 能力：分类「AI 生成」携带 `categoryId` + `mode`（`create` 添加 / `edit` 更新）调 `openSession`，由 `buildSetup` 的 card 分支按入口构造会话（同分类复用、不同分类新会话）：
+  - 卡片列表 `create`：模板 + `work` + `world`；`edit`：`work` + `world`（当前卡经 `itemId` 作 `@`，不带模板）。
+  - 单文档（恒 `edit`）：内容空 → 模板，非空 → 自身文档（互斥）；`work`/`world` 互斥（作品不带 work、世界观不带 world，其余两者都带）。
+- 新建卡片不再预填骨架（正文留空）；`card_template_id` 仅用于生成参考与「是否可生成」。
 - 导向能力不进常规会话：`STAGE_CAPABILITY_KEYS`（来自 `STAGES`）用于过滤常规模式的初始会话与历史列表，`SessionSwitcherSheet` 的 `excludeCapabilityKeys` 只保留常规会话。
 - 全局高级覆盖：`app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并 `prompt` / `model`；由 `db/repos/capabilityOverrides.ts` 读写。`model` 可含 `configId / model` 与高级参数 `temperature / top_p / thinking / reasoning_effort`，由共享 `components/ModelOverrideEditor`（模型选择 + 温度 / top_p 滑块 + 思考开关，各带覆盖开关）编辑；运行时经 `chooseModel` / `applySceneModelOverrides` 消费。
 
@@ -351,7 +354,7 @@ assembleSystem({ prompt, related, protocol }):
 - 按书自包含：`name / instruction / attachments_json / model_json`；保存时 `capability_key = 'chat'`（不绑定能力）。
 - `model_json` 可含 `configId / model` 与高级参数 `temperature / top_p / thinking / reasoning_effort`（由共享 `ModelOverrideEditor` 编辑，含滑块与覆盖开关）。
 - 入口：AI Tab「保存当前为预设」（把当前能力 prompt + 会话 instruction + 弹框提示词合并冻结为 `instruction`，并记录当前实际模型）、设置「预设与能力 → 预设」列表 / 编辑。
-- 分类可把某个预设设为自定义生成器（`card_gen_preset_id`，覆盖默认 `card_gen_capability`）。
+- 分类生成不再于分类行保存能力 / 预设；「AI 生成」直接按分类进入通用 `card` 能力（携带 `categoryId`），运行时由 `buildCardInstruction` 依分类名 / 模板 / 生成指引构造提示。
 
 ### 10.6 一次性动作
 

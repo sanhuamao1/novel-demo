@@ -37,6 +37,7 @@ import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { setMode } from '../../ai/aiTabModeStore';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { ParsedCard } from '../../lib/cards';
+import { CAPABILITY } from '../../lib/keys';
 import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
 import type { RootStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -79,7 +80,7 @@ export function BookIdeaScreen() {
     setConfigured(await isAiConfigured(db));
     let target = sessionIdParam ? await getSession(db, sessionIdParam) : null;
     if (!target) {
-      target = await openSession(null, { capabilityKey: 'idea' });
+      target = await openSession(null, { capabilityKey: CAPABILITY.map_work });
     }
     const [rows, cards] = await Promise.all([
       listMessages(db, target.id),

@@ -34,12 +34,12 @@ export type StageDef = {
 };
 
 export const STAGES: StageDef[] = [
-  { key: 'work', label: '作品卡', title: '生成作品卡和核心角色', capabilityKey: CAPABILITY.idea },
+  { key: 'work', label: '作品卡', title: '生成作品卡和核心角色', capabilityKey: CAPABILITY.map_work },
   {
     key: 'overall',
     label: '总纲',
     title: '生成总纲',
-    capabilityKey: CAPABILITY.outline_overall,
+    capabilityKey: CAPABILITY.map_outline,
     kickoff: '请根据作品卡与人物卡生成总纲。',
   },
   {

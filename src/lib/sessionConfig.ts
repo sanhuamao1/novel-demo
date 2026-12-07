@@ -9,6 +9,8 @@ export type SessionConfig = {
   instruction: string;
   /** Preset-level model override (merged over the capability default). */
   model?: SceneModelJson;
+  /** Card-generation target category id (only for the generic `card` capability). */
+  categoryId?: string;
 };
 
 export const EMPTY_SESSION_CONFIG: SessionConfig = {
@@ -35,6 +37,9 @@ export function parseSessionConfig(raw: string | null | undefined): SessionConfi
     : [];
   const instruction = typeof source.instruction === 'string' ? source.instruction : '';
   const out: SessionConfig = { attachments, instruction };
+  if (typeof source.categoryId === 'string' && source.categoryId) {
+    out.categoryId = source.categoryId;
+  }
   if (source.model && typeof source.model === 'object') {
     const model = parseSceneModel(JSON.stringify(source.model));
     if (!isEmptySceneModel(model)) {
@@ -49,6 +54,9 @@ export function serializeSessionConfig(config: SessionConfig): string {
     attachments: parseContentRefs(serializeContentRefs(config.attachments)),
     instruction: config.instruction,
   };
+  if (config.categoryId) {
+    out.categoryId = config.categoryId;
+  }
   if (config.model && !isEmptySceneModel(config.model)) {
     out.model = JSON.parse(serializeSceneModel(config.model));
   }

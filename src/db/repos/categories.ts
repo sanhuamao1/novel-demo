@@ -14,8 +14,6 @@ export type CategoryPatch = Partial<{
   rel_own: number;
   rel_desc: number;
   card_template_id: string | null;
-  card_gen_capability: string | null;
-  card_gen_preset_id: string | null;
 }>;
 
 const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
@@ -28,8 +26,6 @@ const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
   rel_own: 'rel_own',
   rel_desc: 'rel_desc',
   card_template_id: 'card_template_id',
-  card_gen_capability: 'card_gen_capability',
-  card_gen_preset_id: 'card_gen_preset_id',
 };
 
 /** Settings-grid categories only (`placement='lore'`), fixed sort order. */
@@ -104,8 +100,6 @@ export async function createCategory(
     icon?: string;
     view: CategoryView;
     templateId?: string | null;
-    generatorCapability?: string | null;
-    generatorPresetId?: string | null;
   },
 ): Promise<CategoryRow> {
   const id = makeId();
@@ -113,8 +107,6 @@ export async function createCategory(
   const name = input.name.trim() || '新分类';
   const icon = input.icon ?? '';
   const templateId = input.templateId ?? null;
-  const generatorCapability = input.generatorCapability ?? null;
-  const generatorPresetId = input.generatorPresetId ?? null;
   const sort = await nextSort(db, 'lore_categories', 'book_id = ?', [input.bookId]);
 
   const initialContent = templateId
@@ -130,9 +122,9 @@ export async function createCategory(
       `INSERT INTO lore_categories
          (id, book_id, name, icon, placement, view, enable_relation,
           rel_forward, rel_both, rel_own, rel_desc, relations_text, graph_layout_json,
-          card_template_id, card_gen_capability, card_gen_preset_id, key,
+          card_template_id, key,
           sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, 0, '', '{}', ?, ?, ?, NULL, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, 0, '', '{}', ?, NULL, ?, ?, ?)`,
       [
         id,
         input.bookId,
@@ -140,8 +132,6 @@ export async function createCategory(
         icon,
         input.view,
         templateId,
-        generatorCapability,
-        generatorPresetId,
         sort,
         ts,
         ts,
@@ -172,8 +162,6 @@ export async function createCategory(
     relations_text: '',
     graph_layout_json: '{}',
     card_template_id: templateId,
-    card_gen_capability: generatorCapability,
-    card_gen_preset_id: generatorPresetId,
     key: null,
     sort,
     created_at: ts,

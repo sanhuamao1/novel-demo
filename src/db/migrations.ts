@@ -436,6 +436,14 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE ai_sessions ADD COLUMN baseline_at INTEGER NOT NULL DEFAULT 0');
   },
+  // v19: drop the per-category generator binding. Card generation is now a
+  // single generic capability parametrised by the category's bound template, so
+  // these two columns are no longer read. A PRESET_VERSION bump wipes/re-seeds
+  // business data after this DDL runs.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE lore_categories DROP COLUMN card_gen_capability');
+    await db.execute('ALTER TABLE lore_categories DROP COLUMN card_gen_preset_id');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -448,4 +456,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = migrations.length;

@@ -67,6 +67,7 @@ import { modelContextWindow } from '../../lib/modelLimits';
 import { estimateTokens } from '../../lib/tokenEstimate';
 import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
+import { CAPABILITY } from '../../lib/keys';
 import {
   listContentRefCandidates,
   refKey,
@@ -327,9 +328,17 @@ export function AiTabScreen() {
     setStageProgress(null);
     const presetId = route.params?.presetId ?? null;
     const capabilityKey = route.params?.capabilityKey ?? null;
+    const categoryId = route.params?.categoryId ?? null;
+    const cardMode = route.params?.mode ?? 'edit';
     const itemId = paramsRef.current?.itemId ?? null;
     let target: AiSessionRow;
-    if (presetId || capabilityKey) {
+    if (categoryId) {
+      target = await openSession(bookId, {
+        capabilityKey: CAPABILITY.card,
+        categoryId,
+        mode: cardMode,
+      });
+    } else if (presetId || capabilityKey) {
       target = await openSession(bookId, {
         capabilityKey: capabilityKey ?? undefined,
         presetId,
@@ -379,14 +388,25 @@ export function AiTabScreen() {
     await loadMeta();
     setLoading(false);
     stickToBottomRef.current = true;
-    if (presetId || capabilityKey || itemId) {
+    if (presetId || capabilityKey || itemId || categoryId) {
       navigation.setParams({
         presetId: undefined,
         capabilityKey: undefined,
         itemId: undefined,
+        categoryId: undefined,
+        mode: undefined,
       });
     }
-  }, [bookId, loadMeta, enterStage, route.params?.presetId, route.params?.capabilityKey, navigation]);
+  }, [
+    bookId,
+    loadMeta,
+    enterStage,
+    route.params?.presetId,
+    route.params?.capabilityKey,
+    route.params?.categoryId,
+    route.params?.mode,
+    navigation,
+  ]);
 
   useFocusEffect(
     useCallback(() => {

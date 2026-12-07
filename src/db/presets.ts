@@ -61,17 +61,9 @@ export function getPresetCategory(key: string): PresetCategory | null {
   return PRESET_CATEGORY_BY_KEY.get(key) ?? null;
 }
 
-/** Which category key gets which default generator capability. */
-export const CATEGORY_CAPABILITY_MAP: Record<string, string> = {
-  [CATEGORY.character]: CATEGORY.character,
-  [CATEGORY.place]: CATEGORY.place,
-  [CATEGORY.org]: CATEGORY.org,
-  [CATEGORY.item]: CATEGORY.item,
-};
-
 /**
  * Bump whenever the preset data (categories / skeletons) or the row shapes they
  * rely on change — including any edit to `db/prompts.ts`. On mismatch the app
  * wipes user data and re-seeds (AI configs / API keys are kept).
  */
-export const PRESET_VERSION = 42;
+export const PRESET_VERSION = 43;

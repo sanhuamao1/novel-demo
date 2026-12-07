@@ -32,7 +32,7 @@ describe('stage wiring', () => {
     expect(STAGES[0].kickoff).toBeUndefined();
     expect(stageEnabled(STAGES[0])).toBe(true);
     expect(STAGES[1].key).toBe('overall');
-    expect(STAGES[1].capabilityKey).toBe('outline_overall');
+    expect(STAGES[1].capabilityKey).toBe('map_outline');
     expect(STAGES[1].kickoff).toBeTruthy();
   });
 

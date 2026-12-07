@@ -22,17 +22,17 @@ function makeDb(handler: Handler): { db: DB; calls: { sql: string; params: unkno
 describe('findLatestByCapability', () => {
   it('scopes by book + capability and orders by recency', async () => {
     const { db, calls } = makeDb(() => [
-      { id: 's1', book_id: 'b1', capability_key: 'outline_overall', turn_count: 1 },
+      { id: 's1', book_id: 'b1', capability_key: 'map_outline', turn_count: 1 },
     ]);
-    const row = await findLatestByCapability(db, 'b1', 'outline_overall');
+    const row = await findLatestByCapability(db, 'b1', 'map_outline');
     expect(row?.id).toBe('s1');
     expect(calls[0].sql).toContain('capability_key = ?');
-    expect(calls[0].params).toEqual(['b1', 'outline_overall']);
+    expect(calls[0].params).toEqual(['b1', 'map_outline']);
   });
 
   it('returns null when there is no matching session', async () => {
     const { db } = makeDb(() => []);
-    expect(await findLatestByCapability(db, 'b1', 'outline_overall')).toBeNull();
+    expect(await findLatestByCapability(db, 'b1', 'map_outline')).toBeNull();
   });
 });
 

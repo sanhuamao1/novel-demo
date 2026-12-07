@@ -26,7 +26,7 @@
 | `md_templates` | 骨架模板（内置带 `key`） | — |
 | `ai_configs` | AI 厂商与模型配置 | — |
 | `presets` | 按书保存的会话预设 | `book_id → books` |
-| `lore_categories` | 分类（设定 / 大纲） | `book_id → books`、`card_template_id → md_templates`、`card_gen_preset_id → presets` |
+| `lore_categories` | 分类（设定 / 大纲） | `book_id → books`、`card_template_id → md_templates` |
 | `lore_items` | 卡片（标题 + Markdown 正文） | `book_id → books`、`category_id → lore_categories` |
 | `ai_sessions` | AI 会话 | `book_id → books`、`preset_id → presets`、`ai_config_id → ai_configs` |
 | `ai_messages` | 会话消息 | `session_id → ai_sessions` |
@@ -144,9 +144,7 @@
 | `rel_desc` | INTEGER | 关系是否带描述（归属恒无描述） | 写 |
 | `relations_text` | TEXT | 一行一条关系文本（见 §4） | 写 |
 | `graph_layout_json` | TEXT | 关系图节点坐标（见 §4） | 写 |
-| `card_template_id` | TEXT? FK | 新建卡片的预填骨架 | 写 |
-| `card_gen_capability` | TEXT? | 本分类默认的卡片生成能力 key（如 `character`）；`NULL` = 未配置 | 写 |
-| `card_gen_preset_id` | TEXT? FK | 可选的生成器预设（`presets.id`）；`NULL` = 用默认能力 | 写 |
+| `card_template_id` | TEXT? FK | 该分类的骨架；**作为「可 AI 生成」的依据**（有模板即可按分类生成），并在单文档内容为空时作为生成参考 | 写 |
 | `key` | TEXT? | 内置分类的稳定 key（如 `outline_volume`）；自定义为 `NULL` | 只读 |
 | `sort` | REAL | 顺序 | 写 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
@@ -348,7 +346,7 @@ type TextReply = { type: 'text'; content: string };
 
 - 图标键由 `components/CategoryIcon` 绘制（空则回退 `file`）；来源 `lib/categoryIcon.ts`。
 - `document` 型（作品 / 世界观 / 总纲）建书时各自动创建唯一一张**空文档卡**（「作品」标题=书名，其余=分类名，正文留空）。
-- 预设分类可改名称 / 图标 / 关系 / 卡片预填骨架 / 生成能力 / 生成预设；不可改 `placement` / `view`，不可删。
+- 预设分类可改名称 / 图标 / 关系 / 卡片预填骨架；不可改 `placement` / `view`，不可删。自定义分类可绑定自定义模板，绑了模板即可用「AI 生成」。
 - 大纲 Tab 收集 `placement='outline'` 的全部分类（总纲 / 篇纲 / 章纲 / 事件），用一排胶囊切换。
 - 篇纲分类（`key='outline_volume'`）同时是章节页「篇」的来源：每个篇纲卡片 = 一个章节文件夹，章节用 `chapters.volume_id` 归属。
 
@@ -373,21 +371,21 @@ type TextReply = { type: 'text'; content: string };
 
 ### 4.4 能力清单（代码常量，`lib/capabilities.ts`）
 
-| key | 名称 | kind | output | 默认 sources |
+| key | 名称 | 标记 | output | 默认 sources |
 |---|---|---|---|---|
-| `chat` | 默认对话 | chat | auto | 无 |
-| `polish` | 润色 | action | text | 无（用选区） |
-| `summary` | 生成摘要 | action | text | `chapter:current` |
-| `idea` | 导向 | idea | auto | `template:work` + `template:character` |
-| `outline_overall` | 总纲生成 | stage | auto | `template:outline_overall` + `cards:work` + `cards:character`（全部人物卡） |
-| `character` | 人物生成 | generator | auto | `template:character` + `cards:work` + `cards:world` |
-| `place` | 地点生成 | generator | auto | `template:place` + work + world |
-| `org` | 组织生成 | generator | auto | `template:org` + work + world |
-| `item` | 物品生成 | generator | auto | `template:item` |
+| `chat` | 默认对话 | — | auto | 无 |
+| `polish` | 润色 | editorAction | text | 无（用选区） |
+| `summary` | 生成摘要 | editorAction | text | `chapter:current` |
+| `map_work` | 导向 | — | auto | `template:work` + `template:character` |
+| `map_outline` | 总纲生成 | — | auto | `template:outline_overall` + `cards:work` + `cards:character`（全部人物卡） |
+| `card` | 卡片生成 | — | auto | 运行时按入口 + 分类动态构造（见下） |
 
-- `kind`：`chat` 默认对话、`action` 章节内一次性动作（润色 / 摘要）、`generator` 卡片生成、`idea` 导向分阶段创作、`stage` 导向阶段专用（按阶段绑定，不进 AI Tab 能力选择器）。
+- 标记：`editorAction` 章节内一次性动作（润色 / 摘要，进编辑器 AI 行）。`map_work` / `map_outline` 由「导向」分阶段流程绑定（`STAGES`），不进 AI Tab 能力/预设选择器；后者只列默认对话 `chat`。
+- `card`：单一通用生成能力，不再为每个分类各建一个。由「AI 生成」携带分类 id 进入，运行时按分类名 + 模板/自身 + 生成指引构造（`buildCardInstruction`）。分类无 `card_template_id` 时不提供生成入口。自动附带的附件按入口语义区分：
+  - **卡片列表 · 添加**（`mode=create`）：模板 + 作品 + 世界观。
+  - **卡片列表 · 更新**（`mode=edit`）：作品 + 世界观（不带模板；当前卡经 `itemId` 作 `@`）。
+  - **单文档 · 更新**：内容为空 → 模板；非空 → 该文档自身（互斥）。work/world 互斥附带：作品不带 work、世界观不带 world，其余两者都带。单文档无独立「添加」入口（建书即固定一张卡）。
 - `output`：`text` 纯文本；`cards` 强制卡片 JSON；`auto` 按需在 text / question / cards 间路由。
-- 生成能力带 `categoryKey`（`character` / `place` / `org` / `item`），用于分类默认生成能力。
 - 内置能力的提示词 / 模型可被 `app_settings.capabilityOverrides` 全局覆盖（见 §2 `app_settings`）。
 
 ---
@@ -401,7 +399,7 @@ type TextReply = { type: 'text'; content: string };
 | 步骤 | 表 | 写入内容 |
 |---|---|---|
 | 1 | `books` | 1 行：书名 + 状态（默认 `writing`） |
-| 2 | `lore_categories` | 复制 **10 个预设分类**（见 §4.2），各带默认图标、`key`、`card_template_id`（= 同名骨架）与 `card_gen_capability` |
+| 2 | `lore_categories` | 复制 **10 个预设分类**（见 §4.2），各带默认图标、`key`、`card_template_id`（= 同名骨架） |
 | 3 | `lore_items` | 每个 `document` 型分类各 1 行**空文档卡**（作品 / 世界观 / 总纲） |
 | 4 | `app_settings` | `currentBookId = 新书 id` |
 

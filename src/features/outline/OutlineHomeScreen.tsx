@@ -19,7 +19,6 @@ import {
   deleteItemCascade,
   duplicateItem,
   listByCategory,
-  prefillTemplateForCategory,
   renameItemCascade,
 } from '../../db/repos/items';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
@@ -129,8 +128,7 @@ export function OutlineHomeScreen() {
       return;
     }
     const db = await getDb();
-    const skeleton = await prefillTemplateForCategory(db, activeCategoryId);
-    const item = await createItem(db, { bookId, categoryId: activeCategoryId, content: skeleton });
+    const item = await createItem(db, { bookId, categoryId: activeCategoryId, content: '' });
     navigation.navigate('ItemEdit', {
       itemId: item.id,
       categoryId: activeCategoryId,

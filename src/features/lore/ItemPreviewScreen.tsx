@@ -25,7 +25,6 @@ import {
   getItem,
   listByCategory,
   listItemTitles,
-  prefillTemplateForCategory,
 } from '../../db/repos/items';
 import { getRelationsText } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
@@ -167,11 +166,10 @@ export function ItemPreviewScreen() {
     }
     try {
       const db = await getDb();
-      const skeleton = await prefillTemplateForCategory(db, category.id);
       const created = await createItem(db, {
         bookId: category.book_id ?? '',
         categoryId: category.id,
-        content: skeleton,
+        content: '',
       });
       navigation.navigate('ItemEdit', {
         itemId: created.id,
@@ -184,14 +182,14 @@ export function ItemPreviewScreen() {
   }, [category, navigation]);
 
   const handleOpenAi = useCallback(() => {
-    // Always tag the card currently on screen so the AI tab opens with it as an
-    // `@` association (deduped there). Capability/preset only for categories that
-    // have a generator configured (outline / chapters have none yet).
+    // Tag the card currently on screen so the AI tab opens with it as an `@`
+    // association (deduped there). Card generation only when the category is
+    // bound to a template (the generic capability parametrises by category).
     const cat = category;
     const target = {
       itemId: item?.id,
-      capabilityKey: cat?.card_gen_capability ?? undefined,
-      presetId: cat?.card_gen_preset_id ?? undefined,
+      categoryId: cat?.id && cat.card_template_id ? cat.id : undefined,
+      mode: 'edit' as const,
     };
     navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai', target);
   }, [category, item?.id, navigation]);

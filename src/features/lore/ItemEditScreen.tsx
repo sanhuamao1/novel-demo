@@ -255,20 +255,25 @@ export function ItemEditScreen() {
       });
   }, [clearTimer, enqueueSave, navigation]);
 
-  /** Jump to the AI Tab with this category's generator capability preselected. */
+  /** Jump to the AI Tab. Single-document self is handled in buildSetup, so only
+   * card-list edits pass their itemId (as the current @ association). */
   const handleOpenAi = useCallback(() => {
     clearTimer();
     enqueueSave()
       .catch(error => console.log('[Moxia] save before AI failed', error))
       .finally(() => {
         const cat = categoryRef.current;
-        const target =
-          cat && (cat.card_gen_capability || cat.card_gen_preset_id)
-            ? {
-                capabilityKey: cat.card_gen_capability ?? undefined,
-                presetId: cat.card_gen_preset_id ?? undefined,
-              }
-            : undefined;
+        if (!cat?.id || !cat.card_template_id) {
+          navigation
+            .getParent<BottomTabNavigationProp<TabParamList>>()
+            ?.navigate('Ai', {});
+          return;
+        }
+        const target = {
+          categoryId: cat.id,
+          mode: 'edit' as const,
+          ...(cat.view === 'document' ? {} : { itemId: itemRef.current?.id }),
+        };
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
           ?.navigate('Ai', target);

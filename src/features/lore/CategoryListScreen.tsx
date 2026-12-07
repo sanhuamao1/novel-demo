@@ -51,7 +51,6 @@ import {
   deleteItemCascade,
   duplicateItem,
   listByCategory,
-  prefillTemplateForCategory,
   renameItemCascade,
   setPinned,
 } from '../../db/repos/items';
@@ -99,8 +98,7 @@ export function CategoryListScreen() {
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorTarget, setGeneratorTarget] = useState<{
-    capabilityKey?: string;
-    presetId?: string;
+    categoryId: string;
   } | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -236,14 +234,9 @@ export function CategoryListScreen() {
     if (bookId) {
       setCounts(await countCardsByCategory(db, bookId));
     }
-    if (cat?.card_gen_capability || cat?.card_gen_preset_id) {
-      setGeneratorTarget({
-        capabilityKey: cat.card_gen_capability ?? undefined,
-        presetId: cat.card_gen_preset_id ?? undefined,
-      });
-    } else {
-      setGeneratorTarget(null);
-    }
+    // Card generation is available whenever the category is bound to a template
+    // (preset or custom); the single `card` capability parametrises by category.
+    setGeneratorTarget(cat && cat.card_template_id ? { categoryId: cat.id } : null);
     if (cat && cat.view === 'card' && resolvedId) {
       setItems(await listByCategory(db, resolvedId));
     } else {
@@ -339,8 +332,7 @@ export function CategoryListScreen() {
       return;
     }
     const db = await getDb();
-    const skeleton = await prefillTemplateForCategory(db, activeCategoryId);
-    const item = await createItem(db, { bookId, categoryId: activeCategoryId, content: skeleton });
+    const item = await createItem(db, { bookId, categoryId: activeCategoryId, content: '' });
     navigation.navigate('ItemEdit', { itemId: item.id, categoryId: activeCategoryId, isNew: true });
   }, [bookId, activeCategoryId, navigation]);
 
@@ -531,7 +523,7 @@ export function CategoryListScreen() {
     },
     {
       key: 'ai',
-      label: generatorTarget ? 'AI 生成' : 'AI 生成（未配置能力）',
+      label: generatorTarget ? 'AI 生成' : 'AI 生成（未绑定模板）',
       disabled: !generatorTarget,
       onPress: () => {
         if (!generatorTarget) {
@@ -539,7 +531,7 @@ export function CategoryListScreen() {
         }
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', generatorTarget);
+          ?.navigate('Ai', { ...generatorTarget, mode: 'create' });
       },
     },
   ];

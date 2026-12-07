@@ -19,6 +19,8 @@ import {
   touch,
 } from '../db/repos/aiSessions';
 import { getPreset } from '../db/repos/presets';
+import { getCategory } from '../db/repos/categories';
+import { getDocumentItem } from '../db/repos/items';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getLastUsedModel } from '../db/repos/settings';
 import type { AiConfigRow, AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
@@ -28,7 +30,13 @@ import {
   serializeExtra,
   type ExtraBody,
 } from '../lib/aiProviders';
-import { applyCapabilityOverride, getCapability, type Capability } from '../lib/capabilities';
+import {
+  applyCapabilityOverride,
+  buildCardInstruction,
+  getCapability,
+  type Capability,
+} from '../lib/capabilities';
+import { CAPABILITY, CATEGORY } from '../lib/keys';
 import {
   parseContentRefs,
   resolveContentRefs,
@@ -164,6 +172,7 @@ type SessionSetup = {
   capabilityKey: string;
   presetId: string | null;
   configJson: string;
+  categoryId: string | null;
 };
 
 /** Build the initial capability/attachments/config for a session. */
@@ -172,11 +181,9 @@ async function buildSetup(
   bookId: string | null,
   capabilityKey: string,
   preset: PresetRow | null,
+  categoryId?: string,
+  mode: CardGenMode = 'edit',
 ): Promise<SessionSetup> {
-  const capability = getCapability(capabilityKey) ?? getCapability('chat');
-  if (!capability) {
-    throw new Error('未知能力');
-  }
   if (preset) {
     const config: SessionConfig = {
       attachments: parseContentRefs(preset.attachments_json),
@@ -190,7 +197,65 @@ async function buildSetup(
       capabilityKey: preset.capability_key,
       presetId: preset.id,
       configJson: serializeSessionConfig(config),
+      categoryId: null,
     };
+  }
+
+  // Generic card generation: build the instruction / attachments for the
+  // target category at setup time (works for preset and custom categories).
+  if (capabilityKey === CAPABILITY.card && categoryId) {
+    const category = await getCategory(db, categoryId);
+    if (category) {
+      const isDocument = category.view === 'document';
+      const instruction = buildCardInstruction(category.name, category.key, isDocument);
+      const attachments: ContentRef[] = [];
+
+      if (isDocument) {
+        // 单文档恒为「更新」：内容为空时给模板结构，非空时给自身正文（互斥）。
+        // 互斥地附加 work/world：作品不带 work、世界观不带 world，其余两者都带。
+        const doc = await getDocumentItem(db, category.id);
+        const hasContent = !!doc && doc.content_md.trim().length > 0;
+        if (hasContent && doc) {
+          attachments.push({ kind: 'card', id: doc.id });
+        } else if (category.card_template_id) {
+          attachments.push({ kind: 'template', id: category.card_template_id });
+        }
+        const contextKeys = [CATEGORY.work, CATEGORY.world].filter(
+          key => key !== category.key,
+        );
+        attachments.push(
+          ...(await resolveSources(
+            db,
+            bookId,
+            contextKeys.map(key => ({ kind: 'cards' as const, key })),
+          )),
+        );
+      } else {
+        // 卡片列表：添加带模板结构，更新不带模板（当前卡经 itemId 作 @）。
+        if (mode === 'create' && category.card_template_id) {
+          attachments.push({ kind: 'template', id: category.card_template_id });
+        }
+        attachments.push(
+          ...(await resolveSources(db, bookId, [
+            { kind: 'cards', key: CATEGORY.work },
+            { kind: 'cards', key: CATEGORY.world },
+          ])),
+        );
+      }
+
+      const config: SessionConfig = { attachments, instruction, categoryId };
+      return {
+        capabilityKey: CAPABILITY.card,
+        presetId: null,
+        configJson: serializeSessionConfig(config),
+        categoryId,
+      };
+    }
+  }
+
+  const capability = getCapability(capabilityKey) ?? getCapability('chat');
+  if (!capability) {
+    throw new Error('未知能力');
   }
   const attachments = await resolveSources(db, bookId, capability.sources);
   const config: SessionConfig = {
@@ -204,18 +269,25 @@ async function buildSetup(
     capabilityKey: capability.key,
     presetId: null,
     configJson: serializeSessionConfig(config),
+    categoryId: null,
   };
 }
+
+/** Card-generation entry semantics: 添加 (create) vs 更新 (edit). */
+export type CardGenMode = 'create' | 'edit';
 
 export type OpenSessionOptions = {
   capabilityKey?: string;
   presetId?: string | null;
+  categoryId?: string;
+  mode?: CardGenMode;
 };
 
 /**
- * Open a session bound to a capability/preset, reusing the book's empty session
- * when possible. When reusing an empty session whose binding differs, the
- * binding/config is updated in place (only before the first turn).
+ * Open a session bound to a capability/preset/category, reusing the book's empty
+ * session when possible. Reuse only happens when the binding (capability, preset
+ * and — for card generation — category) matches; otherwise a new session is
+ * created (different category ⇒ different session).
  */
 export async function openSession(
   bookId: string | null,
@@ -226,25 +298,37 @@ export async function openSession(
   const preset = desiredPresetId ? await getPreset(db, desiredPresetId) : null;
   const capabilityKey = preset
     ? preset.capability_key
-    : options.capabilityKey ?? 'chat';
+    : options.capabilityKey ?? CAPABILITY.chat;
 
-  const setup = await buildSetup(db, bookId, capabilityKey, preset);
+  const setup = await buildSetup(db, bookId, capabilityKey, preset, options.categoryId, options.mode);
 
   const empty = await findEmpty(db, bookId);
   if (empty && !(await hasMessages(db, empty.id))) {
+    const emptyCategoryId = parseSessionConfig(empty.config_json).categoryId ?? null;
     const same =
       empty.capability_key === setup.capabilityKey &&
-      (empty.preset_id ?? null) === setup.presetId;
-    if (!same) {
-      await setSetup(db, empty.id, setup);
-      return {
-        ...empty,
-        capability_key: setup.capabilityKey,
-        preset_id: setup.presetId,
-        config_json: setup.configJson,
-      };
+      (empty.preset_id ?? null) === setup.presetId &&
+      emptyCategoryId === setup.categoryId;
+    if (same) {
+      return empty;
     }
-    return empty;
+    // Different binding: a card session (or a mismatched category) starts fresh
+    // instead of mutating another category's empty conversation in place.
+    if (setup.categoryId !== null || emptyCategoryId !== null) {
+      return createSession(db, {
+        bookId,
+        capabilityKey: setup.capabilityKey,
+        presetId: setup.presetId,
+        configJson: setup.configJson,
+      });
+    }
+    await setSetup(db, empty.id, setup);
+    return {
+      ...empty,
+      capability_key: setup.capabilityKey,
+      preset_id: setup.presetId,
+      config_json: setup.configJson,
+    };
   }
 
   return createSession(db, {

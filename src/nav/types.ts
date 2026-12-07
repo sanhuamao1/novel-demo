@@ -23,7 +23,13 @@ export type TabParamList = {
   Chapters: undefined;
   Outline: undefined;
   Lore: undefined;
-  Ai: { capabilityKey?: string; presetId?: string; itemId?: string } | undefined;
+  Ai: {
+    capabilityKey?: string;
+    presetId?: string;
+    itemId?: string;
+    categoryId?: string;
+    mode?: 'create' | 'edit';
+  } | undefined;
   Settings: undefined;
 };
 
