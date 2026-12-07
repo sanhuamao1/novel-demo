@@ -9,6 +9,7 @@ import {
 import {
   createSession,
   findEmpty,
+  findLatestByCapability,
   getSession,
   hasMessages,
   setSetup,
@@ -246,6 +247,33 @@ export async function openSession(
     return empty;
   }
 
+  return createSession(db, {
+    bookId,
+    capabilityKey: setup.capabilityKey,
+    presetId: setup.presetId,
+    configJson: setup.configJson,
+  });
+}
+
+/**
+ * Open a 导向 stage's session: reuse that capability's most recent session in
+ * the book, or create a fresh one when none exists (or `forceNew` is set). This
+ * keeps each stage bound to its own capability conversation, instead of every
+ * stage racing over the book's single empty session.
+ */
+export async function openStageSession(
+  db: DB,
+  bookId: string,
+  capabilityKey: string,
+  options: { forceNew?: boolean } = {},
+): Promise<AiSessionRow> {
+  if (!options.forceNew) {
+    const existing = await findLatestByCapability(db, bookId, capabilityKey);
+    if (existing) {
+      return existing;
+    }
+  }
+  const setup = await buildSetup(db, bookId, capabilityKey, null);
   return createSession(db, {
     bookId,
     capabilityKey: setup.capabilityKey,

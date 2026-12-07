@@ -35,6 +35,10 @@ type Props = {
   /** `null` = global scope (book-idea history). */
   bookId: string | null;
   scope?: 'book' | 'global';
+  /** Only list sessions bound to this capability (导向 stage mode). */
+  capabilityKey?: string;
+  /** Hide sessions bound to these capabilities (e.g. 导向 stages in 常规). */
+  excludeCapabilityKeys?: string[];
   /** preset id → name (for custom preset labels). */
   presetNames?: Map<string, string>;
   activeSessionId: string | null;
@@ -67,6 +71,8 @@ export function SessionSwitcherSheet({
   visible,
   bookId,
   scope = 'book',
+  capabilityKey,
+  excludeCapabilityKeys,
   presetNames,
   activeSessionId,
   onSelect,
@@ -109,8 +115,14 @@ export function SessionSwitcherSheet({
       return;
     }
     const db = await getDb();
-    setSessions(await listSessions(db, bookId));
-  }, [bookId, scope]);
+    const all = await listSessions(db, bookId);
+    let next = capabilityKey ? all.filter(s => s.capability_key === capabilityKey) : all;
+    if (excludeCapabilityKeys && excludeCapabilityKeys.length > 0) {
+      const excluded = new Set(excludeCapabilityKeys);
+      next = next.filter(s => !excluded.has(s.capability_key));
+    }
+    setSessions(next);
+  }, [bookId, scope, capabilityKey, excludeCapabilityKeys]);
 
   useEffect(() => {
     if (!visible) {

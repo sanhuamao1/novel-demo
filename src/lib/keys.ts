@@ -1,0 +1,30 @@
+/**
+ * Single source of truth for the stable keys used across the app.
+ *
+ * `CATEGORY` = `lore_categories.key` / `md_templates.key` (preset categories +
+ * skeletons). `CAPABILITY` = `ai_sessions.capability_key` for the built-in
+ * non-generator capabilities; generator capabilities reuse `CATEGORY` keys.
+ *
+ * Intentionally dependency-free so `db/presets.ts`, `db/prompts.ts` and
+ * `lib/categoryIcon.ts` can all reference it without creating import cycles.
+ */
+export const CATEGORY = {
+  work: 'work',
+  character: 'character',
+  place: 'place',
+  org: 'org',
+  item: 'item',
+  world: 'world',
+  outline_overall: 'outline_overall',
+  outline_volume: 'outline_volume',
+  outline_chapter: 'outline_chapter',
+  event: 'event',
+} as const;
+
+export const CAPABILITY = {
+  chat: 'chat',
+  polish: 'polish',
+  summary: 'summary',
+  idea: 'idea',
+  outline_overall: 'outline_overall',
+} as const;

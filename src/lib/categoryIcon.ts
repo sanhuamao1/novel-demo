@@ -1,20 +1,22 @@
 
+import { CATEGORY } from './keys';
+
 
 /**
  * Fallback icon key per preset category, keyed by category key. Keys map to
  * the line icons rendered by `components/CategoryIcon` (no emoji).
  */
 export const DEFAULT_CATEGORY_ICONS: Record<string, string> = {
-  work: 'book',
-  character: 'user',
-  place: 'map',
-  org: 'landmark',
-  item: 'sword',
-  world: 'globe',
-  outline_overall: 'list',
-  outline_volume: 'tree',
-  outline_chapter: 'file',
-  event: 'zap',
+  [CATEGORY.work]: 'book',
+  [CATEGORY.character]: 'user',
+  [CATEGORY.place]: 'map',
+  [CATEGORY.org]: 'landmark',
+  [CATEGORY.item]: 'sword',
+  [CATEGORY.world]: 'globe',
+  [CATEGORY.outline_overall]: 'list',
+  [CATEGORY.outline_volume]: 'tree',
+  [CATEGORY.outline_chapter]: 'file',
+  [CATEGORY.event]: 'zap',
 };
 
 /** Palette of icon keys offered by the icon picker in the category editor. */

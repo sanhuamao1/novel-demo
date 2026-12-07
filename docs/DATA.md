@@ -181,6 +181,7 @@
 | `unread` | INTEGER | 未读红点 | 写 |
 | `draft` | TEXT | 输入草稿 | 写 |
 | `turn_count` | INTEGER | 轮数（>0 即已开始） | 派生 |
+| `baseline_at` | INTEGER | 首次生成内容的时间（0 = 未生成）；用于导向阶段的上游变更检测 | 派生 |
 | `last_message_at` | INTEGER? | 最后消息时间 | 派生 |
 | `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
 
@@ -238,7 +239,7 @@ type ContentRef =
 // 能力在代码里描述的默认关联，建会话 / 存预设时解析为 ContentRef[]
 type CapabilitySource =
   | { kind: 'template'; key: string }   // template.key → 模板 id
-  | { kind: 'bookDoc'; key: string }    // 分类 key → 本书该分类的文档卡 id
+  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean } // 分类 key → 该分类卡片（可过滤正文）
   | { kind: 'chapter'; current: true }; // → { kind: 'chapter', id: 'current' }
 
 // ai_sessions.config_json / presets 装配
@@ -278,7 +279,9 @@ type MessageMeta = {
   type: 'text' | 'cards' | 'question'; // 回复类型
   capabilityKey: string | null;
   error: string | null;
-  adopted: boolean;                    // 卡片是否已在审核页采纳
+  adopted: boolean;                    // 兼容旧字段（审核页全量采纳）
+  adoptedIndices: number[];            // 逐卡采纳的卡片索引
+  adoptedEntries?: { index: number; card: { categoryName: string; title: string; contentMd: string } }[]; // 逐卡采纳快照
 };
 
 // ai_messages.context_json（user 消息：当轮冻结信息）
@@ -361,7 +364,7 @@ type TextReply = { type: 'text'; content: string };
 | `item` | 物品 | 物品卡预填 + 物品生成结构 | 概览 / 来历 / 作用 |
 | `world` | 世界观 | 世界观文档卡预填 | 规则 / 历史 / 地理 |
 | `work` | 作品 | 作品文档卡预填 + 阶段①正文模板 | 基础标识 / 一句话梗概 / 简介 / 读者情绪承诺 / 卖点差异化 |
-| `outline_overall` | 总纲 | 总纲文档卡预填 | 宏观结构 / 辅线清单 / 线索交汇点 / 结局预设 / 必须闭环的承诺 |
+| `outline_overall` | 总纲 | 总纲文档卡预填 | 核心坐标 / 主线 / 辅线 / 阶段结构 |
 | `outline_volume` | 篇纲 | 篇纲卡预填 | 本篇定位 / 核心目标与冲突 / 篇章结构 / 关键事件 / 人物与关系 / 伏笔与承诺 / 结尾钩子 |
 | `outline_chapter` | 章纲 | 章纲卡预填 | 本章定位 / 本章目标 / 场景节拍 / 冲突与抉择 / 结尾钩子 / 伏笔与人物 |
 | `event` | 事件 | 事件卡预填 | 时间 / 发生 / 影响 |
@@ -376,12 +379,13 @@ type TextReply = { type: 'text'; content: string };
 | `polish` | 润色 | action | text | 无（用选区） |
 | `summary` | 生成摘要 | action | text | `chapter:current` |
 | `idea` | 导向 | idea | auto | `template:work` + `template:character` |
-| `character` | 人物生成 | generator | auto | `template:character` + `bookDoc:work` + `bookDoc:world` |
+| `outline_overall` | 总纲生成 | stage | auto | `template:outline_overall` + `cards:work` + `cards:character`（全部人物卡） |
+| `character` | 人物生成 | generator | auto | `template:character` + `cards:work` + `cards:world` |
 | `place` | 地点生成 | generator | auto | `template:place` + work + world |
 | `org` | 组织生成 | generator | auto | `template:org` + work + world |
 | `item` | 物品生成 | generator | auto | `template:item` |
 
-- `kind`：`chat` 默认对话、`action` 章节内一次性动作（润色 / 摘要）、`generator` 卡片生成、`idea` 导向分阶段创作。
+- `kind`：`chat` 默认对话、`action` 章节内一次性动作（润色 / 摘要）、`generator` 卡片生成、`idea` 导向分阶段创作、`stage` 导向阶段专用（按阶段绑定，不进 AI Tab 能力选择器）。
 - `output`：`text` 纯文本；`cards` 强制卡片 JSON；`auto` 按需在 text / question / cards 间路由。
 - 生成能力带 `categoryKey`（`character` / `place` / `org` / `item`），用于分类默认生成能力。
 - 内置能力的提示词 / 模型可被 `app_settings.capabilityOverrides` 全局覆盖（见 §2 `app_settings`）。

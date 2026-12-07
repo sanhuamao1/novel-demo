@@ -85,6 +85,52 @@ async function syncPresetData(instance: DB): Promise<void> {
 }
 
 /**
+ * Whether `ai_sessions` has the `baseline_at` column. A dev DB touched by an
+ * obsolete build can be stuck at a `user_version` that already skipped the
+ * migration that adds it, leaving every new session INSERT failing. Detecting
+ * the missing column lets boot rebuild from scratch instead of crashing later.
+ */
+async function hasBaselineColumn(instance: DB): Promise<boolean> {
+  try {
+    const res = await instance.execute('PRAGMA table_info(ai_sessions)');
+    return (res.rows ?? []).some(
+      (row: { name?: string }) => row.name === 'baseline_at',
+    );
+  } catch {
+    return true; // Table not there yet (fresh DB) — migrate will create it.
+  }
+}
+
+async function openAndInit(): Promise<DB> {
+  let instance = open({ name: DB_NAME, location: 'default' });
+  // Rebuild if the schema drifted (stale user_version skipped a column add).
+  if (!(await hasBaselineColumn(instance))) {
+    console.log('[Moxia] stale schema detected; recreating database');
+    try {
+      instance.close();
+    } catch {
+      // ignore
+    }
+    try {
+      instance.delete();
+    } catch {
+      // ignore
+    }
+    instance = open({ name: DB_NAME, location: 'default' });
+  }
+  await instance.execute('PRAGMA journal_mode = WAL');
+  // Migrations may rebuild tables with foreign-key references; enforcing FKs
+  // mid-migration would block drops. Re-enable before seeding.
+  await instance.execute('PRAGMA foreign_keys = OFF');
+  await migrate(instance);
+  await instance.execute('PRAGMA foreign_keys = ON');
+  await syncPresetData(instance);
+  await seed(instance);
+  await logBootStats(instance);
+  return instance;
+}
+
+/**
  * Single shared DB connection. Opens once, applies PRAGMAs, runs pending
  * migrations, resets stale preset data and seeds presets on every cold start
  * (seeding itself is idempotent).
@@ -94,23 +140,15 @@ export function getDb(): Promise<DB> {
     return Promise.resolve(db);
   }
 
-  dbPromise ??= (async () => {
-    const instance = open({ name: DB_NAME, location: 'default' });
-    await instance.execute('PRAGMA journal_mode = WAL');
-    // Migrations may rebuild tables with foreign-key references; enforcing FKs
-    // mid-migration would block drops. Re-enable before seeding.
-    await instance.execute('PRAGMA foreign_keys = OFF');
-    await migrate(instance);
-    await instance.execute('PRAGMA foreign_keys = ON');
-    await syncPresetData(instance);
-    await seed(instance);
-    await logBootStats(instance);
-    db = instance;
-    return instance;
-  })().catch((error) => {
-    dbPromise = null;
-    throw error;
-  });
+  dbPromise ??= openAndInit()
+    .then(instance => {
+      db = instance;
+      return instance;
+    })
+    .catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
 
   return dbPromise;
 }

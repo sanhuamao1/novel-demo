@@ -7,6 +7,7 @@ import {
 import { nextSort, now } from './sql';
 import { SETTING_CURRENT_BOOK } from './repos/settings';
 import { DEFAULT_CATEGORY_ICONS } from '../lib/categoryIcon';
+import { CATEGORY } from '../lib/keys';
 import type { BookStatus } from './types';
 
 /**
@@ -90,7 +91,7 @@ export async function createBookWithPresets(
       if (!categoryId) {
         continue;
       }
-      const cardTitle = c.key === 'work' ? bookTitle : c.name;
+      const cardTitle = c.key === CATEGORY.work ? bookTitle : c.name;
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)

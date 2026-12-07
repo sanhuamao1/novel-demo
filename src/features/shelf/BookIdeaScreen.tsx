@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -20,13 +20,11 @@ import { BackButton } from '../../components/BackButton';
 import { GeneratingIndicator } from '../../components/GeneratingIndicator';
 import { MessageBubble } from '../../components/MessageBubble';
 import { SendIcon } from '../../components/SendIcon';
-import { StageBar } from '../../components/StageBar';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import { getSession } from '../../db/repos/aiSessions';
-import { setAiTabMode } from '../../db/repos/settings';
 import type { AiMessageRow, AiSessionRow } from '../../db/types';
 import {
   abort,
@@ -36,17 +34,10 @@ import {
   subscribe,
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
+import { setMode } from '../../ai/aiTabModeStore';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { ParsedCard } from '../../lib/cards';
-import {
-  adoptStageCards,
-  createWorkFromAdopted,
-  draftHasWorkCard,
-  latestAdoptedDraft,
-  STAGES,
-  stageEnabled,
-  type AdoptedDraft,
-} from '../../lib/stages';
+import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
 import type { RootStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -77,8 +68,9 @@ export function BookIdeaScreen() {
   const [configured, setConfigured] = useState(true);
   const [seeds, setSeeds] = useState<string[]>([]);
   const [seedsLoading, setSeedsLoading] = useState(false);
-  const [adoptedDraft, setAdoptedDraft] = useState<AdoptedDraft | null>(null);
   const [creating, setCreating] = useState(false);
+  /** True once a work card has been adopted (enables 「创建作品」). */
+  const [canCreate, setCanCreate] = useState(false);
   const seedsRequestedRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -89,10 +81,13 @@ export function BookIdeaScreen() {
     if (!target) {
       target = await openSession(null, { capabilityKey: 'idea' });
     }
-    const rows = await listMessages(db, target.id);
+    const [rows, cards] = await Promise.all([
+      listMessages(db, target.id),
+      collectAdoptedCards(db, target.id),
+    ]);
     setSession(target);
     setMessages(rows);
-    setAdoptedDraft(await latestAdoptedDraft(db, target.id));
+    setCanCreate(hasWorkCard(cards));
     setStreaming(false);
     setLoading(false);
     stickToBottomRef.current = true;
@@ -248,51 +243,59 @@ export function BookIdeaScreen() {
     [submitText],
   );
 
-  /** Mark a message's cards as the adopted stage-1 draft (no DB book yet). */
-  const handleAdopt = useCallback(
-    async (messageId: string, cards: ParsedCard[]) => {
+  /** Adopt a single card (start page: only records it on the message meta). */
+  const handleAdoptCard = useCallback(
+    async (messageId: string, card: ParsedCard, index: number) => {
       if (!session) {
         return;
       }
-      const db = await getDb();
-      await adoptStageCards(db, session.id, messageId, cards);
-      const rows = await listMessages(db, session.id);
-      setMessages(rows);
-      setAdoptedDraft(await latestAdoptedDraft(db, session.id));
-      toast.success('已采纳');
+      try {
+        const db = await getDb();
+        await markCardAdopted(db, messageId, index, card);
+        const [rows, cards] = await Promise.all([
+          listMessages(db, session.id),
+          collectAdoptedCards(db, session.id),
+        ]);
+        setMessages(rows);
+        setCanCreate(hasWorkCard(cards));
+        toast.success('已采纳');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '采纳失败，请稍后重试。');
+      }
     },
     [session, toast],
   );
 
-  /** Build the book from the adopted draft, then enter the book's 导向 mode. */
+  /** Open a card's detail page (edit / preview / adopt). */
+  const openCardDetail = useCallback(
+    (messageId: string, index: number) => {
+      navigation.navigate('CardDraftDetail', { messageId, index, mode: 'create' });
+    },
+    [navigation],
+  );
+
+  /** Create the book from all adopted cards, then enter the in-book 导向 mode. */
   const handleCreate = useCallback(async () => {
-    if (creating || !adoptedDraft || !draftHasWorkCard(adoptedDraft)) {
+    if (!session || creating) {
       return;
     }
-    setCreating(true);
     try {
       const db = await getDb();
-      const bookId = await createWorkFromAdopted(db, adoptedDraft);
-      await setAiTabMode(db, 'stage');
+      const cards = await collectAdoptedCards(db, session.id);
+      if (!hasWorkCard(cards)) {
+        toast.error('请先采纳作品卡。');
+        return;
+      }
+      setCreating(true);
+      const bookId = await createWorkFromAdopted(db, cards, session.id);
+      await setMode('stage');
       await selectBook(bookId);
-      navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { tab: 'Ai' } }] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '创建失败，请重试。');
       setCreating(false);
     }
-  }, [creating, adoptedDraft, selectBook, navigation, toast]);
-
-  const stageStages = useMemo(
-    () =>
-      STAGES.map((stage, index) => ({
-        ...stage,
-        done: index === 0 && draftHasWorkCard(adoptedDraft),
-        enabled: stageEnabled(stage),
-      })),
-    [adoptedDraft],
-  );
-
-  const canCreate = draftHasWorkCard(adoptedDraft) && !creating;
+  }, [session, creating, selectBook, navigation, toast]);
 
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => (
@@ -302,21 +305,26 @@ export function BookIdeaScreen() {
         status={item.status}
         metaJson={item.meta_json}
         itemNameById={EMPTY_NAMES}
-        variant="idea"
         questionAnswered={questionAnswered(messages, index)}
         questionAnswerText={
           messages.slice(index + 1).find(message => message.role === 'user')?.content
         }
         onAnswerQuestion={handleAnswer}
         onReroll={handleReroll}
-        onAdopt={cards => {
-          handleAdopt(item.id, cards).catch(error =>
-            console.log('[Moxia] adopt stage cards failed', error),
+        onAdoptCard={(card, cardIndex) => {
+          handleAdoptCard(item.id, card, cardIndex).catch(error =>
+            console.log('[Moxia] adopt card failed', error),
           );
         }}
+        onOpenCard={cardIndex => openCardDetail(item.id, cardIndex)}
+        onCreate={() => {
+          handleCreate().catch(error => console.log('[Moxia] create work failed', error));
+        }}
+        createDisabled={!canCreate || creating}
+        createLabel={creating ? '创建中…' : '创建作品'}
       />
     ),
-    [messages, handleAnswer, handleReroll, handleAdopt],
+    [messages, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
   );
 
   return (
@@ -335,18 +343,6 @@ export function BookIdeaScreen() {
           <Text style={styles.configBannerText}>还没有可用的 AI 模型，点此配置 →</Text>
         </Pressable>
       ) : null}
-
-      <View style={styles.stageRow}>
-        <StageBar stages={stageStages} currentIndex={0} />
-        <Pressable
-          onPress={() => {
-            handleCreate().catch(error => console.log('[Moxia] create work failed', error));
-          }}
-          disabled={!canCreate}
-          style={[styles.createButton, !canCreate && styles.disabled]}>
-          <Text style={styles.createText}>{creating ? '创建中…' : '创建作品'}</Text>
-        </Pressable>
-      </View>
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loading ? (
@@ -465,28 +461,6 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: fontSize.sm,
     fontWeight: '700',
-  },
-  stageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-  },
-  createButton: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.accent,
-  },
-  createText: {
-    color: colors.onAccent,
-    fontSize: fontSize.sm,
-    fontWeight: '800',
   },
   content: {
     flex: 1,

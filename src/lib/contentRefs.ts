@@ -19,7 +19,7 @@ export type ContentRef =
  */
 export type CapabilitySource =
   | { kind: 'template'; key: string }
-  | { kind: 'bookDoc'; key: string }
+  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean }
   | { kind: 'chapter'; current: true };
 
 export type RuntimeChapter = { title: string; content: string };
@@ -187,8 +187,9 @@ export async function resolveContentRefs(
 
 /**
  * Resolve a capability's semantic defaults into concrete `ContentRef[]`.
- * `template.key` → template id; `bookDoc.key` → that book's document card id;
- * `chapter` → the dynamic `'current'` ref.
+ * `template.key` → template id; `cards.key` → every card in that category
+ * (a document category naturally yields its single doc card), optionally kept
+ * by `filter(contentMd)`; `chapter` → the dynamic `'current'` ref.
  */
 export async function resolveSources(
   db: DB,
@@ -229,13 +230,16 @@ export async function resolveSources(
     if (!category) {
       continue;
     }
-    const item = await queryOne<{ id: string }>(
+    const rows = await queryAll<{ id: string; content_md: string }>(
       db,
-      'SELECT id FROM lore_items WHERE category_id = ? ORDER BY sort ASC, created_at ASC LIMIT 1',
+      'SELECT id, content_md FROM lore_items WHERE category_id = ? ORDER BY sort ASC, created_at ASC',
       [category.id],
     );
-    if (item) {
-      push({ kind: 'card', id: item.id });
+    for (const row of rows) {
+      if (source.filter && !source.filter(row.content_md)) {
+        continue;
+      }
+      push({ kind: 'card', id: row.id });
     }
   }
   return out;

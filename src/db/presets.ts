@@ -8,6 +8,7 @@
  */
 
 import { SKELETON_PROMPTS } from './prompts';
+import { CATEGORY } from '../lib/keys';
 
 export type PresetPlacement = 'lore' | 'outline';
 export type PresetView = 'card' | 'document';
@@ -34,16 +35,16 @@ export type PresetTemplate = {
 
 /** 10 preset categories. */
 export const PRESET_CATEGORIES: PresetCategory[] = [
-  { key: 'work', name: '作品', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'character', name: '人物', placement: 'lore', view: 'card', relForward: 1, relBoth: 1, relOwn: 0, relDesc: 1 },
-  { key: 'place', name: '地点', placement: 'lore', view: 'card', relForward: 0, relBoth: 1, relOwn: 0, relDesc: 0 },
-  { key: 'org', name: '组织', placement: 'lore', view: 'card', relForward: 1, relBoth: 0, relOwn: 1, relDesc: 1 },
-  { key: 'item', name: '物品', placement: 'lore', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'world', name: '世界观', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'outline_overall', name: '总纲', placement: 'outline', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'outline_volume', name: '篇纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'outline_chapter', name: '章纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: 'event', name: '事件', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.work, name: '作品', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.character, name: '人物', placement: 'lore', view: 'card', relForward: 1, relBoth: 1, relOwn: 0, relDesc: 1 },
+  { key: CATEGORY.place, name: '地点', placement: 'lore', view: 'card', relForward: 0, relBoth: 1, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.org, name: '组织', placement: 'lore', view: 'card', relForward: 1, relBoth: 0, relOwn: 1, relDesc: 1 },
+  { key: CATEGORY.item, name: '物品', placement: 'lore', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.world, name: '世界观', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.outline_overall, name: '总纲', placement: 'outline', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.outline_volume, name: '篇纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.outline_chapter, name: '章纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.event, name: '事件', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
 ];
 
 /** 10 skeleton templates, identified by `key`. */
@@ -62,10 +63,10 @@ export function getPresetCategory(key: string): PresetCategory | null {
 
 /** Which category key gets which default generator capability. */
 export const CATEGORY_CAPABILITY_MAP: Record<string, string> = {
-  character: 'character',
-  place: 'place',
-  org: 'org',
-  item: 'item',
+  [CATEGORY.character]: CATEGORY.character,
+  [CATEGORY.place]: CATEGORY.place,
+  [CATEGORY.org]: CATEGORY.org,
+  [CATEGORY.item]: CATEGORY.item,
 };
 
 /**
@@ -73,4 +74,4 @@ export const CATEGORY_CAPABILITY_MAP: Record<string, string> = {
  * rely on change — including any edit to `db/prompts.ts`. On mismatch the app
  * wipes user data and re-seeds (AI configs / API keys are kept).
  */
-export const PRESET_VERSION = 37;
+export const PRESET_VERSION = 42;

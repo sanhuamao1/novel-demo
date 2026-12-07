@@ -1,9 +1,14 @@
 export type RootStackParamList = {
   Shelf: undefined;
-  Main: undefined;
+  Main: { tab?: keyof TabParamList } | undefined;
   BookForm: undefined;
   BookIdea: { sessionId?: string } | undefined;
-  CardReview: { messageId: string };
+  CardDraftDetail: {
+    messageId: string;
+    index: number;
+    mode: 'create' | 'stage';
+    bookId?: string;
+  };
   // Debug/config screens reachable from the shelf (same components as Settings).
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };

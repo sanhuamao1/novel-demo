@@ -100,6 +100,22 @@ export function AiIcon({ color, size = 24, focused }: IconProps) {
   );
 }
 
+/** 导向 (guided stages): a folded map, matching the staged "route" concept. */
+export function GuideIcon({ color, size = 24, focused }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        {...BASE}
+        d="M9 3L3 5v15l6-2 6 2 6-2V3l-6 2z"
+        stroke={color}
+        fill={color}
+        fillOpacity={fillFor(focused)}
+      />
+      <Path {...BASE} d="M9 3v15M15 5v15" stroke={color} />
+    </Svg>
+  );
+}
+
 export function SettingsIcon({ color, size = 24, focused }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">

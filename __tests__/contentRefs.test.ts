@@ -127,19 +127,49 @@ describe('resolveSources', () => {
     ).toEqual([{ kind: 'template', id: 'tpl1' }]);
   });
 
-  it('resolves bookDoc keys to a category document card', async () => {
+  it('resolves a cards source to every card in the category', async () => {
     const db = makeDb(sql => {
       if (sql.includes('lore_categories')) {
-        return [{ id: 'cat-work' }];
+        return [{ id: 'cat-character' }];
       }
       if (sql.includes('lore_items')) {
-        return [{ id: 'card-work' }];
+        return [
+          { id: 'main_1', content_md: '' },
+          { id: 'main_2', content_md: '' },
+        ];
       }
       return [];
     });
-    expect(await resolveSources(db, 'b1', [{ kind: 'bookDoc', key: 'work' }])).toEqual([
-      { kind: 'card', id: 'card-work' },
+    expect(await resolveSources(db, 'b1', [{ kind: 'cards', key: 'character' }])).toEqual([
+      { kind: 'card', id: 'main_1' },
+      { kind: 'card', id: 'main_2' },
     ]);
+  });
+
+  it('keeps only cards whose body passes the filter', async () => {
+    const db = makeDb(sql => {
+      if (sql.includes('lore_categories')) {
+        return [{ id: 'cat-character' }];
+      }
+      if (sql.includes('lore_items')) {
+        return [
+          { id: 'main_1', content_md: '- 角色类型：主角\n- 身份：捕快' },
+          { id: 'side_1', content_md: '- 角色类型：配角\n- 身份：药童' },
+        ];
+      }
+      return [];
+    });
+    expect(
+      await resolveSources(db, 'b1', [
+        { kind: 'cards', key: 'character', filter: md => md.includes('主角') },
+      ]),
+    ).toEqual([{ kind: 'card', id: 'main_1' }]);
+  });
+
+  it('skips cards sources without a book', async () => {
+    expect(await resolveSources(makeDb(() => []), null, [{ kind: 'cards', key: 'work' }])).toEqual(
+      [],
+    );
   });
 
   it('keeps 本章 dynamic', async () => {

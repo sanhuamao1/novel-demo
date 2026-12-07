@@ -146,6 +146,7 @@ describe('readMessageMeta', () => {
       capabilityKey: 'character',
       error: 'boom',
       adopted: false,
+      adoptedIndices: [],
     });
   });
 
@@ -160,6 +161,7 @@ describe('readMessageMeta', () => {
       capabilityKey: null,
       error: null,
       adopted: false,
+      adoptedIndices: [],
     };
     expect(readMessageMeta(undefined)).toEqual(empty);
     expect(readMessageMeta('')).toEqual(empty);

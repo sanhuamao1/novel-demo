@@ -430,6 +430,12 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('UPDATE ai_configs SET max_tokens = max_tokens / 2');
   },
+  // v18: record when a session's content was first generated. The 导向 stage
+  // flow compares upstream cards' `updated_at` against this to warn that a
+  // downstream conversation is stale. 0 = never generated.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE ai_sessions ADD COLUMN baseline_at INTEGER NOT NULL DEFAULT 0');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {

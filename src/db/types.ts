@@ -141,6 +141,8 @@ export type AiSessionRow = {
   unread: number;
   draft: string;
   turn_count: number;
+  /** When this session's content was first generated (0 = never); for stage staleness. */
+  baseline_at: number;
   last_message_at: number | null;
   created_at: number;
   updated_at: number;

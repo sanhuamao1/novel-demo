@@ -5,6 +5,7 @@
 import {
   applyCapabilityOverride,
   getCapability,
+  listChatPickerCapabilities,
   listGeneratorCapabilities,
   listMenuCapabilities,
 } from '../src/lib/capabilities';
@@ -26,6 +27,13 @@ describe('capability registry', () => {
       'place',
       'org',
       'item',
+    ]);
+  });
+
+  it('offers only opted-in capabilities in the AI-Tab picker', () => {
+    expect(listChatPickerCapabilities().map(item => item.key)).toEqual([
+      'chat',
+      'character',
     ]);
   });
 
@@ -70,5 +78,17 @@ describe('capability registry', () => {
     // The character guide (moved into its card module) now feeds the generator.
     expect(getCapability('character')?.prompt).toContain('【生成指引】');
     expect(getCapability('place')?.prompt).toContain('【生成指引】');
+  });
+
+  it('defines the 总纲 stage capability with work + all characters', () => {
+    const overall = getCapability('outline_overall');
+    expect(overall?.kind).toBe('stage');
+    expect(overall?.prompt).toContain('【对齐作品卡】');
+    expect(overall?.prompt).toContain('全部人物卡');
+    expect(overall?.sources).toEqual([
+      { kind: 'template', key: 'outline_overall' },
+      { kind: 'cards', key: 'work' },
+      { kind: 'cards', key: 'character' },
+    ]);
   });
 });

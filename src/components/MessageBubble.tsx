@@ -8,10 +8,13 @@ import {
   type ReplyQuestion,
 } from '../lib/reply';
 import type { CategoryLite } from '../lib/adoptCards';
+import { resolveCardCategory } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
 import type { AiMessageStatus } from '../db/types';
+import { iconFor } from '../lib/categoryIcon';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
-import { CardReply } from './CardReply';
+import { CategoryIcon } from './CategoryIcon';
+import { CheckIcon } from './CheckIcon';
 import { CopyButton } from './CopyButton';
 import { GeneratingIndicator } from './GeneratingIndicator';
 import { MarkdownBlock } from './MarkdownView';
@@ -26,17 +29,21 @@ type Props = {
   categories?: CategoryLite[];
   /** Card ids from this session's associations (for 新建 / 更新 tagging). */
   allowedCardIds?: Set<string>;
-  /** Open the card review page for this message's cards. */
-  onReview?: () => void;
   /** Question reply support. */
   questionAnswered?: boolean;
   questionAnswerText?: string;
   onAnswerQuestion?: (question: ReplyQuestion, payload: AnswerPayload) => void;
   onReroll?: (question: ReplyQuestion) => void;
-  /** `idea` renders card replies inline as adoptable stage drafts. */
-  variant?: 'chat' | 'idea';
-  /** Adopt this message's cards as the current stage draft (idea variant). */
-  onAdopt?: (cards: ParsedCard[]) => void;
+  /** Adopt a single card of this reply. */
+  onAdoptCard?: (card: ParsedCard, index: number) => void;
+  /** Open a card's detail page. */
+  onOpenCard?: (index: number) => void;
+  /** Extra button shown below the list, e.g. next stage. */
+  nextStage?: { label: string; onPress: () => void };
+  /** Start page: create the book from adopted cards (shown below the list). */
+  onCreate?: () => void;
+  createDisabled?: boolean;
+  createLabel?: string;
   /** Read-only `@` association tags shown above a user message's text. */
   turnTags?: { key: string; label: string; color?: string }[];
 };
@@ -49,13 +56,16 @@ export const MessageBubble = memo(function MessageBubbleView({
   itemNameById,
   categories,
   allowedCardIds,
-  onReview,
   questionAnswered,
   questionAnswerText,
   onAnswerQuestion,
   onReroll,
-  variant = 'chat',
-  onAdopt,
+  onAdoptCard,
+  onOpenCard,
+  nextStage,
+  onCreate,
+  createDisabled,
+  createLabel,
   turnTags,
 }: Props) {
   const isUser = role === 'user';
@@ -150,22 +160,18 @@ export const MessageBubble = memo(function MessageBubbleView({
             onReroll={onReroll ? () => onReroll(reply) : undefined}
           />
         ) : reply && reply.type === 'cards' ? (
-          variant === 'idea' ? (
-            <IdeaCardList
-              cards={reply.items}
-              adopted={meta.adopted}
-              itemNameById={itemNameById}
-              onAdopt={onAdopt}
-            />
-          ) : (
-            <CardReply
-              cards={reply.items}
-              categories={categories ?? []}
-              allowedCardIds={allowedCardIds}
-              adopted={meta.adopted}
-              onReview={onReview}
-            />
-          )
+          <CardList
+            cards={reply.items}
+            categories={categories ?? []}
+            allowedCardIds={allowedCardIds}
+            adoptedIndices={meta.adoptedIndices}
+            onAdoptCard={onAdoptCard}
+            onOpenCard={onOpenCard}
+            nextStage={nextStage}
+            onCreate={onCreate}
+            createDisabled={createDisabled}
+            createLabel={createLabel}
+          />
         ) : reply && reply.type === 'text' && reply.content ? (
           <MarkdownBlock value={reply.content} itemNameById={itemNameById} selectable />
         ) : content.trim() ? (
@@ -192,70 +198,117 @@ export const MessageBubble = memo(function MessageBubbleView({
   );
 });
 
-/** Inline, adoptable card list for the `idea` (导向) variant. */
-function IdeaCardList({
+/**
+ * Unified card list for an assistant "cards" reply (both 常规 and 导向).
+ * Visual: header stats + per-item icon / 新建|更新 tag / title. Interaction:
+ * tap a row to open its detail page; tap the check button to adopt that card.
+ */
+function CardList({
   cards,
-  adopted,
-  itemNameById,
-  onAdopt,
+  categories,
+  allowedCardIds,
+  adoptedIndices,
+  onAdoptCard,
+  onOpenCard,
+  nextStage,
+  onCreate,
+  createDisabled,
+  createLabel,
 }: {
   cards: ParsedCard[];
-  adopted: boolean;
-  itemNameById: Map<string, string>;
-  onAdopt?: (cards: ParsedCard[]) => void;
+  categories: CategoryLite[];
+  allowedCardIds?: Set<string>;
+  adoptedIndices: number[];
+  onAdoptCard?: (card: ParsedCard, index: number) => void;
+  onOpenCard?: (index: number) => void;
+  nextStage?: { label: string; onPress: () => void };
+  onCreate?: () => void;
+  createDisabled?: boolean;
+  createLabel?: string;
 }) {
-  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
-  const toggle = (index: number) => {
-    setCollapsed(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
+  const adoptedSet = new Set(adoptedIndices);
+  const anyAdopted = adoptedIndices.length > 0;
+
+  const resolved = useMemo(() => {
+    const byId = new Map(categories.map(category => [category.id, category]));
+    return cards.map(card => {
+      const categoryId = resolveCardCategory(card, categories);
+      const category = categoryId ? byId.get(categoryId) ?? null : null;
+      const validId = !!card.id && !!allowedCardIds?.has(card.id);
+      return {
+        icon: category ? iconFor(category) : 'file',
+        isUpdate: validId,
+      };
     });
-  };
+  }, [cards, categories, allowedCardIds]);
+
+  const stats = useMemo(() => {
+    let updates = 0;
+    for (const item of resolved) {
+      if (item.isUpdate) {
+        updates += 1;
+      }
+    }
+    return { total: cards.length, updates, creates: cards.length - updates };
+  }, [cards.length, resolved]);
 
   return (
-    <View style={styles.stageCards}>
+    <View style={styles.cardList}>
+      <Text style={styles.cardStats}>
+        共 {stats.total} 张 · 新建 {stats.creates} · 更新 {stats.updates}
+      </Text>
       {cards.map((card, index) => {
-        const open = !collapsed.has(index);
+        const target = resolved[index];
+        const adopted = adoptedSet.has(index);
         return (
-          <View key={`${index}-${card.title}`} style={styles.stageCard}>
+          <View key={`${index}-${card.title}`} style={[styles.cardRow, adopted && styles.cardRowAdopted]}>
             <Pressable
-              onPress={() => toggle(index)}
-              style={({ pressed }) => [styles.stageCardHead, pressed && styles.stageCardPressed]}>
-              <View style={styles.stageCardTitleWrap}>
-                {card.categoryName ? (
-                  <Text style={styles.stageCardCategory}>{card.categoryName}</Text>
-                ) : null}
-                <Text style={styles.stageCardTitle} numberOfLines={2}>
-                  {card.title}
-                </Text>
-              </View>
-              <Text style={styles.stageCardChevron}>{open ? '▾' : '▸'}</Text>
+              onPress={() => onOpenCard?.(index)}
+              disabled={!onOpenCard}
+              style={({ pressed }) => [styles.cardMain, pressed && styles.cardPressed]}>
+              <CategoryIcon name={target?.icon ?? 'file'} size={15} color={colors.textMuted} />
+              <Text style={[styles.cardTag, target?.isUpdate ? styles.cardTagUpdate : styles.cardTagNew]}>
+                {target?.isUpdate ? '更新' : '新建'}
+              </Text>
+              <Text style={styles.cardTitle} numberOfLines={1}>
+                {card.title}
+              </Text>
             </Pressable>
-            {open && card.contentMd.trim() ? (
-              <View style={styles.stageCardBody}>
-                <MarkdownBlock value={card.contentMd} itemNameById={itemNameById} selectable />
-              </View>
-            ) : null}
+            <Pressable
+              onPress={() => onAdoptCard?.(card, index)}
+              disabled={adopted || !onAdoptCard}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={adopted ? '已采纳' : '采纳'}
+              style={({ pressed }) => [
+                styles.adoptIcon,
+                adopted && styles.adoptIconDone,
+                pressed && styles.cardPressed,
+              ]}>
+              <CheckIcon color={adopted ? colors.accent : colors.onAccent} size={16} />
+            </Pressable>
           </View>
         );
       })}
-      {adopted ? (
-        <View style={[styles.adoptButton, styles.adoptDone]}>
-          <Text style={styles.adoptDoneText}>已采纳</Text>
-        </View>
-      ) : (
+      {anyAdopted && nextStage ? (
         <Pressable
-          onPress={() => onAdopt?.(cards)}
-          disabled={!onAdopt}
-          style={({ pressed }) => [styles.adoptButton, pressed && styles.stageCardPressed]}>
-          <Text style={styles.adoptButtonText}>采纳</Text>
+          onPress={nextStage.onPress}
+          style={({ pressed }) => [styles.nextStageButton, pressed && styles.cardPressed]}>
+          <Text style={styles.nextStageText}>{nextStage.label}</Text>
         </Pressable>
-      )}
+      ) : null}
+      {onCreate ? (
+        <Pressable
+          onPress={onCreate}
+          disabled={createDisabled}
+          style={({ pressed }) => [
+            styles.nextStageButton,
+            createDisabled && styles.adoptDisabled,
+            pressed && styles.cardPressed,
+          ]}>
+          <Text style={styles.nextStageText}>{createLabel ?? '创建作品'}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -387,68 +440,85 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     lineHeight: 18,
   },
-  stageCards: {
+  cardList: {
     gap: spacing.sm,
     alignSelf: 'stretch',
   },
-  stageCard: {
+  cardStats: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '600',
+  },
+  cardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceAlt,
-    overflow: 'hidden',
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    paddingVertical: spacing.sm,
   },
-  stageCardHead: {
+  cardRowAdopted: {
+    opacity: 0.5,
+  },
+  cardMain: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
   },
-  stageCardPressed: {
+  cardPressed: {
     opacity: 0.7,
   },
-  stageCardTitleWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  stageCardCategory: {
-    color: colors.textMuted,
+  cardTag: {
     fontSize: fontSize.xs,
-    fontWeight: '700',
+    fontWeight: '800',
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 1,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
   },
-  stageCardTitle: {
+  cardTagNew: {
+    color: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.16)',
+  },
+  cardTagUpdate: {
+    color: colors.warning,
+    backgroundColor: 'rgba(251,191,36,0.16)',
+  },
+  cardTitle: {
+    flex: 1,
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '800',
   },
-  stageCardChevron: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
+  adoptIcon: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    backgroundColor: colors.accent,
   },
-  stageCardBody: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+  adoptIconDone: {
+    backgroundColor: 'transparent',
   },
-  adoptButton: {
+  adoptDisabled: {
+    opacity: 0.4,
+  },
+  nextStageButton: {
     height: 38,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.10)',
   },
-  adoptButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.sm,
-    fontWeight: '800',
-  },
-  adoptDone: {
-    backgroundColor: 'rgba(56,189,248,0.14)',
-  },
-  adoptDoneText: {
+  nextStageText: {
     color: colors.accent,
     fontSize: fontSize.sm,
     fontWeight: '800',

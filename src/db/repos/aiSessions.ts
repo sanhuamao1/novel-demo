@@ -19,15 +19,23 @@ function scopeClause(bookId: string | null): { sql: string; params: string[] } {
     : { sql: 'book_id = ?', params: [bookId] };
 }
 
-export async function findEmpty(db: DB, bookId: string | null): Promise<AiSessionRow | null> {
+export async function findEmpty(
+  db: DB,
+  bookId: string | null,
+  excludeCapabilityKeys: string[] = [],
+): Promise<AiSessionRow | null> {
   const scope = scopeClause(bookId);
+  const excludeSql =
+    excludeCapabilityKeys.length > 0
+      ? ` AND capability_key NOT IN (${excludeCapabilityKeys.map(() => '?').join(', ')})`
+      : '';
   return queryOne<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE ${scope.sql} AND turn_count = 0
+      WHERE ${scope.sql} AND turn_count = 0${excludeSql}
       ORDER BY created_at DESC, id DESC
       LIMIT 1`,
-    scope.params,
+    [...scope.params, ...excludeCapabilityKeys],
   );
 }
 
@@ -45,9 +53,9 @@ export async function createSession(
     db,
     `INSERT INTO ai_sessions
        (id, book_id, capability_key, preset_id, config_json, ai_config_id, model,
-        title, system_snapshot, pinned, unread, draft, turn_count, last_message_at,
-        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, 0, 0, '', 0, NULL, ?, ?)`,
+        title, system_snapshot, pinned, unread, draft, turn_count, baseline_at,
+        last_message_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, 0, 0, '', 0, 0, NULL, ?, ?)`,
     [id, input.bookId, capabilityKey, presetId, configJson, title, ts, ts],
   );
   return {
@@ -64,6 +72,7 @@ export async function createSession(
     unread: 0,
     draft: '',
     turn_count: 0,
+    baseline_at: 0,
     last_message_at: null,
     created_at: ts,
     updated_at: ts,
@@ -93,6 +102,34 @@ export async function countGlobalSessions(db: DB): Promise<number> {
 
 export async function getSession(db: DB, id: string): Promise<AiSessionRow | null> {
   return queryOne<AiSessionRow>(db, 'SELECT * FROM ai_sessions WHERE id = ?', [id]);
+}
+
+/**
+ * The most recent session in a book bound to a capability. Used by the 导向
+ * stage flow: each stage shows its capability's latest conversation.
+ */
+export async function findLatestByCapability(
+  db: DB,
+  bookId: string,
+  capabilityKey: string,
+): Promise<AiSessionRow | null> {
+  return queryOne<AiSessionRow>(
+    db,
+    `SELECT * FROM ai_sessions
+      WHERE book_id = ? AND capability_key = ? AND preset_id IS NULL
+      ORDER BY COALESCE(last_message_at, created_at) DESC, created_at DESC
+      LIMIT 1`,
+    [bookId, capabilityKey],
+  );
+}
+
+/** Re-scope a session to a book (e.g. adopt the global 起书 session into a new book). */
+export async function setBookId(db: DB, id: string, bookId: string): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET book_id = ?, updated_at = ? WHERE id = ?', [
+    bookId,
+    now(),
+    id,
+  ]);
 }
 
 export async function hasMessages(db: DB, id: string): Promise<boolean> {
@@ -168,11 +205,43 @@ export async function touch(db: DB, id: string, turnCount: number): Promise<void
   const ts = now();
   await run(
     db,
-    'UPDATE ai_sessions SET turn_count = ?, last_message_at = ?, updated_at = ? WHERE id = ?',
-    [turnCount, ts, ts, id],
+    `UPDATE ai_sessions
+        SET turn_count = ?, last_message_at = ?, updated_at = ?,
+            baseline_at = CASE WHEN baseline_at = 0 THEN ? ELSE baseline_at END
+      WHERE id = ?`,
+    [turnCount, ts, ts, ts, id],
   );
 }
 
 export async function deleteSession(db: DB, id: string): Promise<void> {
   await run(db, 'DELETE FROM ai_sessions WHERE id = ?', [id]);
+}
+
+/**
+ * Delete every 导向 stage conversation of a capability in a book except one.
+ * Each stage keeps a single (latest) conversation; older ones are pruned.
+ */
+export async function deleteOtherSessionsByCapability(
+  db: DB,
+  bookId: string,
+  capabilityKey: string,
+  keepId: string,
+): Promise<void> {
+  await run(
+    db,
+    'DELETE FROM ai_sessions WHERE book_id = ? AND capability_key = ? AND id != ?',
+    [bookId, capabilityKey, keepId],
+  );
+}
+
+/** Delete all conversations of a capability in a book (used by stage reset). */
+export async function deleteSessionsByCapability(
+  db: DB,
+  bookId: string,
+  capabilityKey: string,
+): Promise<void> {
+  await run(db, 'DELETE FROM ai_sessions WHERE book_id = ? AND capability_key = ?', [
+    bookId,
+    capabilityKey,
+  ]);
 }

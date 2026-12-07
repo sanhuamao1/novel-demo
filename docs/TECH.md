@@ -111,7 +111,7 @@ src/
     settings/    SettingsHomeScreen AboutScreen
                  TemplateList/Edit  PresetCapability  PresetEdit  CapabilityEdit
                  AiConfigList/Edit
-    ai/          AiTabScreen CardReviewScreen SessionSwitcherSheet
+    ai/          AiTabScreen CardDraftDetailScreen SessionSwitcherSheet
   ai/
     conversationStore.ts     模块级会话运行时（流式跨 Tab 存活）
     contextBuilder.ts        能力 → system 拼接
@@ -265,13 +265,14 @@ async function snapshotChapter(chapterId, trigger, note?) {
 - 文档型分类：采纳即整张覆盖唯一卡片。
 - 卡片型分类同名：`overwrite` / `copy`（另存「副本」）/ `skip`。
 
-### 9.3 卡片审核（`features/ai/CardReviewScreen.tsx`）
+### 9.3 卡片详情与逐卡采纳
 
-- 入口：卡片回复 →「审核卡片」（RootStack `CardReview: { messageId }`）。
-- 合法更新 id：本会话截至该回复的 user 消息里 `@` 过的卡片的并集（`turnContext`）。
-- 新建卡展示正文；更新卡展示 `buildDiff` 的 diff，按 change block 勾选（默认全选）。
-- 「接受选中」按各卡 applied 集合用 `applyDiff` 合成；「全部接受」直接用完整新正文。
-- 采纳后写消息 `meta_json.adopted = true`。
+- 气泡内的卡片列表（`components/MessageBubble.tsx#CardList`）：头部「共 x 张 · 新建 y · 更新 z」，每条 = 分类图标 + 新建/更新标签 + 标题 + 右侧勾号采纳按钮。
+- 图标按钮：未采纳为实心（accent 底 + 深色勾），已采纳为浅底 accent 勾，整行降透明度。
+- 点条目 → RootStack `CardDraftDetail: { messageId, index, mode, bookId? }`：头部返回、标题、编辑/预览切换、勾号采纳；编辑态复用 `MarkdownToolbar`。
+- 采纳：`adoptDraftIntoBook(db, bookId, [card])`（书内，含有效 `id` 时原地更新）+ `markCardAdopted(db, messageId, index, card)` 记录 `meta_json.adoptedEntries`（含逐卡正文与索引）。
+- 起书页（无 bookId）只记 `meta_json`；「创建作品」用 `collectAdoptedCards` 汇总所有已采纳卡片建书。
+- 合计 id 合法性：本会话截至该回复的 user 消息里 `@` 过的卡片的并集（`turnContext`）。
 
 ---
 
@@ -293,8 +294,10 @@ type Capability = {
 };
 ```
 
-- 8 个能力是代码常量：`chat / polish / summary / idea / character / place / org / item`（见 `DATA.md` §4.4）。
-- 选择器：`listMenuCapabilities()`（action，进编辑器 AI 行）、`listGeneratorCapabilities()`（generator，分类生成）、`listChatCapabilities()`（chat + generator + idea，进 AI Tab）。
+- 9 个能力是代码常量：`chat / polish / summary / idea / outline_overall / character / place / org / item`（见 `DATA.md` §4.4）。
+- 分类 key 单一来源：`lib/keys.ts` 的 `CATEGORY`（`lore_categories.key` / `md_templates.key`），由 `PRESET_CATEGORIES` / `CARD_MODULES` / `DEFAULT_CATEGORY_ICONS` 共同引用；内置非生成器能力 key 集中在 `CAPABILITY`（`chat / polish / summary / idea / outline_overall`），生成器能力直接复用 `CATEGORY` 同名 key。
+- 选择器：`listMenuCapabilities()`（action，进编辑器 AI 行）、`listGeneratorCapabilities()`（generator，分类生成）、`listChatPickerCapabilities()`（凭 `chatPicker` 开关，进 AI Tab 能力/预设选择器）。
+- 导向能力不进常规会话：`STAGE_CAPABILITY_KEYS`（来自 `STAGES`）用于过滤常规模式的初始会话与历史列表，`SessionSwitcherSheet` 的 `excludeCapabilityKeys` 只保留常规会话。
 - 全局高级覆盖：`app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并 `prompt` / `model`；由 `db/repos/capabilityOverrides.ts` 读写。`model` 可含 `configId / model` 与高级参数 `temperature / top_p / thinking / reasoning_effort`，由共享 `components/ModelOverrideEditor`（模型选择 + 温度 / top_p 滑块 + 思考开关，各带覆盖开关）编辑；运行时经 `chooseModel` / `applySceneModelOverrides` 消费。
 
 ### 10.2 关联内容（`lib/contentRefs.ts`）
@@ -302,7 +305,7 @@ type Capability = {
 - `components/ContentRefPicker.tsx`：关联选择器，设定 / 模板 / 大纲 / 章节分页；设定、大纲按分类加小标题分组，卡片只显示标题（不重复分类）。设定分页里单文档卡片（`view='document'`，作品 / 世界观 …）合并为一个「文档」分组，卡片带所属分类名小标签。候选数据来自 `listContentRefCandidates`，`CardCandidate` 含 `view`。
 - `lib/refTone.ts`：`@tag` 四色（设定=粉 / 模板=绿 / 大纲=黄 / 章节=紫，避开主题 accent 蓝以免与 `@` 按钮混淆）。`AiTabScreen` 用 `listContentRefCandidates` 建立 `refKey → RefTone` 映射（卡片取当前分类 `placement`），历史与待发送 tag 均据此实时取色；未知 tone 回退 `textMuted`。
 - 落库格式 `ContentRef`（card / template / chapter）；`chapter` 的 `id='current'` 是运行时本章哨兵。
-- 能力默认关联 `CapabilitySource`（template.key / bookDoc.key / chapter）在**建会话 / 存预设时**由 `resolveSources` 解析一次为 `ContentRef[]`。
+- 能力默认关联 `CapabilitySource`（template.key / cards.key / chapter）在**建会话 / 存预设时**由 `resolveSources` 解析一次为 `ContentRef[]`；`cards` 取该分类全部卡片，可按 `filter(contentMd)` 过滤（如总纲只取 `角色类型：主角` 的主角卡，见 `lib/cardFilters.ts`）。
 - `resolveContentRefs` 把 refs 解析为可注入块：卡片 → `分类 · 标题`、模板 → `模板 · 名称`、章节 → `当前章 · 标题`；缺失 / 空正文静默跳过；章节正文按 `CONTEXT_MAX_CHARS = 12000` 截断。
 
 ### 10.3 system 组装（`ai/contextBuilder.ts`）
@@ -328,6 +331,7 @@ assembleSystem({ prompt, related, protocol }):
 
 - 模块级 `runtimes` / `listeners`，跨 Tab 存活；`subscribe` 推送流式增量。
 - `openSession(bookId, { capabilityKey?, presetId? })`：复用本书空会话（`turn_count = 0`），若绑定不同则先更新配置；无则新建。预设优先于能力。
+- `openStageSession(db, bookId, capabilityKey, { forceNew? })`：导向阶段专用。取该能力在本节的**最新会话**（`findLatestByCapability`），无则新建；`forceNew` 强制新建。每个阶段因此绑定各自能力的会话，不再共用空会话。
 - `setSessionPreset`：在首轮前把能力 / 预设重新装配进会话。已开始会话中切换能力 / 预设时，UI 先确认，再用 `openSession` 新建一个绑定该选择的会话并切过去（原会话保留）。
 - `buildSetup`：预设 → 冻结其 `instruction / attachments / model`；能力 → `resolveSources` 解析默认关联并写 `config_json`。
 - `send(session, input, refs?)`：

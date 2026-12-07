@@ -9,6 +9,8 @@ export type MessageMeta = {
   error: string | null;
   /** Cards from this reply have been adopted via the review page. */
   adopted: boolean;
+  /** Per-card adoption (idea variant): indices of cards adopted from this reply. */
+  adoptedIndices: number[];
 };
 
 const EMPTY: MessageMeta = {
@@ -16,7 +18,21 @@ const EMPTY: MessageMeta = {
   capabilityKey: null,
   error: null,
   adopted: false,
+  adoptedIndices: [],
 };
+
+function readAdoptedIndices(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: number[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'number' && Number.isInteger(entry) && entry >= 0) {
+      out.push(entry);
+    }
+  }
+  return Array.from(new Set(out)).sort((a, b) => a - b);
+}
 
 function asField(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
@@ -44,5 +60,6 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
     capabilityKey: asField(source.capabilityKey),
     error: asField(source.error),
     adopted: source.adopted === true,
+    adoptedIndices: readAdoptedIndices(source.adoptedIndices),
   };
 }

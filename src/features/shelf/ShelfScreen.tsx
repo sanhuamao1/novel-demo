@@ -177,8 +177,26 @@ export function ShelfScreen() {
         <Text style={styles.title}>书架</Text>
         <View style={styles.headerActions}>
           <Pressable
+            onPress={() => navigation.navigate('BookForm')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="新建作品"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+            <PlusGlyph color={colors.accent} size={18} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              openBookIdea().catch(error => console.log('[Moxia] open book idea failed', error));
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="导向"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
+            <AiIcon color={colors.accent} size={18} />
+          </Pressable>
+          <Pressable
             onPress={() => navigation.navigate('AiConfigList')}
-            hitSlop={10}
+            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="AI 配置"
             style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
@@ -186,7 +204,7 @@ export function ShelfScreen() {
           </Pressable>
           <Pressable
             onPress={() => setHistoryOpen(true)}
-            hitSlop={10}
+            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="导向历史"
             style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
@@ -236,35 +254,6 @@ export function ShelfScreen() {
           renderItem={renderBook}
           numColumns={2}
           columnWrapperStyle={styles.row}
-          ListHeaderComponent={
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>作品</Text>
-              <View style={styles.sectionActions}>
-                <Pressable
-                  onPress={() => navigation.navigate('BookForm')}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="新建作品"
-                  style={({ pressed }) => [styles.sectionButton, pressed && styles.cardPressed]}>
-                  <PlusGlyph color={colors.accent} size={15} />
-                  <Text style={styles.sectionButtonText}>新建</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    openBookIdea().catch(error =>
-                      console.log('[Moxia] open book idea failed', error),
-                    );
-                  }}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="导向"
-                  style={({ pressed }) => [styles.sectionButton, pressed && styles.cardPressed]}>
-                  <AiIcon color={colors.accent} size={14} />
-                  <Text style={styles.sectionButtonText}>导向</Text>
-                </Pressable>
-              </View>
-            </View>
-          }
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
           showsVerticalScrollIndicator={false}
         />
@@ -343,37 +332,6 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: '800',
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.sm,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-  },
-  sectionActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  sectionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-  },
-  sectionButtonText: {
-    color: colors.accent,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
   loading: {
     flex: 1,
     alignItems: 'center',
@@ -423,6 +381,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
     paddingBottom: spacing.xl,
     gap: spacing.md,
   },

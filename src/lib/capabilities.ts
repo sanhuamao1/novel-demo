@@ -4,8 +4,9 @@ import {
   SUMMARY_PROMPT,
   getCardModule,
 } from '../db/prompts';
-import { STAGE1_WORK_PROMPT } from './stagePrompts';
+import { STAGE1_WORK_PROMPT, STAGE2_WORK_PROMPT } from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
+import { CAPABILITY, CATEGORY } from './keys';
 import { parseSceneModel, type SceneModelJson } from './sceneModel';
 
 /**
@@ -16,7 +17,7 @@ import { parseSceneModel, type SceneModelJson } from './sceneModel';
  * Users customize by: (a) saving a preset on top of a capability, and
  * (b) advanced global overrides of `prompt` / `model` stored in app_settings.
  */
-export type CapabilityKind = 'chat' | 'action' | 'generator' | 'idea';
+export type CapabilityKind = 'chat' | 'action' | 'generator' | 'idea' | 'stage';
 export type CapabilityOutput = 'text' | 'cards' | 'auto';
 
 export type Capability = {
@@ -30,12 +31,9 @@ export type Capability = {
   sources: CapabilitySource[];
   /** Category key this generator targets (character / place / …). */
   categoryKey?: string;
+  /** Whether this capability is offered in the AI-Tab 能力/预设 picker. */
+  chatPicker?: boolean;
 };
-
-export const CAPABILITY_CHAT = 'chat';
-export const CAPABILITY_POLISH = 'polish';
-export const CAPABILITY_SUMMARY = 'summary';
-export const CAPABILITY_IDEA = 'idea';
 
 /**
  * Compose a card-generator prompt: role body (positioning) + category name +
@@ -55,22 +53,23 @@ function cardGenPrompt(roleBody: string, categoryName: string, moduleKey: string
 }
 
 const WORK_WORLD: CapabilitySource[] = [
-  { kind: 'bookDoc', key: 'work' },
-  { kind: 'bookDoc', key: 'world' },
+  { kind: 'cards', key: CATEGORY.work },
+  { kind: 'cards', key: CATEGORY.world },
 ];
 
 export const CAPABILITIES: Capability[] = [
   {
-    key: CAPABILITY_CHAT,
+    key: CAPABILITY.chat,
     name: '默认对话',
     icon: 'ai',
     kind: 'chat',
     prompt: '',
     output: 'auto',
     sources: [],
+    chatPicker: true,
   },
   {
-    key: CAPABILITY_POLISH,
+    key: CAPABILITY.polish,
     name: '润色',
     icon: 'edit',
     kind: 'action',
@@ -79,7 +78,7 @@ export const CAPABILITIES: Capability[] = [
     sources: [],
   },
   {
-    key: CAPABILITY_SUMMARY,
+    key: CAPABILITY.summary,
     name: '生成摘要',
     icon: 'list',
     kind: 'action',
@@ -88,56 +87,70 @@ export const CAPABILITIES: Capability[] = [
     sources: [{ kind: 'chapter', current: true }],
   },
   {
-    key: CAPABILITY_IDEA,
+    key: CAPABILITY.idea,
     name: '导向',
     icon: 'idea',
     kind: 'idea',
     prompt: STAGE1_WORK_PROMPT,
     output: 'auto',
     sources: [
-      { kind: 'template', key: 'work' },
-      { kind: 'template', key: 'character' },
+      { kind: 'template', key: CATEGORY.work },
+      { kind: 'template', key: CATEGORY.character },
     ],
   },
   {
-    key: 'character',
+    key: CAPABILITY.outline_overall,
+    name: '总纲生成',
+    icon: 'list',
+    kind: 'stage',
+    prompt: STAGE2_WORK_PROMPT,
+    output: 'auto',
+    sources: [
+      { kind: 'template', key: CATEGORY.outline_overall },
+      { kind: 'cards', key: CATEGORY.work },
+      { kind: 'cards', key: CATEGORY.character },
+    ],
+  },
+  {
+    key: CATEGORY.character,
     name: '人物生成',
     icon: 'user',
     kind: 'generator',
-    prompt: cardGenPrompt('你是人物设定助手，根据用户方向生成人物卡片。', '人物', 'character'),
+    prompt: cardGenPrompt('你是人物设定助手，根据用户方向生成人物卡片。', '人物', CATEGORY.character),
     output: 'auto',
-    sources: [{ kind: 'template', key: 'character' }, ...WORK_WORLD],
-    categoryKey: 'character',
+    sources: [{ kind: 'template', key: CATEGORY.character }, ...WORK_WORLD],
+    categoryKey: CATEGORY.character,
+    chatPicker: true,
   },
   {
-    key: 'place',
+    key: CATEGORY.place,
     name: '地点生成',
     icon: 'map',
     kind: 'generator',
-    prompt: cardGenPrompt('你是地点设定助手，根据用户方向生成地点卡片。', '地点', 'place'),
+    prompt: cardGenPrompt('你是地点设定助手，根据用户方向生成地点卡片。', '地点', CATEGORY.place),
     output: 'auto',
-    sources: [{ kind: 'template', key: 'place' }, ...WORK_WORLD],
-    categoryKey: 'place',
+    sources: [{ kind: 'template', key: CATEGORY.place }, ...WORK_WORLD],
+    categoryKey: CATEGORY.place,
   },
   {
-    key: 'org',
+    key: CATEGORY.org,
     name: '组织生成',
     icon: 'landmark',
     kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '组织', 'org'),
+    prompt: cardGenPrompt(CARD_GEN_PROMPT, '组织', CATEGORY.org),
     output: 'auto',
-    sources: [{ kind: 'template', key: 'org' }, ...WORK_WORLD],
-    categoryKey: 'org',
+    sources: [{ kind: 'template', key: CATEGORY.org }, ...WORK_WORLD],
+    categoryKey: CATEGORY.org,
   },
   {
-    key: 'item',
+    key: CATEGORY.item,
     name: '物品生成',
     icon: 'sword',
     kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '物品', 'item'),
+    prompt: cardGenPrompt(CARD_GEN_PROMPT, '物品', CATEGORY.item),
     output: 'auto',
-    sources: [{ kind: 'template', key: 'item' }],
-    categoryKey: 'item',
+    sources: [{ kind: 'template', key: CATEGORY.item }],
+    categoryKey: CATEGORY.item,
   },
 ];
 
@@ -175,6 +188,14 @@ export function listChatCapabilities(): Capability[] {
       capability.kind === 'generator' ||
       capability.kind === 'idea',
   );
+}
+
+/**
+ * Capabilities offered in the AI-Tab 能力/预设 picker. Each capability opts in
+ * via `chatPicker` so the picker stays curated instead of listing everything.
+ */
+export function listChatPickerCapabilities(): Capability[] {
+  return CAPABILITIES.filter(capability => capability.chatPicker);
 }
 
 /**

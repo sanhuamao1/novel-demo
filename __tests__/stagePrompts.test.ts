@@ -2,7 +2,7 @@
  * @format
  */
 
-import { STAGE1_DEF, STAGE1_WORK_PROMPT } from '../src/lib/stagePrompts';
+import { STAGE1_DEF, STAGE1_WORK_PROMPT, STAGE2_DEF, STAGE2_WORK_PROMPT } from '../src/lib/stagePrompts';
 
 describe('buildStagePrompt', () => {
   it('lists every product category with its note', () => {
@@ -20,6 +20,11 @@ describe('buildStagePrompt', () => {
     expect(STAGE1_WORK_PROMPT).toContain('【内容深度】');
   });
 
+  it('tells the model the work card title is the book title', () => {
+    expect(STAGE1_WORK_PROMPT).toContain('作品卡的 title 写这本书的书名');
+    expect(STAGE1_WORK_PROMPT).toContain('禁止写成「作品」「作品卡」');
+  });
+
   it('includes the stage title and role', () => {
     expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.title);
     expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.role);
@@ -28,5 +33,21 @@ describe('buildStagePrompt', () => {
   it('does not embed any body template headings', () => {
     // Templates come from the skeleton injection, never the stage prompt.
     expect(STAGE1_WORK_PROMPT).not.toContain('## 一、基础标识');
+  });
+});
+
+describe('stage ② (总纲) prompt', () => {
+  it('targets the 总纲 category with its title and role', () => {
+    expect(STAGE2_WORK_PROMPT).toContain('「总纲」');
+    expect(STAGE2_WORK_PROMPT).toContain(STAGE2_DEF.title);
+    expect(STAGE2_WORK_PROMPT).toContain(STAGE2_DEF.role);
+  });
+
+  it('injects the outline_overall guide', () => {
+    expect(STAGE2_WORK_PROMPT).toContain('【对齐作品卡】');
+  });
+
+  it('does not embed the outline body template headings', () => {
+    expect(STAGE2_WORK_PROMPT).not.toContain('## 一、核心坐标');
   });
 });

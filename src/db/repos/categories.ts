@@ -1,5 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
+import { CATEGORY } from '../../lib/keys';
 import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
 import type { CategoryRow, CategoryView } from '../types';
 
@@ -71,7 +72,7 @@ export async function getVolumeCategory(
   db: DB,
   bookId: string,
 ): Promise<CategoryRow | null> {
-  return getCategoryByKey(db, bookId, 'outline_volume');
+  return getCategoryByKey(db, bookId, CATEGORY.outline_volume);
 }
 
 /** Card counts per category in one grouped query (avoids N+1 on the grid). */

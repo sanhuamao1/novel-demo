@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { StageStatus } from '../lib/stages';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -6,33 +6,42 @@ type Props = {
   stages: StageStatus[];
   /** First unfinished stage; `stages.length` when all are done. */
   currentIndex: number;
+  /** The stage actually being viewed (highlighted); defaults to `currentIndex`. */
+  activeIndex?: number;
+  /** Tapping a wired stage switches to it. */
+  onSelect?: (index: number) => void;
 };
 
 /**
- * 「导向」四段进度条外壳。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
- * 纯展示，不处理点击——本轮只接通第一阶段。
+ * 「导向」四段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
+ * 接通且已完成/已解锁的段落可点击切换。
  */
-export function StageBar({ stages, currentIndex }: Props) {
+export function StageBar({ stages, currentIndex, activeIndex, onSelect }: Props) {
+  const active = activeIndex ?? currentIndex;
   return (
     <View style={styles.bar}>
       {stages.map((stage, index) => {
         const done = stage.done;
-        const current = !done && index === currentIndex;
-        const locked = !done && !stage.enabled;
+        const isActive = index === active;
+        const locked = !stage.enabled;
+        const pressable = !!onSelect && !locked;
         return (
           <View key={stage.key} style={styles.segment}>
-            <View
+            <Pressable
+              disabled={!pressable}
+              onPress={() => onSelect?.(index)}
               style={[
                 styles.chip,
                 done && styles.chipDone,
-                current && styles.chipCurrent,
+                isActive && styles.chipActive,
+                isActive && !done && styles.chipCurrent,
                 locked && styles.chipLocked,
               ]}>
               <Text
                 style={[
                   styles.num,
                   done && styles.numDone,
-                  current && styles.numCurrent,
+                  isActive && styles.numActive,
                   locked && styles.numLocked,
                 ]}>
                 {done ? '✓' : index + 1}
@@ -41,13 +50,13 @@ export function StageBar({ stages, currentIndex }: Props) {
                 style={[
                   styles.label,
                   done && styles.labelDone,
-                  current && styles.labelCurrent,
+                  isActive && styles.labelActive,
                   locked && styles.labelLocked,
                 ]}
                 numberOfLines={1}>
                 {stage.label}
               </Text>
-            </View>
+            </Pressable>
             {index < stages.length - 1 ? (
               <View style={[styles.link, done && styles.linkDone]} />
             ) : null}
@@ -62,7 +71,6 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: spacing.sm,
   },
   segment: {
     flexDirection: 'row',
@@ -83,6 +91,10 @@ const styles = StyleSheet.create({
   chipDone: {
     backgroundColor: 'rgba(56,189,248,0.14)',
   },
+  chipActive: {
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.22)',
+  },
   chipCurrent: {
     borderColor: colors.accent,
     backgroundColor: 'rgba(56,189,248,0.14)',
@@ -98,7 +110,7 @@ const styles = StyleSheet.create({
   numDone: {
     color: colors.accent,
   },
-  numCurrent: {
+  numActive: {
     color: colors.accent,
   },
   numLocked: {
@@ -113,7 +125,7 @@ const styles = StyleSheet.create({
   labelDone: {
     color: colors.textMuted,
   },
-  labelCurrent: {
+  labelActive: {
     color: colors.accent,
   },
   labelLocked: {
