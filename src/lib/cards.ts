@@ -6,6 +6,8 @@
  * supported — a single card must also live inside `items`.
  */
 
+import { CARD_GUIDE_SENTINEL } from './cardModule';
+
 export type ParsedCard = {
   /**
    * Existing card id the model wants to update. Only valid when it matches one
@@ -122,6 +124,12 @@ function stripLabelHint(line: string): string {
 export function sanitizeCardMarkdown(md: string): string {
   const kept: string[] = [];
   for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (line.includes(CARD_GUIDE_SENTINEL)) {
+      break;
+    }
+    if (/<!--[\s\S]*?-->/.test(line)) {
+      continue;
+    }
     if (/\{\{[^}]*\}\}/.test(line)) {
       continue;
     }

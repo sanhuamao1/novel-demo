@@ -7,7 +7,6 @@ import { PresetCapabilityScreen } from '../features/settings/PresetCapabilityScr
 import { CapabilityEditScreen } from '../features/settings/CapabilityEditScreen';
 import { BookFormScreen } from '../features/shelf/BookFormScreen';
 import { BookIdeaScreen } from '../features/shelf/BookIdeaScreen';
-import { BlueprintPreviewScreen } from '../features/shelf/BlueprintPreviewScreen';
 import { CardReviewScreen } from '../features/ai/CardReviewScreen';
 import { ShelfScreen } from '../features/shelf/ShelfScreen';
 import { TemplateEditScreen } from '../features/templates/TemplateEditScreen';
@@ -40,7 +39,6 @@ export function RootNavigator() {
       <Stack.Screen name="Main" component={MainTabs} />
       <Stack.Screen name="BookForm" component={BookFormScreen} />
       <Stack.Screen name="BookIdea" component={BookIdeaScreen} />
-      <Stack.Screen name="Blueprint" component={BlueprintPreviewScreen} />
       <Stack.Screen name="CardReview" component={CardReviewScreen} />
       <Stack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <Stack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />

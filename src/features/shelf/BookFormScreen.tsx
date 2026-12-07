@@ -69,7 +69,7 @@ export function BookFormScreen() {
           }}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel="AI 起书">
+          accessibilityLabel="导向">
           <AiIcon color={colors.accent} size={18} />
         </Pressable>
         <View style={styles.headerSpacer} />

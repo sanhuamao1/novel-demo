@@ -15,8 +15,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChevronIcon } from '../../components/CopyIcon';
+import { HistoryIcon } from '../../components/HistoryIcon';
 import { PromptDialog } from '../../components/PromptDialog';
 import { useToast } from '../../components/Toast';
+import { SettingIcon } from '../settings/SettingsIcons';
 import { AiIcon } from '../../nav/TabIcons';
 import { getDb } from '../../db/db';
 import { isAiConfigured } from '../../db/repos/aiConfigs';
@@ -65,7 +67,6 @@ export function ShelfScreen() {
   const [renaming, setRenaming] = useState<BookWithStats | null>(null);
   const [deleting, setDeleting] = useState<BookWithStats | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [debugOpen, setDebugOpen] = useState(false);
 
   const cardWidth = (width - spacing.lg * 2 - spacing.md) / 2;
 
@@ -85,13 +86,6 @@ export function ShelfScreen() {
       navigation.navigate('BookIdea');
     }
   }, [ensureAi, navigation]);
-
-  const debugItems: ActionSheetItem[] = [
-    { label: '起书历史', onPress: () => setHistoryOpen(true) },
-    { label: 'AI 配置', onPress: () => navigation.navigate('AiConfigList') },
-    { label: '预设与能力', onPress: () => navigation.navigate('PresetCapability') },
-    { label: '骨架模板', onPress: () => navigation.navigate('TemplateList') },
-  ];
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -183,30 +177,20 @@ export function ShelfScreen() {
         <Text style={styles.title}>书架</Text>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() => {
-              openBookIdea().catch(error => console.log('[Moxia] open book idea failed', error));
-            }}
+            onPress={() => navigation.navigate('AiConfigList')}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="AI 起书"
+            accessibilityLabel="AI 配置"
             style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-            <AiIcon color={colors.accent} size={20} />
+            <SettingIcon name="ai" color={colors.accent} size={20} />
           </Pressable>
           <Pressable
-            onPress={() => navigation.navigate('BookForm')}
+            onPress={() => setHistoryOpen(true)}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="新建作品"
+            accessibilityLabel="导向历史"
             style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-            <PlusGlyph color={colors.accent} size={20} />
-          </Pressable>
-          <Pressable
-            onPress={() => setDebugOpen(true)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="更多"
-            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-            <Text style={styles.moreGlyph}>⋯</Text>
+            <HistoryIcon color={colors.accent} size={20} />
           </Pressable>
         </View>
       </View>
@@ -239,8 +223,8 @@ export function ShelfScreen() {
               <AiIcon color={colors.accent} size={18} />
             </View>
             <View style={styles.emptyCardText}>
-              <Text style={styles.emptyCardTitle}>AI 起书</Text>
-              <Text style={styles.emptyCardSub}>对话构思，一键生成设定</Text>
+              <Text style={styles.emptyCardTitle}>导向</Text>
+              <Text style={styles.emptyCardSub}>分环节构思，逐层搭出作品</Text>
             </View>
             <ChevronIcon color={colors.textMuted} size={18} open={false} />
           </Pressable>
@@ -252,6 +236,35 @@ export function ShelfScreen() {
           renderItem={renderBook}
           numColumns={2}
           columnWrapperStyle={styles.row}
+          ListHeaderComponent={
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>作品</Text>
+              <View style={styles.sectionActions}>
+                <Pressable
+                  onPress={() => navigation.navigate('BookForm')}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="新建作品"
+                  style={({ pressed }) => [styles.sectionButton, pressed && styles.cardPressed]}>
+                  <PlusGlyph color={colors.accent} size={15} />
+                  <Text style={styles.sectionButtonText}>新建</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    openBookIdea().catch(error =>
+                      console.log('[Moxia] open book idea failed', error),
+                    );
+                  }}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="导向"
+                  style={({ pressed }) => [styles.sectionButton, pressed && styles.cardPressed]}>
+                  <AiIcon color={colors.accent} size={14} />
+                  <Text style={styles.sectionButtonText}>导向</Text>
+                </Pressable>
+              </View>
+            </View>
+          }
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
           showsVerticalScrollIndicator={false}
         />
@@ -262,12 +275,6 @@ export function ShelfScreen() {
         title={menuBook?.title}
         items={menuItems}
         onClose={() => setMenuBook(null)}
-      />
-
-      <ActionSheet
-        visible={debugOpen}
-        items={debugItems}
-        onClose={() => setDebugOpen(false)}
       />
 
       <SessionSwitcherSheet
@@ -331,16 +338,41 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.surface,
   },
-  moreGlyph: {
-    color: colors.textMuted,
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 24,
-  },
   title: {
     color: colors.text,
     fontSize: 32,
     fontWeight: '800',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.sm,
+  },
+  sectionTitle: {
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '800',
+  },
+  sectionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  sectionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  sectionButtonText: {
+    color: colors.accent,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
   },
   loading: {
     flex: 1,

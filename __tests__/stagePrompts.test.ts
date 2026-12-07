@@ -1,0 +1,32 @@
+/**
+ * @format
+ */
+
+import { STAGE1_DEF, STAGE1_WORK_PROMPT } from '../src/lib/stagePrompts';
+
+describe('buildStagePrompt', () => {
+  it('lists every product category with its note', () => {
+    expect(STAGE1_WORK_PROMPT).toContain('「作品」');
+    expect(STAGE1_WORK_PROMPT).toContain('「人物」');
+    expect(STAGE1_WORK_PROMPT).toContain('主角 1–2 张');
+    expect(STAGE1_WORK_PROMPT).toContain('核心角色 2–4 张');
+    expect(STAGE1_WORK_PROMPT).toContain('单主角还是双主角');
+    expect(STAGE1_WORK_PROMPT).toContain('cards JSON');
+  });
+
+  it('injects the guides of each referenced module', () => {
+    // work guide contains the framework overview; character guide the depth rules.
+    expect(STAGE1_WORK_PROMPT).toContain('【框架速览】');
+    expect(STAGE1_WORK_PROMPT).toContain('【内容深度】');
+  });
+
+  it('includes the stage title and role', () => {
+    expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.title);
+    expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.role);
+  });
+
+  it('does not embed any body template headings', () => {
+    // Templates come from the skeleton injection, never the stage prompt.
+    expect(STAGE1_WORK_PROMPT).not.toContain('## 一、基础标识');
+  });
+});

@@ -5,6 +5,10 @@ export const SETTING_CURRENT_BOOK = 'currentBookId';
 export const SETTING_AI_LAST_MODEL = 'aiLastModel';
 /** The `PRESET_VERSION` the current data was seeded with (see db/db.ts). */
 export const SETTING_PRESETS_VERSION = 'presetsVersion';
+/** AI Tab mode: `chat` (常规) or `stage` (导向). Remembered across launches. */
+export const SETTING_AI_TAB_MODE = 'aiTabMode';
+
+export type AiTabMode = 'chat' | 'stage';
 
 /** Key/value app settings (repos keep SQL out of the UI layer). */
 export async function getSetting(db: DB, key: string): Promise<string | null> {
@@ -89,4 +93,13 @@ export async function setLastUsedModel(
   } else {
     await deleteSetting(db, SETTING_AI_LAST_MODEL);
   }
+}
+
+/** Last AI Tab mode (`chat` / `stage`), defaulting to `chat`. */
+export async function getAiTabMode(db: DB): Promise<AiTabMode> {
+  return (await getSetting(db, SETTING_AI_TAB_MODE)) === 'stage' ? 'stage' : 'chat';
+}
+
+export async function setAiTabMode(db: DB, mode: AiTabMode): Promise<void> {
+  await setSetting(db, SETTING_AI_TAB_MODE, mode);
 }

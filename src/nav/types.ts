@@ -3,7 +3,6 @@ export type RootStackParamList = {
   Main: undefined;
   BookForm: undefined;
   BookIdea: { sessionId?: string } | undefined;
-  Blueprint: { messageId: string };
   CardReview: { messageId: string };
   // Debug/config screens reachable from the shelf (same components as Settings).
   AiConfigList: undefined;

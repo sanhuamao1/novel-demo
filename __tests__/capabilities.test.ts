@@ -53,15 +53,22 @@ describe('capability registry', () => {
     expect(merged.model).toBe(base.model);
   });
 
-  it('wires the skeleton semantics into idea and generator prompts', () => {
+  it('wires the stage-1 skeleton semantics into the idea prompt', () => {
     const idea = getCapability('idea');
+    expect(idea?.name).toBe('导向');
     expect(idea?.prompt).toContain('骨架模板');
-    expect(idea?.prompt).toContain('最多问 4 个问题');
-    expect(idea?.prompt).toContain('禁止旁白');
-    expect(idea?.sources).toHaveLength(10);
+    expect(idea?.prompt).toContain('【生成指引】');
+    expect(idea?.prompt).toContain('【框架速览】');
+    expect(idea?.sources.map(source => ('key' in source ? source.key : source.kind))).toEqual([
+      'work',
+      'character',
+    ]);
 
     for (const key of ['character', 'place', 'org', 'item']) {
       expect(getCapability(key)?.prompt).toContain('骨架模板');
     }
+    // The character guide (moved into its card module) now feeds the generator.
+    expect(getCapability('character')?.prompt).toContain('【生成指引】');
+    expect(getCapability('place')?.prompt).toContain('【生成指引】');
   });
 });

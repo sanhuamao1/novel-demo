@@ -8,6 +8,7 @@ import {
   type ReplyQuestion,
 } from '../lib/reply';
 import type { CategoryLite } from '../lib/adoptCards';
+import type { ParsedCard } from '../lib/cards';
 import type { AiMessageStatus } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CardReply } from './CardReply';
@@ -32,9 +33,10 @@ type Props = {
   questionAnswerText?: string;
   onAnswerQuestion?: (question: ReplyQuestion, payload: AnswerPayload) => void;
   onReroll?: (question: ReplyQuestion) => void;
-  /** `idea` renders card replies as a blueprint summary instead of adoptable cards. */
+  /** `idea` renders card replies inline as adoptable stage drafts. */
   variant?: 'chat' | 'idea';
-  onOpenBlueprint?: () => void;
+  /** Adopt this message's cards as the current stage draft (idea variant). */
+  onAdopt?: (cards: ParsedCard[]) => void;
   /** Read-only `@` association tags shown above a user message's text. */
   turnTags?: { key: string; label: string; color?: string }[];
 };
@@ -53,7 +55,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   onAnswerQuestion,
   onReroll,
   variant = 'chat',
-  onOpenBlueprint,
+  onAdopt,
   turnTags,
 }: Props) {
   const isUser = role === 'user';
@@ -149,24 +151,12 @@ export const MessageBubble = memo(function MessageBubbleView({
           />
         ) : reply && reply.type === 'cards' ? (
           variant === 'idea' ? (
-            <View style={styles.blueprint}>
-              <Text style={styles.blueprintTitle}>已生成蓝图</Text>
-              <Text style={styles.blueprintMeta}>{reply.items.length} 张卡片</Text>
-              {reply.items.slice(0, 6).map((card, index) => (
-                <Text key={`${index}-${card.title}`} style={styles.blueprintItem} numberOfLines={1}>
-                  · {card.categoryName ? `${card.categoryName} · ` : ''}
-                  {card.title}
-                </Text>
-              ))}
-              {reply.items.length > 6 ? (
-                <Text style={styles.blueprintItem}>…</Text>
-              ) : null}
-              {onOpenBlueprint ? (
-                <Pressable onPress={onOpenBlueprint} style={styles.blueprintButton}>
-                  <Text style={styles.blueprintButtonText}>查看蓝图 / 创建作品</Text>
-                </Pressable>
-              ) : null}
-            </View>
+            <IdeaCardList
+              cards={reply.items}
+              adopted={meta.adopted}
+              itemNameById={itemNameById}
+              onAdopt={onAdopt}
+            />
           ) : (
             <CardReply
               cards={reply.items}
@@ -201,6 +191,74 @@ export const MessageBubble = memo(function MessageBubbleView({
     </View>
   );
 });
+
+/** Inline, adoptable card list for the `idea` (导向) variant. */
+function IdeaCardList({
+  cards,
+  adopted,
+  itemNameById,
+  onAdopt,
+}: {
+  cards: ParsedCard[];
+  adopted: boolean;
+  itemNameById: Map<string, string>;
+  onAdopt?: (cards: ParsedCard[]) => void;
+}) {
+  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
+  const toggle = (index: number) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
+  return (
+    <View style={styles.stageCards}>
+      {cards.map((card, index) => {
+        const open = !collapsed.has(index);
+        return (
+          <View key={`${index}-${card.title}`} style={styles.stageCard}>
+            <Pressable
+              onPress={() => toggle(index)}
+              style={({ pressed }) => [styles.stageCardHead, pressed && styles.stageCardPressed]}>
+              <View style={styles.stageCardTitleWrap}>
+                {card.categoryName ? (
+                  <Text style={styles.stageCardCategory}>{card.categoryName}</Text>
+                ) : null}
+                <Text style={styles.stageCardTitle} numberOfLines={2}>
+                  {card.title}
+                </Text>
+              </View>
+              <Text style={styles.stageCardChevron}>{open ? '▾' : '▸'}</Text>
+            </Pressable>
+            {open && card.contentMd.trim() ? (
+              <View style={styles.stageCardBody}>
+                <MarkdownBlock value={card.contentMd} itemNameById={itemNameById} selectable />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      {adopted ? (
+        <View style={[styles.adoptButton, styles.adoptDone]}>
+          <Text style={styles.adoptDoneText}>已采纳</Text>
+        </View>
+      ) : (
+        <Pressable
+          onPress={() => onAdopt?.(cards)}
+          disabled={!onAdopt}
+          style={({ pressed }) => [styles.adoptButton, pressed && styles.stageCardPressed]}>
+          <Text style={styles.adoptButtonText}>采纳</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
 
 /** Collapsible "thinking process" block shown above a finished reply. */
 function ThinkingBlock({ text }: { text: string }) {
@@ -329,32 +387,69 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     lineHeight: 18,
   },
-  blueprint: {
-    gap: spacing.xs,
+  stageCards: {
+    gap: spacing.sm,
+    alignSelf: 'stretch',
   },
-  blueprintTitle: {
+  stageCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+    overflow: 'hidden',
+  },
+  stageCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  stageCardPressed: {
+    opacity: 0.7,
+  },
+  stageCardTitleWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  stageCardCategory: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  stageCardTitle: {
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: '800',
   },
-  blueprintMeta: {
+  stageCardChevron: {
     color: colors.textMuted,
-    fontSize: fontSize.xs,
-  },
-  blueprintItem: {
-    color: colors.text,
     fontSize: fontSize.sm,
   },
-  blueprintButton: {
-    marginTop: spacing.sm,
-    height: 40,
+  stageCardBody: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  adoptButton: {
+    height: 38,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.accent,
   },
-  blueprintButtonText: {
+  adoptButtonText: {
     color: colors.onAccent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
+  },
+  adoptDone: {
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
+  adoptDoneText: {
+    color: colors.accent,
     fontSize: fontSize.sm,
     fontWeight: '800',
   },

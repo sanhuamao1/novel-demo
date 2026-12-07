@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -20,11 +20,13 @@ import { BackButton } from '../../components/BackButton';
 import { GeneratingIndicator } from '../../components/GeneratingIndicator';
 import { MessageBubble } from '../../components/MessageBubble';
 import { SendIcon } from '../../components/SendIcon';
+import { StageBar } from '../../components/StageBar';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import { getSession } from '../../db/repos/aiSessions';
+import { setAiTabMode } from '../../db/repos/settings';
 import type { AiMessageRow, AiSessionRow } from '../../db/types';
 import {
   abort,
@@ -35,7 +37,18 @@ import {
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
+import type { ParsedCard } from '../../lib/cards';
+import {
+  adoptStageCards,
+  createWorkFromAdopted,
+  draftHasWorkCard,
+  latestAdoptedDraft,
+  STAGES,
+  stageEnabled,
+  type AdoptedDraft,
+} from '../../lib/stages';
 import type { RootStackParamList } from '../../nav/types';
+import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -48,6 +61,7 @@ export function BookIdeaScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const toast = useToast();
+  const { selectBook } = useCurrentBook();
   const inputRef = useRef<TextInputInstance | null>(null);
   const listRef = useRef<FlatList<AiMessageRow>>(null);
   /** Follow the bottom while it stays pinned there (default on entry). */
@@ -63,6 +77,8 @@ export function BookIdeaScreen() {
   const [configured, setConfigured] = useState(true);
   const [seeds, setSeeds] = useState<string[]>([]);
   const [seedsLoading, setSeedsLoading] = useState(false);
+  const [adoptedDraft, setAdoptedDraft] = useState<AdoptedDraft | null>(null);
+  const [creating, setCreating] = useState(false);
   const seedsRequestedRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -76,6 +92,7 @@ export function BookIdeaScreen() {
     const rows = await listMessages(db, target.id);
     setSession(target);
     setMessages(rows);
+    setAdoptedDraft(await latestAdoptedDraft(db, target.id));
     setStreaming(false);
     setLoading(false);
     stickToBottomRef.current = true;
@@ -231,6 +248,52 @@ export function BookIdeaScreen() {
     [submitText],
   );
 
+  /** Mark a message's cards as the adopted stage-1 draft (no DB book yet). */
+  const handleAdopt = useCallback(
+    async (messageId: string, cards: ParsedCard[]) => {
+      if (!session) {
+        return;
+      }
+      const db = await getDb();
+      await adoptStageCards(db, session.id, messageId, cards);
+      const rows = await listMessages(db, session.id);
+      setMessages(rows);
+      setAdoptedDraft(await latestAdoptedDraft(db, session.id));
+      toast.success('已采纳');
+    },
+    [session, toast],
+  );
+
+  /** Build the book from the adopted draft, then enter the book's 导向 mode. */
+  const handleCreate = useCallback(async () => {
+    if (creating || !adoptedDraft || !draftHasWorkCard(adoptedDraft)) {
+      return;
+    }
+    setCreating(true);
+    try {
+      const db = await getDb();
+      const bookId = await createWorkFromAdopted(db, adoptedDraft);
+      await setAiTabMode(db, 'stage');
+      await selectBook(bookId);
+      navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '创建失败，请重试。');
+      setCreating(false);
+    }
+  }, [creating, adoptedDraft, selectBook, navigation, toast]);
+
+  const stageStages = useMemo(
+    () =>
+      STAGES.map((stage, index) => ({
+        ...stage,
+        done: index === 0 && draftHasWorkCard(adoptedDraft),
+        enabled: stageEnabled(stage),
+      })),
+    [adoptedDraft],
+  );
+
+  const canCreate = draftHasWorkCard(adoptedDraft) && !creating;
+
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => (
       <MessageBubble
@@ -246,10 +309,14 @@ export function BookIdeaScreen() {
         }
         onAnswerQuestion={handleAnswer}
         onReroll={handleReroll}
-        onOpenBlueprint={() => navigation.navigate('Blueprint', { messageId: item.id })}
+        onAdopt={cards => {
+          handleAdopt(item.id, cards).catch(error =>
+            console.log('[Moxia] adopt stage cards failed', error),
+          );
+        }}
       />
     ),
-    [messages, handleAnswer, handleReroll, navigation],
+    [messages, handleAnswer, handleReroll, handleAdopt],
   );
 
   return (
@@ -257,7 +324,7 @@ export function BookIdeaScreen() {
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title} numberOfLines={1}>
-          {session?.title && session.title !== '未命名会话' ? session.title : '灵感起书'}
+          {session?.title && session.title !== '未命名会话' ? session.title : '导向'}
         </Text>
       </View>
 
@@ -268,6 +335,18 @@ export function BookIdeaScreen() {
           <Text style={styles.configBannerText}>还没有可用的 AI 模型，点此配置 →</Text>
         </Pressable>
       ) : null}
+
+      <View style={styles.stageRow}>
+        <StageBar stages={stageStages} currentIndex={0} />
+        <Pressable
+          onPress={() => {
+            handleCreate().catch(error => console.log('[Moxia] create work failed', error));
+          }}
+          disabled={!canCreate}
+          style={[styles.createButton, !canCreate && styles.disabled]}>
+          <Text style={styles.createText}>{creating ? '创建中…' : '创建作品'}</Text>
+        </Pressable>
+      </View>
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loading ? (
@@ -386,6 +465,28 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: fontSize.sm,
     fontWeight: '700',
+  },
+  stageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  createButton: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.accent,
+  },
+  createText: {
+    color: colors.onAccent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
   },
   content: {
     flex: 1,

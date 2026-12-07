@@ -1,11 +1,10 @@
 import {
-  BOOK_IDEA_INSTRUCTIONS,
   CARD_GEN_PROMPT,
-  CHARACTER_GEN_PROMPT,
-  PLACE_GEN_PROMPT,
   POLISH_PROMPT,
   SUMMARY_PROMPT,
+  getCardModule,
 } from '../db/prompts';
+import { STAGE1_WORK_PROMPT } from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
 import { parseSceneModel, type SceneModelJson } from './sceneModel';
 
@@ -38,27 +37,21 @@ export const CAPABILITY_POLISH = 'polish';
 export const CAPABILITY_SUMMARY = 'summary';
 export const CAPABILITY_IDEA = 'idea';
 
-/** Skeleton keys seeded by `db/seed.ts`, in display order. */
-export const SKELETON_KEYS = [
-  'character',
-  'place',
-  'org',
-  'item',
-  'world',
-  'work',
-  'outline_overall',
-  'outline_volume',
-  'outline_chapter',
-  'event',
-] as const;
-
-function cardGenPrompt(roleBody: string, categoryName: string): string {
+/**
+ * Compose a card-generator prompt: role body (positioning) + category name +
+ * skeleton reference + the card module's generation guide + output shape.
+ */
+function cardGenPrompt(roleBody: string, categoryName: string, moduleKey: string): string {
+  const guide = getCardModule(moduleKey)?.guide ?? '';
   return [
     roleBody.trim(),
     `categoryName 固定填「${categoryName}」。`,
     '正文按「骨架模板」中对应分类的骨架小节与顺序填写（格式细则见输出要求，不要照抄示例）。',
+    guide,
     '【输出形态】默认以卡片形式产出或修改设定；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（具体路由与格式见「输出要求」）。',
-  ].join('\n');
+  ]
+    .filter(part => part && part.trim())
+    .join('\n');
 }
 
 const WORK_WORLD: CapabilitySource[] = [
@@ -96,19 +89,22 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     key: CAPABILITY_IDEA,
-    name: '灵感起书',
+    name: '导向',
     icon: 'idea',
     kind: 'idea',
-    prompt: BOOK_IDEA_INSTRUCTIONS,
+    prompt: STAGE1_WORK_PROMPT,
     output: 'auto',
-    sources: SKELETON_KEYS.map(key => ({ kind: 'template', key }) as CapabilitySource),
+    sources: [
+      { kind: 'template', key: 'work' },
+      { kind: 'template', key: 'character' },
+    ],
   },
   {
     key: 'character',
     name: '人物生成',
     icon: 'user',
     kind: 'generator',
-    prompt: cardGenPrompt(CHARACTER_GEN_PROMPT, '人物'),
+    prompt: cardGenPrompt('你是人物设定助手，根据用户方向生成人物卡片。', '人物', 'character'),
     output: 'auto',
     sources: [{ kind: 'template', key: 'character' }, ...WORK_WORLD],
     categoryKey: 'character',
@@ -118,7 +114,7 @@ export const CAPABILITIES: Capability[] = [
     name: '地点生成',
     icon: 'map',
     kind: 'generator',
-    prompt: cardGenPrompt(PLACE_GEN_PROMPT, '地点'),
+    prompt: cardGenPrompt('你是地点设定助手，根据用户方向生成地点卡片。', '地点', 'place'),
     output: 'auto',
     sources: [{ kind: 'template', key: 'place' }, ...WORK_WORLD],
     categoryKey: 'place',
@@ -128,7 +124,7 @@ export const CAPABILITIES: Capability[] = [
     name: '组织生成',
     icon: 'landmark',
     kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '组织'),
+    prompt: cardGenPrompt(CARD_GEN_PROMPT, '组织', 'org'),
     output: 'auto',
     sources: [{ kind: 'template', key: 'org' }, ...WORK_WORLD],
     categoryKey: 'org',
@@ -138,7 +134,7 @@ export const CAPABILITIES: Capability[] = [
     name: '物品生成',
     icon: 'sword',
     kind: 'generator',
-    prompt: cardGenPrompt(CARD_GEN_PROMPT, '物品'),
+    prompt: cardGenPrompt(CARD_GEN_PROMPT, '物品', 'item'),
     output: 'auto',
     sources: [{ kind: 'template', key: 'item' }],
     categoryKey: 'item',

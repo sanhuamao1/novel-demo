@@ -232,5 +232,13 @@ describe('sanitizeCardMarkdown', () => {
       cards: [{ categoryName: '', title: '林野', contentMd: '- 身份：医生' }],
     });
   });
+
+  it('cuts a leaked generation guide and drops html comments', () => {
+    const md =
+      '## 一、基础标识\n- 类型/题材：玄幻\n' +
+      '<!-- 以下为生成指引 -->\n' +
+      '【生成指引】（仅用于生成判断）\n一、主驱动判断：目标驱动';
+    expect(sanitizeCardMarkdown(md)).toBe('## 一、基础标识\n- 类型/题材：玄幻');
+  });
 });
 

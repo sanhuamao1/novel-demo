@@ -59,7 +59,7 @@ index.js
 App.tsx
 src/
   nav/
-    RootNavigator.tsx    书架 / 工作台 / 新建作品 / 灵感起书 / 蓝图 / 卡片审核 + 设置类页面
+    RootNavigator.tsx    书架 / 工作台 / 新建作品 / 导向 / 卡片审核 + 设置类页面
     MainTabs.tsx         5 Tab（章节 / 大纲 / 设定 / AI / 设置）
     TabIcons.tsx         Tab 图标（SVG）
     types.ts             导航参数类型
@@ -81,7 +81,9 @@ src/
     graphLayout.ts       环形 / BFS 布局
     mdInsert.ts mdNormalize.ts
     categoryIcon.ts     分类图标键与默认图标
-    cards.ts             卡片载荷解析 + 正文清洗
+    cards.ts             卡片载荷解析 + 正文清洗（按 `【生成指引】` 哨兵截断）
+    cardModule.ts        卡片模块：正文模板 + 生成指引（`CARD_GUIDE_MARKER` 切分）
+    stagePrompts.ts      导向阶段提示词组装（`buildStagePrompt` + `STAGE1_DEF`）
     reply.ts             统一回复协议（text / cards / question）+ 思考提取
     adoptCards.ts        卡片采纳落库 + 冲突策略 + 分类解析
     messageMeta.ts       消息 meta_json 读取
@@ -100,7 +102,7 @@ src/
                          MarkdownView/RefChip/RefPicker/ContentRefPicker/RelationGraph…
                          MessageBubble/CardReply/QuestionCard/DiffView/ContextRing…）
   features/
-    shelf/       ShelfScreen BookFormScreen BookIdeaScreen BlueprintPreviewScreen
+    shelf/       ShelfScreen BookFormScreen BookIdeaScreen (导向)
     chapters/    ChapterListScreen ChapterEditorScreen EditorAiBar PolishPopover
                  VersionListScreen VersionDiffScreen
     outline/     OutlineHomeScreen
@@ -115,7 +117,7 @@ src/
     contextBuilder.ts        能力 → system 拼接
     polishRuntime.ts polishMessages.ts    润色一次性流式（不落会话）
     summaryRuntime.ts summaryMessages.ts  摘要一次性非流式
-    ideaSeedsRuntime.ts      灵感起书空对话的「一句话故事」种子（一次性）
+    ideaSeedsRuntime.ts      导向空对话的「一句话故事」种子（一次性）
     sessionUtils.ts
   state/CurrentBookContext.tsx
   theme/tokens.ts

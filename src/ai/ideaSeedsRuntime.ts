@@ -1,7 +1,7 @@
 import { getDb } from '../db/db';
 import { listConfigs } from '../db/repos/aiConfigs';
 import { getLastUsedModel } from '../db/repos/settings';
-import { IDEA_SEED_PROMPT } from '../db/prompts';
+import { ONE_LINE_STORY_PROMPT } from '../db/prompts';
 import { parseSeeds } from '../lib/ideaSeeds';
 import { chooseModel } from '../lib/sceneModel';
 import { chatOnce } from '../lib/sse';
@@ -23,7 +23,7 @@ export async function generateIdeaSeeds(count = 4): Promise<string[]> {
   }
   const requestConfig = { ...config, model: choice.model };
   const raw = await chatOnce(requestConfig, [
-    { role: 'system', content: IDEA_SEED_PROMPT },
+    { role: 'system', content: ONE_LINE_STORY_PROMPT },
     { role: 'user', content: `给我 ${count} 个不同题材的一句话故事灵感。` },
   ]);
   return parseSeeds(raw, count);

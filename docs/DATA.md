@@ -351,6 +351,8 @@ type TextReply = { type: 'text'; content: string };
 
 ### 4.3 骨架模板（10 份，`md_templates`，`kind='skeleton'`）
 
+每份卡片在 `src/db/prompts.ts` 的 `CARD_MODULES` 里由**一段原始文本**定义：正文模板 +（可选）生成指引，以 `CARD_GUIDE_MARKER` 分隔（`lib/cardModule.ts`）。`splitCardModule` 派生出 `SKELETON_PROMPTS`（只含模板）与 `guide`（只进提示词）；指引永写入 `md_templates`，输出时由 `sanitizeCardMarkdown` 按 `【生成指引】` 哨兵截断兜底。新增卡片只改 `CARD_MODULES` 一处。
+
 | key | 名称 | 用途 | 小节结构 |
 |---|---|---|---|
 | `character` | 人物 | 人物卡预填 + 人物生成结构 | 角色卡封面 / 基础信息 / 人格类型 / 角色原型 / 成长与经历 |
@@ -358,13 +360,13 @@ type TextReply = { type: 'text'; content: string };
 | `org` | 组织 | 组织卡预填 + 组织生成结构 | 基本信息 / 组织详情 / 组织类型 / 外部关系 |
 | `item` | 物品 | 物品卡预填 + 物品生成结构 | 概览 / 来历 / 作用 |
 | `world` | 世界观 | 世界观文档卡预填 | 规则 / 历史 / 地理 |
-| `work` | 作品 | 作品文档卡预填 | 基础标识 / 一句话梗概 / 简介 / 作品设定 / 读者情绪承诺 / 卖点差异化 |
+| `work` | 作品 | 作品文档卡预填 + 阶段①正文模板 | 基础标识 / 一句话梗概 / 简介 / 读者情绪承诺 / 卖点差异化 |
 | `outline_overall` | 总纲 | 总纲文档卡预填 | 宏观结构 / 辅线清单 / 线索交汇点 / 结局预设 / 必须闭环的承诺 |
 | `outline_volume` | 篇纲 | 篇纲卡预填 | 本篇定位 / 核心目标与冲突 / 篇章结构 / 关键事件 / 人物与关系 / 伏笔与承诺 / 结尾钩子 |
 | `outline_chapter` | 章纲 | 章纲卡预填 | 本章定位 / 本章目标 / 场景节拍 / 冲突与抉择 / 结尾钩子 / 伏笔与人物 |
 | `event` | 事件 | 事件卡预填 | 时间 / 发生 / 影响 |
 
-> 正文原文以 `src/db/prompts.ts` 为准。
+> 正文原文以 `src/db/prompts.ts` 的 `CARD_MODULES` 为准。
 
 ### 4.4 能力清单（代码常量，`lib/capabilities.ts`）
 
@@ -373,13 +375,13 @@ type TextReply = { type: 'text'; content: string };
 | `chat` | 默认对话 | chat | auto | 无 |
 | `polish` | 润色 | action | text | 无（用选区） |
 | `summary` | 生成摘要 | action | text | `chapter:current` |
-| `idea` | 灵感起书 | idea | auto | 全部 10 份骨架模板 |
+| `idea` | 导向 | idea | auto | `template:work` + `template:character` |
 | `character` | 人物生成 | generator | auto | `template:character` + `bookDoc:work` + `bookDoc:world` |
 | `place` | 地点生成 | generator | auto | `template:place` + work + world |
 | `org` | 组织生成 | generator | auto | `template:org` + work + world |
 | `item` | 物品生成 | generator | auto | `template:item` |
 
-- `kind`：`chat` 默认对话、`action` 章节内一次性动作（润色 / 摘要）、`generator` 卡片生成、`idea` 灵感起书。
+- `kind`：`chat` 默认对话、`action` 章节内一次性动作（润色 / 摘要）、`generator` 卡片生成、`idea` 导向分阶段创作。
 - `output`：`text` 纯文本；`cards` 强制卡片 JSON；`auto` 按需在 text / question / cards 间路由。
 - 生成能力带 `categoryKey`（`character` / `place` / `org` / `item`），用于分类默认生成能力。
 - 内置能力的提示词 / 模型可被 `app_settings.capabilityOverrides` 全局覆盖（见 §2 `app_settings`）。

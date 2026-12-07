@@ -127,7 +127,7 @@ export function CardReviewScreen() {
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [overrides, setOverrides] = useState<Record<number, string>>({});
   const [pickerIndex, setPickerIndex] = useState<number | null>(null);
-  /** Collapsed card indices (default: all expanded, per 灵感起书). */
+  /** Collapsed card indices (default: all expanded). */
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   /** Applied change-block ids per card index (update cards only). */
   const [appliedBlocks, setAppliedBlocks] = useState<Record<number, Set<string>>>({});

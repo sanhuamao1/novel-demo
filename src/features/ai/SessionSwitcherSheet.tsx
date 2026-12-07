@@ -58,9 +58,9 @@ function sessionPrefix(
     }
   }
   if (session.capability_key === 'chat') {
-    return scope === 'global' ? '起书' : '对话';
+    return scope === 'global' ? '导向' : '对话';
   }
-  return getCapability(session.capability_key)?.name ?? (scope === 'global' ? '起书' : '对话');
+  return getCapability(session.capability_key)?.name ?? (scope === 'global' ? '导向' : '对话');
 }
 
 export function SessionSwitcherSheet({
@@ -257,7 +257,7 @@ export function SessionSwitcherSheet({
             onPress={() => {}}>
             <View style={styles.handle} />
             <View style={styles.headerRow}>
-              <Text style={styles.sheetTitle}>{scope === 'global' ? '起书历史' : '会话'}</Text>
+              <Text style={styles.sheetTitle}>{scope === 'global' ? '导向历史' : '会话'}</Text>
               <SearchInput
                 value={query}
                 onChangeText={setQuery}
@@ -275,7 +275,7 @@ export function SessionSwitcherSheet({
               </View>
             ) : filtered.length === 0 ? (
               <Text style={styles.empty}>
-                {scope === 'global' ? '还没有起书记录' : '还没有已发消息的会话'}
+                {scope === 'global' ? '还没有导向记录' : '还没有已发消息的会话'}
               </Text>
             ) : (
               <FlatList
