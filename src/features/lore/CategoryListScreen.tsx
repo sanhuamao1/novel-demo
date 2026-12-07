@@ -35,9 +35,7 @@ import { SearchInput } from '../../components/SearchInput';
 import { CardsIcon, RelationIcon } from '../../components/ViewModeIcon';
 import { PinIcon } from '../../components/PinIcon';
 import { RefPopover } from '../../components/RefPopover';
-import { RelationEditor } from '../../components/RelationEditor';
 import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
-import type { RelationConfig } from '../../components/RelationRow';
 import { getDb } from '../../db/db';
 import {
   countCardsByCategory,
@@ -64,7 +62,15 @@ import {
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
-import { parseRelations, serializeRelations } from '../../lib/relations';
+import type { RelDir, Relation, RelationConfig } from '../../lib/relations';
+import {
+  addRelationText,
+  normalizeRelationText,
+  parseRelations,
+  removeRelationText,
+  serializeRelations,
+  setRelationDescText,
+} from '../../lib/relations';
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -109,7 +115,6 @@ export function CategoryListScreen() {
 
   const [relationText, setRelationText] = useState('');
   const [graphLayout, setGraphLayout] = useState<Record<string, Pt>>({});
-  const [relationExpanded, setRelationExpanded] = useState(false);
   const [relayoutNonce, setRelayoutNonce] = useState(0);
   const [graphLocked, setGraphLocked] = useState(true);
   const [nodePopover, setNodePopover] = useState<{
@@ -273,7 +278,6 @@ export function CategoryListScreen() {
           .catch(error => console.log('[Moxia] remember lore category failed', error));
       }
       setView('cards');
-      setRelationExpanded(false);
       setNodePopover(null);
       setQuery('');
       setSearchOpen(false);
@@ -297,13 +301,12 @@ export function CategoryListScreen() {
     () => ({
       forward: category?.rel_forward === 1,
       both: category?.rel_both === 1,
+      own: category?.rel_own === 1,
       desc: category?.rel_desc === 1,
     }),
     [category],
   );
 
-  const cardTitles = useMemo(() => items.map(item => item.title), [items]);
-  const titleSet = useMemo(() => new Set(cardTitles), [cardTitles]);
   const graphNodes = useMemo<GraphNode[]>(
     () => items.map(item => ({ id: item.id, label: item.title })),
     [items],
@@ -313,12 +316,22 @@ export function CategoryListScreen() {
     [items],
   );
   const parsedRelations = useMemo(() => parseRelations(relationText), [relationText]);
+  const hasOwnRelation = useMemo(
+    () => parsedRelations.relations.some(relation => relation.dir === 'own'),
+    [parsedRelations],
+  );
+  const graphLayoutKind = hasOwnRelation
+    ? 'containment'
+    : category?.rel_forward === 1 && category?.rel_both === 0
+      ? 'bfs'
+      : 'ring';
+  const itemIdSet = useMemo(() => new Set(items.map(item => item.id)), [items]);
   const invalidCount = useMemo(
     () =>
       parsedRelations.relations.filter(
-        relation => !titleSet.has(relation.from) || !titleSet.has(relation.to),
+        relation => !itemIdSet.has(relation.fromId) || !itemIdSet.has(relation.toId),
       ).length,
-    [parsedRelations, titleSet],
+    [parsedRelations, itemIdSet],
   );
 
   const handleAdd = useCallback(async () => {
@@ -422,10 +435,63 @@ export function CategoryListScreen() {
     const cleaned = parsed.lines.filter(
       line =>
         line.kind !== 'relation' ||
-        (titleSet.has(line.relation.from) && titleSet.has(line.relation.to)),
+        (itemIdSet.has(line.relation.fromId) && itemIdSet.has(line.relation.toId)),
     );
-    handleRelationChange(serializeRelations(cleaned));
-  }, [relationText, titleSet, handleRelationChange]);
+    handleRelationChange(normalizeRelationText(serializeRelations(cleaned)));
+  }, [relationText, itemIdSet, handleRelationChange]);
+
+  const handleCreateRelation = useCallback(
+    (fromId: string, toId: string, dir: RelDir) => {
+      const fromTitle = itemNameById.get(fromId);
+      const toTitle = itemNameById.get(toId);
+      if (!fromTitle || !toTitle) {
+        return;
+      }
+      const result = addRelationText(
+        relationText,
+        { id: fromId, title: fromTitle },
+        { id: toId, title: toTitle },
+        dir,
+      );
+      if (!result.ok) {
+        if (result.reason) {
+          toast.info(result.reason);
+        }
+        return;
+      }
+      handleRelationChange(result.text);
+    },
+    [relationText, itemNameById, handleRelationChange, toast],
+  );
+
+  const handleDeleteRelation = useCallback(
+    (relation: Relation) => {
+      handleRelationChange(
+        removeRelationText(
+          relationText,
+          { id: relation.fromId, title: relation.from },
+          { id: relation.toId, title: relation.to },
+          relation.dir,
+        ),
+      );
+    },
+    [relationText, handleRelationChange],
+  );
+
+  const handleUpdateDesc = useCallback(
+    (relation: Relation, desc: string) => {
+      handleRelationChange(
+        setRelationDescText(
+          relationText,
+          { id: relation.fromId, title: relation.from },
+          { id: relation.toId, title: relation.to },
+          relation.dir,
+          desc,
+        ),
+      );
+    },
+    [relationText, handleRelationChange],
+  );
 
   const handleNodePress = useCallback(
     (id: string) => {
@@ -633,24 +699,18 @@ export function CategoryListScreen() {
         <>
           {view === 'relations' ? (
             <View style={styles.relationArea}>
-              <RelationEditor
-                text={relationText}
-                config={relationConfig}
-                cardTitles={cardTitles}
-                expanded={relationExpanded}
-                onToggle={() => setRelationExpanded(current => !current)}
-                onChange={handleRelationChange}
-              />
               <RelationGraph
                 nodes={graphNodes}
                 relations={parsedRelations.relations}
+                config={relationConfig}
                 persisted={graphLayout}
-                layoutKind={
-                  category?.rel_forward === 1 && category?.rel_both === 0 ? 'bfs' : 'ring'
-                }
+                layoutKind={graphLayoutKind}
                 resetNonce={relayoutNonce}
                 invalidCount={invalidCount}
-                onNodePress={handleNodePress}
+                onOpenItem={handleNodePress}
+                onCreateRelation={handleCreateRelation}
+                onDeleteRelation={handleDeleteRelation}
+                onUpdateDesc={handleUpdateDesc}
                 onLayoutChange={handleGraphLayoutChange}
                 onRelayout={handleRelayout}
                 onCleanInvalid={handleCleanInvalid}

@@ -59,9 +59,6 @@ export function ItemPreviewScreen() {
   const [siblings, setSiblings] = useState<RailItem[]>([]);
   const [nameById, setNameById] = useState<Map<string, string>>(() => new Map());
   const [relationText, setRelationText] = useState('');
-  const [categoryItemIdByTitle, setCategoryItemIdByTitle] = useState<Map<string, string>>(
-    () => new Map(),
-  );
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
   /** False until the very first load resolves — gates the full-screen spinner. */
@@ -108,11 +105,8 @@ export function ItemPreviewScreen() {
 
       if (cat.enable_relation === 1) {
         setRelationText(await getRelationsText(db, cat.id));
-        const catItems = await listByCategory(db, cat.id);
-        setCategoryItemIdByTitle(new Map(catItems.map(row => [row.title, row.id])));
       } else {
         setRelationText('');
-        setCategoryItemIdByTitle(new Map());
       }
     } finally {
       setLoading(false);
@@ -129,19 +123,18 @@ export function ItemPreviewScreen() {
   );
 
   const relations = useMemo(
-    () => relationsOfItem(relationText, item?.title ?? ''),
-    [relationText, item?.title],
+    () => relationsOfItem(relationText, item?.id ?? ''),
+    [relationText, item?.id],
   );
 
   const handleOpenRelation = useCallback(
-    (other: string) => {
-      const targetId = categoryItemIdByTitle.get(other);
-      if (!targetId) {
+    (otherId: string) => {
+      if (!otherId) {
         return;
       }
-      navigation.push('ItemPreview', { itemId: targetId, categoryId: category?.id });
+      navigation.push('ItemPreview', { itemId: otherId, categoryId: category?.id });
     },
-    [categoryItemIdByTitle, category?.id, navigation],
+    [category?.id, navigation],
   );
 
   const handleRefPress = useCallback(async (id: string) => {

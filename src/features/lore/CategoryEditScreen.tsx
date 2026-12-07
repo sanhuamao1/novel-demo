@@ -85,6 +85,7 @@ export function CategoryEditScreen() {
   const [enableRelation, setEnableRelation] = useState(false);
   const [relForward, setRelForward] = useState(false);
   const [relBoth, setRelBoth] = useState(false);
+  const [relOwn, setRelOwn] = useState(false);
   const [relDesc, setRelDesc] = useState(false);
   const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
   const [cardGenCapability, setCardGenCapability] = useState<string | null>(null);
@@ -116,6 +117,7 @@ export function CategoryEditScreen() {
         setEnableRelation(cat.enable_relation === 1);
         setRelForward(cat.rel_forward === 1);
         setRelBoth(cat.rel_both === 1);
+        setRelOwn(cat.rel_own === 1);
         setRelDesc(cat.rel_desc === 1);
         setCardTemplateId(cat.card_template_id);
         setCardGenCapability(cat.card_gen_capability);
@@ -220,6 +222,7 @@ export function CategoryEditScreen() {
           enable_relation: relationsOn ? 1 : 0,
           rel_forward: relationsOn && relForward ? 1 : 0,
           rel_both: relationsOn && relBoth ? 1 : 0,
+          rel_own: relationsOn && relOwn ? 1 : 0,
           rel_desc: relationsOn && relDesc ? 1 : 0,
           card_template_id: cardTemplateId,
           card_gen_capability: isDocument ? null : cardGenCapability,
@@ -256,6 +259,7 @@ export function CategoryEditScreen() {
     enableRelation,
     relForward,
     relBoth,
+    relOwn,
     relDesc,
     cardTemplateId,
     cardGenCapability,
@@ -377,6 +381,12 @@ export function CategoryEditScreen() {
               checked={relBoth}
               disabled={!enableRelation}
               onToggle={() => setRelBoth(v => !v)}
+            />
+            <CheckRow
+              label="归属 A > B（父级包含子级）"
+              checked={relOwn}
+              disabled={!enableRelation}
+              onToggle={() => setRelOwn(v => !v)}
             />
             <CheckRow
               label="关系描述"

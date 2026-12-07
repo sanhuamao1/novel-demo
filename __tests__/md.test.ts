@@ -22,7 +22,6 @@ import {
   toggleOrdered,
   toggleUnordered,
 } from '../src/lib/mdInsert';
-import { rewriteRelationName } from '../src/lib/relations';
 
 describe('lineStartOf', () => {
   it('finds the start of the line containing an index', () => {
@@ -249,28 +248,5 @@ describe('hasUnsupportedSyntax', () => {
   it('detects images and html', () => {
     expect(hasUnsupportedSyntax('![图](a.png)')?.images).toBe(true);
     expect(hasUnsupportedSyntax('<div>x</div>')?.html).toBe(true);
-  });
-});
-
-describe('rewriteRelationName', () => {
-  it('rewrites participants and counts occurrences', () => {
-    const text = '李长风 -> 老刀 | 师徒\n李长风 - 苏晚 | 旧识\n落雁城 - 铁匠铺';
-    const result = rewriteRelationName(text, '李长风', '李长风X');
-    expect(result.count).toBe(2);
-    expect(result.text).toBe(
-      '李长风X -> 老刀 | 师徒\n李长风X - 苏晚 | 旧识\n落雁城 - 铁匠铺',
-    );
-  });
-
-  it('does not touch descriptions or comments', () => {
-    const text = '李长风 - 苏晚 | 李长风是苏晚的师父\n# 李长风 - 某人';
-    const result = rewriteRelationName(text, '李长风', '李长风X');
-    expect(result.count).toBe(1);
-    expect(result.text).toBe('李长风X - 苏晚 | 李长风是苏晚的师父\n# 李长风 - 某人');
-  });
-
-  it('leaves unknown lines untouched', () => {
-    const text = '随便一行\n\n落雁城 - 铁匠铺';
-    expect(rewriteRelationName(text, '李长风', '李长风X')).toEqual({ text, count: 0 });
   });
 });

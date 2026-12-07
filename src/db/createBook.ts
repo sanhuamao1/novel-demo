@@ -56,10 +56,10 @@ export async function createBookWithPresets(
       await tx.execute(
         `INSERT INTO lore_categories
            (id, book_id, name, icon, placement, view, enable_relation,
-            rel_forward, rel_both, rel_desc, relations_text, graph_layout_json,
+            rel_forward, rel_both, rel_own, rel_desc, relations_text, graph_layout_json,
             card_template_id, card_gen_capability, card_gen_preset_id, key,
             sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', '{}', ?, ?, NULL, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', '{}', ?, ?, NULL, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -69,6 +69,7 @@ export async function createBookWithPresets(
           c.view,
           c.relForward,
           c.relBoth,
+          c.relOwn,
           c.relDesc,
           templateId,
           generatorCapability,

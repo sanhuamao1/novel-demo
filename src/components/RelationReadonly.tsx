@@ -4,13 +4,15 @@ import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
 type Props = {
   relations: RelationView[];
-  onOpen: (other: string) => void;
+  onOpen: (otherId: string) => void;
 };
 
 const SYMBOL: Record<RelationView['dir'], string> = {
   out: '→',
   in: '←',
   both: '—',
+  parent: '⊃',
+  child: '⊂',
 };
 
 export function RelationReadonly({ relations, onOpen }: Props) {
@@ -24,7 +26,7 @@ export function RelationReadonly({ relations, onOpen }: Props) {
         {relations.map((relation, index) => (
           <Pressable
             key={`${relation.dir}-${relation.other}-${index}`}
-            onPress={() => onOpen(relation.other)}
+            onPress={() => onOpen(relation.otherId)}
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
             <Text style={styles.symbol}>{SYMBOL[relation.dir]}</Text>
             <Text style={styles.name} numberOfLines={1}>

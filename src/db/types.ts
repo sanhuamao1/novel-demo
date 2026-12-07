@@ -43,6 +43,7 @@ export type CategoryRow = {
   enable_relation: number;
   rel_forward: number;
   rel_both: number;
+  rel_own: number;
   rel_desc: number;
   relations_text: string;
   graph_layout_json: string;

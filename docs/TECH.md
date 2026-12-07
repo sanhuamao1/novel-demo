@@ -231,11 +231,16 @@ async function snapshotChapter(chapterId, trigger, note?) {
 
 ### 8.4 关系（`lib/relations.ts` + `components/RelationGraph.tsx`）
 
-- 一行一条纯文本：`A -> B | 描述`（单向）、`A - B | 描述`（双向）。
-- `parseRelations / serializeRelations / rewriteRelationName / relationsOfItem`；解析失败行原样保留并标红。
-- 关系图 `react-native-svg` 自绘：节点圆角矩形、单向加箭头、描述在边中点；GH 处理拖动 / 缩放 / 平移；节点坐标持久化到 `graph_layout_json`。
-- `lib/graphLayout.ts`：`ring`（人物 / 地点）/ `bfsLayers`（组织）。
-- 改名时同步 `relations_text` 并提示更新处数。
+- 一行一条纯文本，每端写 `标题#id`（id 为 12 位 `[0-9a-z]`）：`A#id -> B#id | 描述`（单向）、`A#id - B#id | 描述`（双向）、`A#id > B#id`（归属，A 属于父级 B；无描述）。id 是唯一身份，标题仅作显示缓存；改名时按 id 刷新标题。
+- `parseRelations / serializeRelations / rewriteRelationById / relationsOfItem`（均按 id）；解析失败行原样保留并标红。
+- 关系编辑全部在关系图上完成（已不再使用行编辑器）：
+  - 单击节点展开：顶部两个图标（卡片详情 / 关系详情）；右侧每个启用的单向/双向类型一个 handler；左侧 `⊃＋` 归属入口。
+  - 拖动右侧 handler 到目标节点/容器即建关系；`⊃＋` 打开子节点列表，选中即建 `子 > 本节点`。
+  - 「关系详情」弹窗可删除关系、编辑单向/双向描述；归属在列表里删除。
+  - 落库用 `addRelationText / removeRelationText / setRelationDescText`（同序对覆盖、归属防环、保留注释/异常行），仍按「右节点 + 类型」排序合并为规范文本。
+- 关系图 `react-native-svg` 自绘：节点圆角矩形、单向加箭头、描述在边中点；GH 处理拖动 / 缩放 / 平移；节点坐标持久化到 `graph_layout_json`。handler/图标/拖拽虚线画在屏幕叠加层，按 `world = (screen - origin - pan) / scale` 命中节点。
+- `lib/graphLayout.ts`：`ring`（人物 / 地点）/ `bfsLayers`（组织）/ `containmentLayout` + `computeContainers`（有归属时自动启用：父级画大框囊括子级，支持嵌套；拖动父框整体移动子树）。
+- 只读预览：单向/双向为 `→ / ← / —`，归属为 `⊃ 包含` / `⊂ 属于`。
 
 ---
 

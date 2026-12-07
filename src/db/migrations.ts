@@ -413,6 +413,23 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
     await db.execute('DROP TABLE IF EXISTS prompt_snippets');
     await db.execute('ALTER TABLE presets DROP COLUMN snippet_ids_json');
   },
+  // v15: relations gain an `own` (归属 / containment) type. Category-level
+  // opt-in flag, default off so existing categories keep their behavior.
+  async (db: DB) => {
+    await db.execute(
+      'ALTER TABLE lore_categories ADD COLUMN rel_own INTEGER NOT NULL DEFAULT 0',
+    );
+  },
+  // v16: double every provider's stored output ceiling so long structured
+  // replies (e.g. the full book-idea blueprint) are less likely to be truncated.
+  async (db: DB) => {
+    await db.execute('UPDATE ai_configs SET max_tokens = max_tokens * 2');
+  },
+  // v17: revert v16. Doubling exceeded the provider's accepted ceiling and made
+  // requests fail with HTTP 400. Halve back to the original configured value.
+  async (db: DB) => {
+    await db.execute('UPDATE ai_configs SET max_tokens = max_tokens / 2');
+  },
 ];
 
 export async function migrate(db: DB): Promise<void> {
@@ -425,4 +442,4 @@ export async function migrate(db: DB): Promise<void> {
   }
 }
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 17;

@@ -4,6 +4,8 @@
 
 import {
   bfsLayers,
+  computeContainers,
+  containmentLayout,
   edgePath,
   NODE_HEIGHT,
   NODE_WIDTH,
@@ -109,6 +111,55 @@ describe('edgePath', () => {
     expect(d).toContain('M');
     expect(Number.isFinite(mid.x)).toBe(true);
     expect(Number.isFinite(mid.y)).toBe(true);
+  });
+});
+
+describe('containmentLayout', () => {
+  it('places children inside their parent container', () => {
+    const nodes = makeNodes(['P', 'A', 'B']);
+    const { positions, parentOf } = containmentLayout(nodes, [
+      { from: 'A', to: 'P', dir: 'own' },
+      { from: 'B', to: 'P', dir: 'own' },
+    ]);
+    expect(parentOf).toEqual({ A: 'P', B: 'P' });
+    const containers = computeContainers(nodes, parentOf, positions);
+    const parent = containers.find(c => c.id === 'P');
+    expect(parent).toBeDefined();
+    for (const id of ['A', 'B']) {
+      const point = positions[id];
+      expect(point.x).toBeGreaterThanOrEqual(parent!.rect.x);
+      expect(point.y).toBeGreaterThanOrEqual(parent!.rect.y);
+      expect(point.x + NODE_WIDTH).toBeLessThanOrEqual(parent!.rect.x + parent!.rect.w);
+      expect(point.y + NODE_HEIGHT).toBeLessThanOrEqual(parent!.rect.y + parent!.rect.h);
+    }
+  });
+
+  it('keeps a single parent and breaks ownership cycles', () => {
+    const { parentOf } = containmentLayout(makeNodes(['A', 'B', 'C']), [
+      { from: 'A', to: 'B', dir: 'own' },
+      { from: 'B', to: 'A', dir: 'own' },
+      { from: 'C', to: 'B', dir: 'own' },
+    ]);
+    expect(parentOf.A).toBe('B');
+    expect(parentOf.B).toBeUndefined();
+    expect(parentOf.C).toBe('B');
+  });
+
+  it('nests containers', () => {
+    const nodes = makeNodes(['root', 'mid', 'leaf']);
+    const { positions, parentOf } = containmentLayout(nodes, [
+      { from: 'mid', to: 'root', dir: 'own' },
+      { from: 'leaf', to: 'mid', dir: 'own' },
+    ]);
+    const containers = computeContainers(nodes, parentOf, positions);
+    const root = containers.find(c => c.id === 'root')!;
+    const mid = containers.find(c => c.id === 'mid')!;
+    expect(root.depth).toBe(0);
+    expect(mid.depth).toBe(1);
+    expect(mid.rect.x).toBeGreaterThanOrEqual(root.rect.x);
+    expect(mid.rect.y).toBeGreaterThanOrEqual(root.rect.y);
+    expect(mid.rect.x + mid.rect.w).toBeLessThanOrEqual(root.rect.x + root.rect.w);
+    expect(mid.rect.y + mid.rect.h).toBeLessThanOrEqual(root.rect.y + root.rect.h);
   });
 });
 

@@ -157,6 +157,259 @@ export function edgePath(
   return { d: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, mid };
 }
 
+export const CONTAINER_PAD = 14;
+export const CONTAINER_HEADER = 30;
+export const CONTAINER_GAP = 20;
+const MIN_CONTENT_WIDTH = NODE_WIDTH * 2 + 16;
+
+export type Ownership = {
+  /** child id -> parent id (single parent per child). */
+  parentOf: Map<string, string>;
+  /** parent id -> child ids, in edge order. */
+  childrenOf: Map<string, string[]>;
+};
+
+/**
+ * Builds the ownership tree from `own` edges. Each node has at most one parent
+ * (the first valid edge wins); edges that would create a cycle or point at an
+ * unknown/self node are ignored.
+ */
+export function walkOwnership(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+): Ownership {
+  const ids = new Set(nodes.map(node => node.id));
+  const parentOf = new Map<string, string>();
+  for (const edge of edges) {
+    if (edge.dir !== 'own') {
+      continue;
+    }
+    if (edge.from === edge.to) {
+      continue;
+    }
+    if (!ids.has(edge.from) || !ids.has(edge.to)) {
+      continue;
+    }
+    if (parentOf.has(edge.from)) {
+      continue;
+    }
+    let cursor: string | undefined = edge.to;
+    let cyclic = false;
+    while (cursor) {
+      if (cursor === edge.from) {
+        cyclic = true;
+        break;
+      }
+      cursor = parentOf.get(cursor);
+    }
+    if (cyclic) {
+      continue;
+    }
+    parentOf.set(edge.from, edge.to);
+  }
+
+  const childrenOf = new Map<string, string[]>();
+  for (const node of nodes) {
+    childrenOf.set(node.id, []);
+  }
+  for (const [child, parent] of parentOf) {
+    childrenOf.get(parent)?.push(child);
+  }
+  return { parentOf, childrenOf };
+}
+
+type Size = { w: number; h: number };
+type RowPlan = {
+  rows: { indices: number[]; w: number; h: number }[];
+  contentW: number;
+  contentH: number;
+};
+
+function planRows(sizes: Size[]): RowPlan {
+  const count = sizes.length;
+  const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+  const rows: RowPlan['rows'] = [];
+  for (let i = 0; i < count; i += cols) {
+    const indices: number[] = [];
+    let w = 0;
+    let h = 0;
+    for (let j = i; j < Math.min(i + cols, count); j++) {
+      indices.push(j);
+      w += sizes[j].w;
+      h = Math.max(h, sizes[j].h);
+    }
+    w += CONTAINER_GAP * (indices.length - 1);
+    rows.push({ indices, w, h });
+  }
+  const contentW = Math.max(MIN_CONTENT_WIDTH, ...rows.map(row => row.w));
+  const contentH =
+    rows.reduce((sum, row) => sum + row.h, 0) + CONTAINER_GAP * (rows.length - 1);
+  return { rows, contentW, contentH };
+}
+
+export type ContainmentLayout = {
+  /** Top-left of every leaf/container box. */
+  positions: Record<string, Pt>;
+  parentOf: Record<string, string>;
+};
+
+/**
+ * Lays out an ownership forest. Containers are sized by their descendants and
+ * children are arranged in a grid inside each container. The returned
+ * `positions` are the base anchors the graph renders (containers included).
+ */
+export function containmentLayout(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+): ContainmentLayout {
+  const { parentOf, childrenOf } = walkOwnership(nodes, edges);
+  const positions: Record<string, Pt> = {};
+  const sizeMemo = new Map<string, Size>();
+
+  function measure(id: string): Size {
+    const memo = sizeMemo.get(id);
+    if (memo) {
+      return memo;
+    }
+    const kids = childrenOf.get(id) ?? [];
+    let size: Size;
+    if (kids.length === 0) {
+      size = { w: NODE_WIDTH, h: NODE_HEIGHT };
+    } else {
+      const plan = planRows(kids.map(measure));
+      size = {
+        w: plan.contentW + CONTAINER_PAD * 2,
+        h: CONTAINER_HEADER + plan.contentH + CONTAINER_PAD * 2,
+      };
+    }
+    sizeMemo.set(id, size);
+    return size;
+  }
+
+  function place(id: string, x: number, y: number) {
+    const kids = childrenOf.get(id) ?? [];
+    positions[id] = { x, y };
+    if (kids.length === 0) {
+      return;
+    }
+    const sizes = kids.map(measure);
+    const plan = planRows(sizes);
+    const contentX = x + CONTAINER_PAD;
+    let cursorY = y + CONTAINER_HEADER + CONTAINER_PAD;
+    for (const row of plan.rows) {
+      let cursorX = contentX + (plan.contentW - row.w) / 2;
+      for (const index of row.indices) {
+        place(kids[index], cursorX, cursorY);
+        cursorX += sizes[index].w + CONTAINER_GAP;
+      }
+      cursorY += row.h + CONTAINER_GAP;
+    }
+  }
+
+  const roots = nodes.map(node => node.id).filter(id => !parentOf.has(id));
+  const rootSizes = roots.map(measure);
+  const rootPlan = planRows(rootSizes);
+  let y = CONTAINER_GAP;
+  for (const row of rootPlan.rows) {
+    let x = CONTAINER_GAP;
+    for (const index of row.indices) {
+      place(roots[index], x, y);
+      x += rootSizes[index].w + CONTAINER_GAP;
+    }
+    y += row.h + CONTAINER_GAP;
+  }
+
+  const parentRecord: Record<string, string> = {};
+  for (const [child, parent] of parentOf) {
+    parentRecord[child] = parent;
+  }
+  return { positions, parentOf: parentRecord };
+}
+
+export type ContainerInfo = {
+  id: string;
+  depth: number;
+  rect: Rect;
+  header: Rect;
+};
+
+/**
+ * Derives container boxes from the current (possibly dragged) leaf positions.
+ * Outer containers are returned first so they can be painted underneath nested
+ * ones. A node with at least one child is a container; its box wraps all of its
+ * leaf descendants.
+ */
+export function computeContainers(
+  nodes: LayoutNode[],
+  parentOf: Record<string, string>,
+  positions: Record<string, Pt>,
+): ContainerInfo[] {
+  const childrenOf = new Map<string, string[]>();
+  for (const node of nodes) {
+    childrenOf.set(node.id, []);
+  }
+  for (const [child, parent] of Object.entries(parentOf)) {
+    childrenOf.get(parent)?.push(child);
+  }
+
+  const depthOf = (id: string): number => {
+    let depth = 0;
+    let cursor = parentOf[id];
+    while (cursor) {
+      depth++;
+      cursor = parentOf[cursor];
+    }
+    return depth;
+  };
+
+  const out: ContainerInfo[] = [];
+  for (const node of nodes) {
+    const kids = childrenOf.get(node.id) ?? [];
+    if (kids.length === 0) {
+      continue;
+    }
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    const stack = [node.id];
+    while (stack.length > 0) {
+      const id = stack.pop() as string;
+      const children = childrenOf.get(id) ?? [];
+      if (children.length === 0) {
+        const point = positions[id];
+        if (point) {
+          minX = Math.min(minX, point.x);
+          minY = Math.min(minY, point.y);
+          maxX = Math.max(maxX, point.x + NODE_WIDTH);
+          maxY = Math.max(maxY, point.y + NODE_HEIGHT);
+        }
+      } else {
+        for (const child of children) {
+          stack.push(child);
+        }
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+      continue;
+    }
+    const rect: Rect = {
+      x: minX - CONTAINER_PAD,
+      y: minY - CONTAINER_HEADER - CONTAINER_PAD,
+      w: maxX - minX + CONTAINER_PAD * 2,
+      h: maxY - minY + CONTAINER_HEADER + CONTAINER_PAD * 2,
+    };
+    out.push({
+      id: node.id,
+      depth: depthOf(node.id),
+      rect,
+      header: { x: rect.x, y: rect.y, w: rect.w, h: CONTAINER_HEADER },
+    });
+  }
+  out.sort((a, b) => a.depth - b.depth);
+  return out;
+}
+
 export function parseGraphLayout(json: string | null | undefined): Record<string, Pt> {
   if (!json) {
     return {};

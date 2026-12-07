@@ -138,9 +138,10 @@
 | `placement` | TEXT | `lore`（设定）/ `outline`（大纲） | 只读 |
 | `view` | TEXT | `card`（卡片列表）/ `document`（单篇文档） | 写 |
 | `enable_relation` | INTEGER | 是否开启关系视图 | 写 |
-| `rel_forward` | INTEGER | 关系方向：单向可用 | 写 |
-| `rel_both` | INTEGER | 关系方向：双向可用 | 写 |
-| `rel_desc` | INTEGER | 关系是否带描述 | 写 |
+| `rel_forward` | INTEGER | 关系类型：单向可用 | 写 |
+| `rel_both` | INTEGER | 关系类型：双向可用 | 写 |
+| `rel_own` | INTEGER | 关系类型：归属（父级包含子级）可用 | 写 |
+| `rel_desc` | INTEGER | 关系是否带描述（归属恒无描述） | 写 |
 | `relations_text` | TEXT | 一行一条关系文本（见 §4） | 写 |
 | `graph_layout_json` | TEXT | 关系图节点坐标（见 §4） | 写 |
 | `card_template_id` | TEXT? FK | 新建卡片的预填骨架 | 写 |
@@ -215,12 +216,15 @@
 // lore_categories.graph_layout_json
 type GraphLayout = { [itemId: string]: { x: number; y: number } };
 
-// lore_categories.relations_text（纯文本，一行一条；解析结果）
+// lore_categories.relations_text（纯文本，一行一条；每端写 `标题#id`，id 为 12 位 [0-9a-z]）
+// 例：李长风#a1b2c3d4e5f6 -> 老刀#f6e5d4c3b2a1 | 师徒
 type Relation = {
-  fromName: string;
-  toName: string;
-  dir: 'forward' | 'both'; // -> 或 -
-  desc: string;            // 可能为空
+  from: string;            // 标题（显示缓存）
+  to: string;
+  fromId: string;          // 卡片 id（身份）
+  toId: string;
+  dir: 'forward' | 'both' | 'own'; // -> 或 - 或 >（归属：from 属于 to）
+  desc: string;            // 可能为空（own 恒为空）
   line: number;            // 原始行号
   raw: string;
 };

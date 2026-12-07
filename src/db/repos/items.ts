@@ -1,7 +1,7 @@
 import type { DB, Transaction } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { demoteRefs, rewriteName } from '../../lib/refs';
-import { rewriteRelationName } from '../../lib/relations';
+import { rewriteRelationById } from '../../lib/relations';
 import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
 import type { CategoryRow, LoreItemRow } from '../types';
 
@@ -31,9 +31,9 @@ function refLike(id: string): string {
 
 async function cascadeRename(
   tx: Transaction,
-  input: { id: string; bookId: string; oldTitle: string; newTitle: string },
+  input: { id: string; bookId: string; newTitle: string },
 ): Promise<CascadeCounts> {
-  const { id, bookId, oldTitle, newTitle } = input;
+  const { id, bookId, newTitle } = input;
   const ts = now();
   const like = refLike(id);
   let refCount = 0;
@@ -79,7 +79,7 @@ async function cascadeRename(
     [bookId],
   );
   for (const row of categories) {
-    const result = rewriteRelationName(row.relations_text, oldTitle, newTitle);
+    const result = rewriteRelationById(row.relations_text, id, newTitle);
     if (result.count > 0) {
       await tx.execute(
         'UPDATE lore_categories SET relations_text = ?, updated_at = ? WHERE id = ?',
@@ -294,7 +294,6 @@ export async function renameItemCascade(
     counts = await cascadeRename(tx, {
       id: input.id,
       bookId: input.bookId,
-      oldTitle: input.oldTitle,
       newTitle: title,
     });
   });
@@ -382,7 +381,6 @@ export async function saveItem(
       counts = await cascadeRename(tx, {
         id: input.id,
         bookId: row.book_id,
-        oldTitle: row.title,
         newTitle: title,
       });
     }

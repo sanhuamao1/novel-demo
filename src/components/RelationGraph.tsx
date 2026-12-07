@@ -1,44 +1,78 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type MutableRefObject,
+} from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Defs, Marker, Path, Rect, Text as SvgText } from 'react-native-svg';
-import type { LayoutEdge, Pt, Rect as Box } from '../lib/graphLayout';
+import type { ContainerInfo, LayoutEdge, Pt, Rect as Box } from '../lib/graphLayout';
 import {
   bfsLayers,
+  computeContainers,
+  containmentLayout,
+  CONTAINER_HEADER,
   edgePath,
   NODE_HEIGHT,
   NODE_WIDTH,
   ring,
 } from '../lib/graphLayout';
-import type { Relation } from '../lib/relations';
+import type { RelDir, Relation, RelationConfig } from '../lib/relations';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { RelationMenu } from './RelationMenu';
 
 export type GraphNode = { id: string; label: string };
+
+type LayoutKind = 'ring' | 'bfs' | 'containment';
 
 type Props = {
   nodes: GraphNode[];
   relations: Relation[];
+  config: RelationConfig;
   persisted: Record<string, Pt>;
-  layoutKind: 'ring' | 'bfs';
+  layoutKind: LayoutKind;
   resetNonce: number;
   invalidCount: number;
-  onNodePress: (id: string) => void;
+  onOpenItem: (id: string) => void;
+  onCreateRelation: (from: string, to: string, dir: RelDir) => void;
+  onDeleteRelation: (relation: Relation) => void;
+  onUpdateDesc: (relation: Relation, desc: string) => void;
   onLayoutChange: (layout: Record<string, Pt>) => void;
   onRelayout: () => void;
   onCleanInvalid?: () => void;
-  /** Locked = canvas pan/zoom only + tap for details; unlocked = drag nodes. */
+  /** Locked = canvas pan/zoom + tap; unlocked = nodes can be dragged. */
   locked: boolean;
   onToggleLock: () => void;
 };
 
 type Positions = Record<string, Pt>;
 
+type DragState = {
+  fromId: string;
+  dir: RelDir;
+  to: Pt;
+  hoverId: string | null;
+};
+
 const CANVAS_PAD = 30;
 const ARROW_ID = 'moxia-rel-arrow';
+const CONTAINER_FILL = 'rgba(56,189,248,0.06)';
+const CONTAINER_STROKE = 'rgba(56,189,248,0.4)';
+const HANDLER_SIZE = 26;
 
 const clampScale = (value: number) => Math.min(2, Math.max(0.5, value));
 
 const truncate = (label: string) => (label.length > 8 ? `${label.slice(0, 8)}…` : label);
+
+const DIR_SYMBOL: Record<RelDir, string> = {
+  forward: '→',
+  both: '—',
+  own: '⊃',
+};
 
 function LockIcon({ locked }: { locked: boolean }) {
   const color = locked ? colors.accent : colors.textMuted;
@@ -108,10 +142,14 @@ function computeBase(
   nodes: GraphNode[],
   edges: LayoutEdge[],
   persisted: Record<string, Pt>,
-  kind: 'ring' | 'bfs',
+  kind: LayoutKind,
 ): Positions {
   const base: Positions =
-    kind === 'bfs' ? bfsLayers(nodes, edges) : ring(nodes);
+    kind === 'bfs'
+      ? bfsLayers(nodes, edges)
+      : kind === 'containment'
+        ? containmentLayout(nodes, edges).positions
+        : ring(nodes);
   for (const node of nodes) {
     const point = persisted[node.id];
     if (point) {
@@ -121,11 +159,23 @@ function computeBase(
   return normalizePositions(base, nodes);
 }
 
-function nodeBox(point: Pt | undefined): Box | null {
+function leafBox(point: Pt | undefined): Box | null {
   if (!point) {
     return null;
   }
   return { x: point.x, y: point.y, w: NODE_WIDTH, h: NODE_HEIGHT };
+}
+
+function hitBox(box: Box | null, point: Pt): boolean {
+  if (!box) {
+    return false;
+  }
+  return (
+    point.x >= box.x &&
+    point.x <= box.x + box.w &&
+    point.y >= box.y &&
+    point.y <= box.y + box.h
+  );
 }
 
 function makeNodeGesture(
@@ -136,10 +186,11 @@ function makeNodeGesture(
   overridesRef: MutableRefObject<Positions>,
   setOverrides: (next: Positions) => void,
   onLayoutChangeRef: MutableRefObject<(layout: Positions) => void>,
-  onNodePressRef: MutableRefObject<(id: string) => void>,
+  onTapRef: MutableRefObject<(id: string) => void>,
+  subtreeOf: (id: string) => string[],
 ) {
   const tap = Gesture.Tap()
-    .onEnd(() => onNodePressRef.current(id))
+    .onEnd(() => onTapRef.current(id))
     .runOnJS(true);
   if (locked) {
     return tap;
@@ -148,12 +199,17 @@ function makeNodeGesture(
     tap,
     Gesture.Pan()
       .onChange(event => {
-        const current =
-          overridesRef.current[id] ?? positionsRef.current[id] ?? { x: 0, y: 0 };
-        const next: Positions = {
-          ...overridesRef.current,
-          [id]: { x: current.x + event.changeX, y: current.y + event.changeY },
-        };
+        const ids = subtreeOf(id);
+        const next: Positions = { ...overridesRef.current };
+        for (const nodeId of ids) {
+          const current =
+            overridesRef.current[nodeId] ??
+            positionsRef.current[nodeId] ?? { x: 0, y: 0 };
+          next[nodeId] = {
+            x: current.x + event.changeX,
+            y: current.y + event.changeY,
+          };
+        }
         overridesRef.current = next;
         setOverrides(next);
       })
@@ -167,11 +223,15 @@ function makeNodeGesture(
 export function RelationGraph({
   nodes,
   relations,
+  config,
   persisted,
   layoutKind,
   resetNonce,
   invalidCount,
-  onNodePress,
+  onOpenItem,
+  onCreateRelation,
+  onDeleteRelation,
+  onUpdateDesc,
   onLayoutChange,
   onRelayout,
   onCleanInvalid,
@@ -182,29 +242,46 @@ export function RelationGraph({
   const [pan, setPan] = useState<Pt>({ x: 0, y: 0 });
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
   const [overrides, setOverrides] = useState<Positions>({});
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [relationMenuOpen, setRelationMenuOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [drag, setDrag] = useState<DragState | null>(null);
 
-  const titleToId = useMemo(() => {
+  const canvasRef = useRef<ComponentRef<typeof View>>(null);
+  const originRef = useRef<Pt>({ x: 0, y: 0 });
+
+  const idToLabel = useMemo(() => {
     const map = new Map<string, string>();
     for (const node of nodes) {
-      map.set(node.label, node.id);
+      map.set(node.id, node.label);
     }
     return map;
   }, [nodes]);
 
+  const resolveEnd = useCallback(
+    (id: string): string | undefined => (idToLabel.has(id) ? id : undefined),
+    [idToLabel],
+  );
+
   const edges = useMemo<LayoutEdge[]>(() => {
     const out: LayoutEdge[] = [];
     for (const relation of relations) {
-      const from = titleToId.get(relation.from);
-      const to = titleToId.get(relation.to);
+      const from = resolveEnd(relation.fromId);
+      const to = resolveEnd(relation.toId);
       if (!from || !to || from === to) {
         continue;
       }
       out.push({ from, to, dir: relation.dir });
     }
     return out;
-  }, [relations, titleToId]);
+  }, [relations, resolveEnd]);
 
-  const base = useMemo(
+  const containment = useMemo(
+    () => (layoutKind === 'containment' ? containmentLayout(nodes, edges) : null),
+    [layoutKind, nodes, edges],
+  );
+
+  const base = useMemo<Positions>(
     () => computeBase(nodes, edges, persisted, layoutKind),
     [nodes, edges, persisted, layoutKind],
   );
@@ -214,20 +291,96 @@ export function RelationGraph({
     [base, overrides],
   );
 
+  const parentOf = useMemo(() => containment?.parentOf ?? {}, [containment]);
+
+  const containers = useMemo<ContainerInfo[]>(
+    () => (containment ? computeContainers(nodes, parentOf, positions) : []),
+    [containment, nodes, parentOf, positions],
+  );
+
+  const containerById = useMemo(() => {
+    const map = new Map<string, ContainerInfo>();
+    for (const container of containers) {
+      map.set(container.id, container);
+    }
+    return map;
+  }, [containers]);
+
+  const childrenOf = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const node of nodes) {
+      map.set(node.id, []);
+    }
+    for (const [child, parent] of Object.entries(parentOf)) {
+      map.get(parent)?.push(child);
+    }
+    return map;
+  }, [nodes, parentOf]);
+
+  const subtreeOf = useMemo(() => {
+    const memo = new Map<string, string[]>();
+    const collect = (id: string): string[] => {
+      const cached = memo.get(id);
+      if (cached) {
+        return cached;
+      }
+      const out = [id];
+      for (const child of childrenOf.get(id) ?? []) {
+        out.push(...collect(child));
+      }
+      memo.set(id, out);
+      return out;
+    };
+    return (id: string) => (containment ? collect(id) : [id]);
+  }, [childrenOf, containment]);
+
+  const ancestorsOf = useCallback(
+    (id: string): Set<string> => {
+      const out = new Set<string>();
+      let cursor = parentOf[id];
+      while (cursor) {
+        out.add(cursor);
+        cursor = parentOf[cursor];
+      }
+      return out;
+    },
+    [parentOf],
+  );
+
   const baseRef = useRef<Positions>(base);
   baseRef.current = base;
   const positionsRef = useRef<Positions>(positions);
   positionsRef.current = positions;
   const overridesRef = useRef<Positions>(overrides);
-  const onNodePressRef = useRef(onNodePress);
-  onNodePressRef.current = onNodePress;
   const onLayoutChangeRef = useRef(onLayoutChange);
   onLayoutChangeRef.current = onLayoutChange;
+  const subtreeRef = useRef(subtreeOf);
+  subtreeRef.current = subtreeOf;
+  const panRef = useRef(pan);
+  panRef.current = pan;
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const containersRef = useRef(containers);
+  containersRef.current = containers;
+
+  const onTapRef = useRef<(id: string) => void>(() => {});
+  onTapRef.current = (id: string) => {
+    setRelationMenuOpen(false);
+    setPickerOpen(false);
+    setSelectedId(current => (current === id ? null : id));
+  };
 
   useEffect(() => {
     overridesRef.current = {};
     setOverrides({});
   }, [resetNonce]);
+
+  useEffect(() => {
+    setSelectedId(null);
+    setRelationMenuOpen(false);
+    setPickerOpen(false);
+    setDrag(null);
+  }, [layoutKind]);
 
   const nodeIds = useMemo(() => nodes.map(node => node.id), [nodes]);
 
@@ -242,11 +395,106 @@ export function RelationGraph({
         overridesRef,
         setOverrides,
         onLayoutChangeRef,
-        onNodePressRef,
+        onTapRef,
+        subtreeRef.current,
       );
     }
     return map;
   }, [nodeIds, locked]);
+
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+
+  const toScreen = useCallback(
+    (world: Pt): Pt => ({
+      x: world.x * scaleRef.current + panRef.current.x,
+      y: world.y * scaleRef.current + panRef.current.y,
+    }),
+    [],
+  );
+
+  const boxWorld = useCallback(
+    (id: string): Box | null => {
+      const container = containersRef.current.find(item => item.id === id);
+      if (container) {
+        return container.header;
+      }
+      return leafBox(positionsRef.current[id]);
+    },
+    [],
+  );
+
+  const hitTest = useCallback((world: Pt): string | null => {
+    for (const node of nodesRef.current) {
+      const box = leafBox(positionsRef.current[node.id]);
+      if (box && hitBox(box, world)) {
+        return node.id;
+      }
+    }
+    let best: ContainerInfo | null = null;
+    for (const container of containersRef.current) {
+      if (hitBox(container.rect, world) && (!best || container.depth > best.depth)) {
+        best = container;
+      }
+    }
+    return best ? best.id : null;
+  }, []);
+
+  const makeHandlerGesture = useCallback(
+    (fromId: string, dir: RelDir) => {
+      return Gesture.Pan()
+        .onBegin(() => {
+          const anchorWorld = (() => {
+            const box = boxWorld(fromId);
+            if (!box) {
+              return null;
+            }
+            return {
+              x: box.x + box.w,
+              y: box.y + box.h / 2,
+            };
+          })();
+          const screen = anchorWorld ? toScreen(anchorWorld) : { x: 0, y: 0 };
+          setDrag({ fromId, dir, to: screen, hoverId: null });
+        })
+        .onUpdate(event => {
+          const origin = originRef.current;
+          const local = {
+            x: event.absoluteX - origin.x,
+            y: event.absoluteY - origin.y,
+          };
+          const s = scaleRef.current;
+          const p = panRef.current;
+          const world = { x: (local.x - p.x) / s, y: (local.y - p.y) / s };
+          const hover = hitTest(world);
+          setDrag({ fromId, dir, to: local, hoverId: hover && hover !== fromId ? hover : null });
+        })
+        .onEnd(() => {
+          setDrag(current => {
+            if (current && current.hoverId && current.hoverId !== current.fromId) {
+              onCreateRelation(current.fromId, current.hoverId, current.dir);
+            }
+            return null;
+          });
+        })
+        .runOnJS(true);
+    },
+    [boxWorld, hitTest, onCreateRelation, toScreen],
+  );
+
+  const handlerGestures = useMemo(() => {
+    if (!selectedId) {
+      return [] as { dir: RelDir; gesture: ReturnType<typeof makeHandlerGesture> }[];
+    }
+    const dirs: RelDir[] = [];
+    if (config.forward) {
+      dirs.push('forward');
+    }
+    if (config.both) {
+      dirs.push('both');
+    }
+    return dirs.map(dir => ({ dir, gesture: makeHandlerGesture(selectedId, dir) }));
+  }, [selectedId, config.forward, config.both, makeHandlerGesture]);
 
   const canvasGesture = useMemo(() => {
     const panGesture = Gesture.Pan()
@@ -262,7 +510,13 @@ export function RelationGraph({
         setScale(current => clampScale(current * event.scaleChange)),
       )
       .runOnJS(true);
-    return Gesture.Simultaneous(panGesture, pinchGesture);
+    const tapGesture = Gesture.Tap()
+      .onEnd(() => {
+        setSelectedId(null);
+        setRelationMenuOpen(false);
+      })
+      .runOnJS(true);
+    return Gesture.Simultaneous(panGesture, pinchGesture, tapGesture);
   }, []);
 
   const world = useMemo(() => {
@@ -276,11 +530,15 @@ export function RelationGraph({
       maxX = Math.max(maxX, point.x + NODE_WIDTH);
       maxY = Math.max(maxY, point.y + NODE_HEIGHT);
     }
+    for (const container of containers) {
+      maxX = Math.max(maxX, container.rect.x + container.rect.w);
+      maxY = Math.max(maxY, container.rect.y + container.rect.h);
+    }
     return {
-      w: Math.max(viewport.w, maxX + CANVAS_PAD),
-      h: Math.max(viewport.h, maxY + CANVAS_PAD),
+      w: Math.max(viewport.w, maxX + CANVAS_PAD + 80),
+      h: Math.max(viewport.h, maxY + CANVAS_PAD + 80),
     };
-  }, [nodes, positions, viewport]);
+  }, [nodes, positions, containers, viewport]);
 
   const renderedEdges = useMemo(() => {
     const out: {
@@ -291,13 +549,18 @@ export function RelationGraph({
       desc: string;
     }[] = [];
     relations.forEach((relation, index) => {
-      const from = titleToId.get(relation.from);
-      const to = titleToId.get(relation.to);
+      if (relation.dir === 'own') {
+        return;
+      }
+      const from = resolveEnd(relation.fromId);
+      const to = resolveEnd(relation.toId);
       if (!from || !to || from === to) {
         return;
       }
-      const a = nodeBox(positions[from]);
-      const b = nodeBox(positions[to]);
+      const containerFrom = containerById.get(from);
+      const containerTo = containerById.get(to);
+      const a = containerFrom ? containerFrom.header : leafBox(positions[from]);
+      const b = containerTo ? containerTo.header : leafBox(positions[to]);
       if (!a || !b) {
         return;
       }
@@ -311,7 +574,47 @@ export function RelationGraph({
       });
     });
     return out;
-  }, [relations, titleToId, positions]);
+  }, [relations, resolveEnd, positions, containerById]);
+
+  const selectedBoxWorld = selectedId ? boxWorld(selectedId) : null;
+  const selectedScreen = selectedBoxWorld
+    ? {
+        x: selectedBoxWorld.x * scale + pan.x,
+        y: selectedBoxWorld.y * scale + pan.y,
+        w: selectedBoxWorld.w * scale,
+        h: selectedBoxWorld.h * scale,
+      }
+    : null;
+
+  const hoverScreen = useMemo(() => {
+    if (!drag?.hoverId) {
+      return null;
+    }
+    const box =
+      containers.find(container => container.id === drag.hoverId)?.rect ??
+      leafBox(positions[drag.hoverId]);
+    if (!box) {
+      return null;
+    }
+    return {
+      x: box.x * scale + pan.x,
+      y: box.y * scale + pan.y,
+      w: box.w * scale,
+      h: box.h * scale,
+    };
+  }, [drag, containers, positions, scale, pan]);
+
+  const childOptions = useMemo(() => {
+    if (!selectedId) {
+      return [] as GraphNode[];
+    }
+    const ancestors = ancestorsOf(selectedId);
+    return nodes.filter(
+      node => node.id !== selectedId && !ancestors.has(node.id),
+    );
+  }, [nodes, selectedId, ancestorsOf]);
+
+  const selectedLabel = selectedId ? idToLabel.get(selectedId) ?? '' : '';
 
   return (
     <View style={styles.container}>
@@ -327,129 +630,287 @@ export function RelationGraph({
 
       <View
         style={styles.canvasWrap}
-        onLayout={event =>
+        onLayout={event => {
           setViewport({
             w: event.nativeEvent.layout.width,
             h: event.nativeEvent.layout.height,
-          })
-        }>
+          });
+          canvasRef.current?.measureInWindow((x, y) => {
+            originRef.current = { x, y };
+          });
+        }}>
         {nodes.length === 0 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>还没有可以放进关系图的卡片。</Text>
           </View>
         ) : viewport.w === 0 ? null : (
-          <GestureDetector gesture={canvasGesture}>
-            <View style={styles.canvasInner}>
-              <View
-                style={[
-                  styles.world,
-                  {
-                    width: world.w,
-                    height: world.h,
-                    transform: [
-                      { translateX: pan.x },
-                      { translateY: pan.y },
-                      { scale },
-                    ],
-                  },
-                ]}>
-                <Svg width={world.w} height={world.h} pointerEvents="none">
-                  <Defs>
-                    <Marker
-                      id={ARROW_ID}
-                      viewBox="0 0 10 10"
-                      refX="9"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto">
-                      <Path d="M 0 0 L 10 5 L 0 10 z" fill={colors.accent} />
-                    </Marker>
-                  </Defs>
+          <View ref={canvasRef} style={styles.canvasInner} collapsable={false}>
+            <GestureDetector gesture={canvasGesture}>
+              <View style={styles.canvasInner}>
+                <View
+                  style={[
+                    styles.world,
+                    {
+                      width: world.w,
+                      height: world.h,
+                      transform: [
+                        { translateX: pan.x },
+                        { translateY: pan.y },
+                        { scale },
+                      ],
+                    },
+                  ]}>
+                  <Svg width={world.w} height={world.h} pointerEvents="none">
+                    <Defs>
+                      <Marker
+                        id={ARROW_ID}
+                        viewBox="0 0 10 10"
+                        refX="9"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto">
+                        <Path d="M 0 0 L 10 5 L 0 10 z" fill={colors.accent} />
+                      </Marker>
+                    </Defs>
 
-                  {renderedEdges.map(edge => (
-                    <Path
-                      key={edge.key}
-                      d={edge.d}
-                      fill="none"
-                      stroke={colors.accent}
-                      strokeWidth={1.5}
-                      markerEnd={edge.forward ? `url(#${ARROW_ID})` : undefined}
-                    />
-                  ))}
-
-                  {renderedEdges.map(edge =>
-                    edge.desc ? (
-                      <SvgText
-                        key={`${edge.key}-desc`}
-                        x={edge.mid.x}
-                        y={edge.mid.y - 4}
-                        fill={colors.textMuted}
-                        fontSize={10}
-                        textAnchor="middle">
-                        {edge.desc}
-                      </SvgText>
-                    ) : null,
-                  )}
-                </Svg>
-
-                {nodes.map(node => {
-                  const point = positions[node.id];
-                  if (!point) {
-                    return null;
-                  }
-                  return (
-                    <Svg
-                      key={`node-svg-${node.id}`}
-                      width={NODE_WIDTH}
-                      height={NODE_HEIGHT}
-                      pointerEvents="none"
-                      style={[styles.nodeSvg, { left: point.x, top: point.y }]}>
+                    {containers.map(container => (
                       <Rect
-                        x={0.75}
-                        y={0.75}
-                        width={NODE_WIDTH - 1.5}
-                        height={NODE_HEIGHT - 1.5}
-                        rx={10}
-                        fill={colors.surfaceAlt}
+                        key={`container-${container.id}`}
+                        x={container.rect.x}
+                        y={container.rect.y}
+                        width={container.rect.w}
+                        height={container.rect.h}
+                        rx={12}
+                        fill={CONTAINER_FILL}
+                        stroke={CONTAINER_STROKE}
+                        strokeWidth={1.2}
+                      />
+                    ))}
+
+                    {containers.map(container => (
+                      <SvgText
+                        key={`container-label-${container.id}`}
+                        x={container.rect.x + 10}
+                        y={container.rect.y + CONTAINER_HEADER / 2 + 4}
+                        fill={colors.accent}
+                        fontSize={12}
+                        fontWeight="700">
+                        {truncate(idToLabel.get(container.id) ?? '')}
+                      </SvgText>
+                    ))}
+
+                    {renderedEdges.map(edge => (
+                      <Path
+                        key={edge.key}
+                        d={edge.d}
+                        fill="none"
                         stroke={colors.accent}
                         strokeWidth={1.5}
+                        markerEnd={edge.forward ? `url(#${ARROW_ID})` : undefined}
                       />
-                      <SvgText
-                        x={NODE_WIDTH / 2}
-                        y={NODE_HEIGHT / 2 + 4}
-                        fill={colors.text}
-                        fontSize={12}
-                        textAnchor="middle">
-                        {truncate(node.label)}
-                      </SvgText>
-                    </Svg>
-                  );
-                })}
+                    ))}
 
-                {nodes.map(node => {
-                  const point = positions[node.id];
-                  if (!point) {
-                    return null;
-                  }
-                  const gesture = nodeGestures[node.id];
-                  if (!gesture) {
-                    return null;
-                  }
-                  return (
-                    <GestureDetector key={`node-hit-${node.id}`} gesture={gesture}>
+                    {renderedEdges.map(edge =>
+                      edge.desc ? (
+                        <SvgText
+                          key={`${edge.key}-desc`}
+                          x={edge.mid.x}
+                          y={edge.mid.y - 4}
+                          fill={colors.textMuted}
+                          fontSize={10}
+                          textAnchor="middle">
+                          {edge.desc}
+                        </SvgText>
+                      ) : null,
+                    )}
+                  </Svg>
+
+                  {nodes.map(node => {
+                    if (containerById.has(node.id)) {
+                      return null;
+                    }
+                    const point = positions[node.id];
+                    if (!point) {
+                      return null;
+                    }
+                    return (
+                      <Svg
+                        key={`node-svg-${node.id}`}
+                        width={NODE_WIDTH}
+                        height={NODE_HEIGHT}
+                        pointerEvents="none"
+                        style={[styles.nodeSvg, { left: point.x, top: point.y }]}>
+                        <Rect
+                          x={0.75}
+                          y={0.75}
+                          width={NODE_WIDTH - 1.5}
+                          height={NODE_HEIGHT - 1.5}
+                          rx={10}
+                          fill={colors.surfaceAlt}
+                          stroke={selectedId === node.id ? colors.accent : colors.accent}
+                          strokeWidth={selectedId === node.id ? 2.5 : 1.5}
+                        />
+                        <SvgText
+                          x={NODE_WIDTH / 2}
+                          y={NODE_HEIGHT / 2 + 4}
+                          fill={colors.text}
+                          fontSize={12}
+                          textAnchor="middle">
+                          {truncate(node.label)}
+                        </SvgText>
+                      </Svg>
+                    );
+                  })}
+
+                  {containers.map(container => {
+                    const gesture = nodeGestures[container.id];
+                    if (!gesture) {
+                      return null;
+                    }
+                    return (
+                      <GestureDetector key={`container-hit-${container.id}`} gesture={gesture}>
+                        <View
+                          style={[
+                            styles.containerHit,
+                            {
+                              left: container.rect.x,
+                              top: container.rect.y,
+                              width: container.rect.w,
+                              height: CONTAINER_HEADER,
+                            },
+                          ]}
+                        />
+                      </GestureDetector>
+                    );
+                  })}
+
+                  {nodes.map(node => {
+                    if (containerById.has(node.id)) {
+                      return null;
+                    }
+                    const point = positions[node.id];
+                    if (!point) {
+                      return null;
+                    }
+                    const gesture = nodeGestures[node.id];
+                    if (!gesture) {
+                      return null;
+                    }
+                    return (
+                      <GestureDetector key={`node-hit-${node.id}`} gesture={gesture}>
+                        <View
+                          style={[styles.nodeHit, { left: point.x, top: point.y }]}
+                        />
+                      </GestureDetector>
+                    );
+                  })}
+                </View>
+              </View>
+            </GestureDetector>
+
+            <View style={styles.overlay} pointerEvents="box-none">
+              {drag ? (
+                <Svg
+                  width={viewport.w}
+                  height={viewport.h}
+                  pointerEvents="none"
+                  style={StyleSheet.absoluteFill}>
+                  <Path
+                    d={`M ${(() => {
+                      const box = boxWorld(drag.fromId);
+                      if (!box) {
+                        return '0 0';
+                      }
+                      const p = {
+                        x: box.x + box.w,
+                        y: box.y + box.h / 2,
+                      };
+                      return `${p.x * scale + pan.x} ${p.y * scale + pan.y}`;
+                    })()} L ${drag.to.x} ${drag.to.y}`}
+                    fill="none"
+                    stroke={colors.accent}
+                    strokeWidth={2}
+                    strokeDasharray="6 5"
+                  />
+                </Svg>
+              ) : null}
+
+              {hoverScreen ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.hoverBox,
+                    {
+                      left: hoverScreen.x - 3,
+                      top: hoverScreen.y - 3,
+                      width: hoverScreen.w + 6,
+                      height: hoverScreen.h + 6,
+                    },
+                  ]}
+                />
+              ) : null}
+
+              {selectedScreen ? (
+                <>
+                  <View
+                    pointerEvents="box-none"
+                    style={[
+                      styles.topIcons,
+                      { left: selectedScreen.x, top: selectedScreen.y - 40 },
+                    ]}>
+                    <Pressable
+                      onPress={() => selectedId && onOpenItem(selectedId)}
+                      accessibilityLabel="卡片详情"
+                      style={({ pressed }) => [styles.roundBtn, pressed && styles.pressed]}>
+                      <Text style={styles.roundBtnText}>▭</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setRelationMenuOpen(true)}
+                      accessibilityLabel="关系详情"
+                      style={({ pressed }) => [styles.roundBtn, pressed && styles.pressed]}>
+                      <Text style={styles.roundBtnText}>☰</Text>
+                    </Pressable>
+                  </View>
+
+                  {config.own ? (
+                    <Pressable
+                      onPress={() => setPickerOpen(true)}
+                      accessibilityLabel="添加子级"
+                      style={({ pressed }) => [
+                        styles.ownBtn,
+                        {
+                          left: selectedScreen.x - 32,
+                          top: selectedScreen.y + selectedScreen.h / 2 - 13,
+                        },
+                        pressed && styles.pressed,
+                      ]}>
+                      <Text style={styles.ownBtnText}>⊃＋</Text>
+                    </Pressable>
+                  ) : null}
+
+                  {handlerGestures.map(({ dir, gesture }, index) => (
+                    <GestureDetector key={`handler-${dir}`} gesture={gesture}>
                       <View
                         style={[
-                          styles.nodeHit,
-                          { left: point.x, top: point.y },
-                        ]}
-                      />
+                          styles.handler,
+                          {
+                            left: selectedScreen.x + selectedScreen.w + 4,
+                            top:
+                              selectedScreen.y +
+                              selectedScreen.h / 2 -
+                              (handlerGestures.length * (HANDLER_SIZE + 6)) / 2 +
+                              index * (HANDLER_SIZE + 6),
+                          },
+                        ]}>
+                        <Text style={styles.handlerText}>{DIR_SYMBOL[dir]}</Text>
+                      </View>
                     </GestureDetector>
-                  );
-                })}
-              </View>
+                  ))}
+                </>
+              ) : null}
             </View>
-          </GestureDetector>
+          </View>
         )}
       </View>
 
@@ -474,6 +935,54 @@ export function RelationGraph({
           {nodes.length} 节点 · {renderedEdges.length} 边 · {scale.toFixed(2)}x
         </Text>
       </View>
+
+      <RelationMenu
+        visible={relationMenuOpen && selectedId !== null}
+        nodeId={selectedId ?? ''}
+        nodeLabel={selectedLabel}
+        relations={relations}
+        descEnabled={config.desc}
+        onClose={() => setRelationMenuOpen(false)}
+        onDelete={relation => {
+          onDeleteRelation(relation);
+        }}
+        onUpdateDesc={(relation, desc) => {
+          onUpdateDesc(relation, desc);
+        }}
+      />
+
+      <Modal
+        visible={pickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setPickerOpen(false)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <Text style={styles.sheetTitle}>选择子级（归属于此卡片）</Text>
+            {childOptions.length === 0 ? (
+              <Text style={styles.sheetEmpty}>没有可选的卡片。</Text>
+            ) : (
+              <ScrollView style={styles.sheetScroll} bounces={false}>
+                {childOptions.map(node => (
+                  <Pressable
+                    key={node.id}
+                    onPress={() => {
+                      if (selectedId) {
+                        onCreateRelation(node.id, selectedId, 'own');
+                      }
+                      setPickerOpen(false);
+                    }}
+                    style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetPressed]}>
+                    <Text style={styles.sheetItemText} numberOfLines={1}>
+                      {node.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -521,6 +1030,79 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: NODE_WIDTH,
     height: NODE_HEIGHT,
+  },
+  containerHit: {
+    position: 'absolute',
+  },
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+  },
+  hoverBox: {
+    position: 'absolute',
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  topIcons: {
+    position: 'absolute',
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  roundBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  roundBtnText: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
+  },
+  ownBtn: {
+    position: 'absolute',
+    minWidth: 34,
+    height: 26,
+    paddingHorizontal: 4,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.accent,
+  },
+  ownBtnText: {
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+  },
+  handler: {
+    position: 'absolute',
+    width: HANDLER_SIZE,
+    height: HANDLER_SIZE,
+    borderRadius: HANDLER_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: colors.bg,
+  },
+  handlerText: {
+    color: colors.onAccent,
+    fontSize: fontSize.sm,
+    fontWeight: '800',
+  },
+  pressed: {
+    opacity: 0.6,
   },
   empty: {
     flex: 1,
@@ -572,5 +1154,47 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     color: colors.textMuted,
     fontSize: fontSize.xs,
+  },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+  },
+  sheet: {
+    maxHeight: '62%',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.sm,
+  },
+  sheetTitle: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    textAlign: 'center',
+    paddingVertical: spacing.sm,
+  },
+  sheetEmpty: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    textAlign: 'center',
+    padding: spacing.lg,
+  },
+  sheetScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  sheetItem: {
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  sheetPressed: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  sheetItemText: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '600',
   },
 });
