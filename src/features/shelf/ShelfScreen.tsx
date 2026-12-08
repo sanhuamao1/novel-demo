@@ -15,7 +15,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChevronIcon } from '../../components/CopyIcon';
-import { HistoryIcon } from '../../components/HistoryIcon';
 import { PromptDialog } from '../../components/PromptDialog';
 import { useToast } from '../../components/Toast';
 import { SettingIcon } from '../settings/SettingsIcons';
@@ -24,7 +23,6 @@ import { getDb } from '../../db/db';
 import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { deleteBook, listBooks, renameBook } from '../../db/repos/books';
 import type { BookWithStats } from '../../db/types';
-import { SessionSwitcherSheet } from '../ai/SessionSwitcherSheet';
 import { BOOK_STATUS_LABEL, formatWordCount } from '../../lib/format';
 import { relativeTime } from '../../lib/time';
 import type { RootStackParamList } from '../../nav/types';
@@ -66,7 +64,6 @@ export function ShelfScreen() {
   const [menuBook, setMenuBook] = useState<BookWithStats | null>(null);
   const [renaming, setRenaming] = useState<BookWithStats | null>(null);
   const [deleting, setDeleting] = useState<BookWithStats | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
 
   const cardWidth = (width - spacing.lg * 2 - spacing.md) / 2;
 
@@ -202,14 +199,6 @@ export function ShelfScreen() {
             style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
             <SettingIcon name="ai" color={colors.accent} size={20} />
           </Pressable>
-          <Pressable
-            onPress={() => setHistoryOpen(true)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="导向历史"
-            style={({ pressed }) => [styles.headerIcon, pressed && styles.cardPressed]}>
-            <HistoryIcon color={colors.accent} size={20} />
-          </Pressable>
         </View>
       </View>
 
@@ -264,20 +253,6 @@ export function ShelfScreen() {
         title={menuBook?.title}
         items={menuItems}
         onClose={() => setMenuBook(null)}
-      />
-
-      <SessionSwitcherSheet
-        visible={historyOpen}
-        bookId={null}
-        scope="global"
-        activeSessionId={null}
-        onSelect={session => {
-          setHistoryOpen(false);
-          navigation.navigate('BookIdea', { sessionId: session.id });
-        }}
-        onChanged={() => {}}
-        onActiveDeleted={() => setHistoryOpen(false)}
-        onClose={() => setHistoryOpen(false)}
       />
 
       <PromptDialog

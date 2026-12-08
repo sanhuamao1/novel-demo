@@ -21,9 +21,12 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import {
-  CategorySwitcher,
-  CategorySwitcherPanel,
-} from '../../components/CategorySwitcher';
+  ADD_TAB_ID,
+  CategoryTabs,
+  type TabAnchor,
+  type TabItem,
+} from '../../components/CategoryTabs';
+import { CategoryIcon } from '../../components/CategoryIcon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
@@ -38,7 +41,6 @@ import { RefPopover } from '../../components/RefPopover';
 import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
 import { getDb } from '../../db/db';
 import {
-  countCardsByCategory,
   getCategory,
   listLoreCategories,
 } from '../../db/repos/categories';
@@ -100,11 +102,11 @@ export function CategoryListScreen() {
   const [generatorTarget, setGeneratorTarget] = useState<{
     categoryId: string;
   } | null>(null);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [view, setView] = useState<ViewMode>('cards');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [moreAnchor, setMoreAnchor] = useState<TabAnchor | null>(null);
+  const [moreHidden, setMoreHidden] = useState<TabItem[]>([]);
 
   const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
   const [menuItem, setMenuItem] = useState<LoreItemRow | null>(null);
@@ -231,9 +233,6 @@ export function CategoryListScreen() {
     setCategory(cat);
     setRelationText(cat?.relations_text ?? '');
     setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
-    if (bookId) {
-      setCounts(await countCardsByCategory(db, bookId));
-    }
     // Card generation is available whenever the category is bound to a template
     // (preset or custom); the single `card` capability parametrises by category.
     setGeneratorTarget(cat && cat.card_template_id ? { categoryId: cat.id } : null);
@@ -579,11 +578,32 @@ export function CategoryListScreen() {
   const showRelationToggle = (category?.enable_relation ?? 0) === 1;
   const searchActive = !isDocument && searchOpen;
 
+  const moreItems: PopoverItem[] = useMemo(
+    () =>
+      moreHidden.map(tab =>
+        tab.id === ADD_TAB_ID
+          ? {
+              key: 'add',
+              label: '添加分类',
+              icon: <Text style={styles.moreAddGlyph}>＋</Text>,
+              onPress: () => navigation.navigate('CategoryEdit', {}),
+            }
+          : {
+              key: tab.id,
+              label: tab.name,
+              icon: <CategoryIcon name={tab.icon} size={16} color={colors.text} />,
+              active: tab.id === activeCategoryId,
+              onPress: () => switchCategory(tab.id),
+            },
+      ),
+    [moreHidden, activeCategoryId, switchCategory, navigation],
+  );
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         {searchActive ? (
-          <>
+          <View style={styles.searchRow}>
             <SearchInput
               value={query}
               onChangeText={setQuery}
@@ -599,65 +619,62 @@ export function CategoryListScreen() {
               hitSlop={10}>
               <CloseIcon color={colors.textMuted} />
             </Pressable>
-          </>
+          </View>
         ) : (
           <>
-            <View style={styles.switcherWrap}>
-              <CategorySwitcher
-                categories={categories}
-                activeId={activeCategoryId}
-                open={switcherOpen}
-                onToggle={() => setSwitcherOpen(current => !current)}
-              />
-            </View>
-            <View style={styles.headerActions}>
-              <Pressable
-                onPress={() =>
-                  activeCategoryId &&
-                  navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
-                }
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="编辑分类">
-                <SettingsIcon color={colors.textMuted} size={22} />
-              </Pressable>
-              {isDocument ? (
+            <CategoryTabs
+              categories={categories}
+              activeId={activeCategoryId}
+              onChange={switchCategory}
+              onAdd={() => navigation.navigate('CategoryEdit', {})}
+              onOpenMore={(anchor, hidden) => {
+                setMoreHidden(hidden);
+                setMoreAnchor(anchor);
+              }}
+            />
+            <View style={styles.actionRow}>
+              <View style={styles.actionsLeft}>
+                {showRelationToggle ? (
+                  <Pressable
+                    onPress={() => setView(current => (current === 'cards' ? 'relations' : 'cards'))}
+                    hitSlop={10}>
+                    {view === 'cards' ? (
+                      <RelationIcon color={colors.textMuted} size={22} />
+                    ) : (
+                      <CardsIcon color={colors.accent} size={22} />
+                    )}
+                  </Pressable>
+                ) : null}
+                {!isDocument && view === 'cards' ? (
+                  <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
+                    <SearchIcon color={colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={styles.actionsRight}>
                 <Pressable
                   onPress={() =>
                     activeCategoryId &&
-                    navigation.navigate('ItemEdit', { categoryId: activeCategoryId })
+                    navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
                   }
-                  hitSlop={8}
+                  hitSlop={10}
                   accessibilityRole="button"
-                  accessibilityLabel="编辑内容"
-                  style={styles.iconButton}>
-                  <EditIcon color={colors.text} size={20} />
+                  accessibilityLabel="编辑分类">
+                  <SettingsIcon color={colors.textMuted} size={22} />
                 </Pressable>
-              ) : (
-                <>
-                  {showRelationToggle ? (
-                    <Pressable
-                      onPress={() =>
-                        setView(current => (current === 'cards' ? 'relations' : 'cards'))
-                      }
-                      hitSlop={10}>
-                      {view === 'cards' ? (
-                        <RelationIcon color={colors.textMuted} size={22} />
-                      ) : (
-                        <CardsIcon color={colors.accent} size={22} />
-                      )}
-                    </Pressable>
-                  ) : null}
-                  {view === 'cards' ? (
-                    <Pressable
-                      onPress={() => {
-                        setSwitcherOpen(false);
-                        setSearchOpen(true);
-                      }}
-                      hitSlop={10}>
-                      <SearchIcon color={colors.textMuted} />
-                    </Pressable>
-                  ) : null}
+                {isDocument ? (
+                  <Pressable
+                    onPress={() =>
+                      activeCategoryId &&
+                      navigation.navigate('ItemEdit', { categoryId: activeCategoryId })
+                    }
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="编辑内容"
+                    style={styles.iconButton}>
+                    <EditIcon color={colors.text} size={20} />
+                  </Pressable>
+                ) : (
                   <Pressable
                     ref={addRef}
                     onPress={openAddPopover}
@@ -665,25 +682,12 @@ export function CategoryListScreen() {
                     style={styles.addButton}>
                     <Text style={styles.addButtonText}>＋</Text>
                   </Pressable>
-                </>
-              )}
+                )}
+              </View>
             </View>
           </>
         )}
       </View>
-
-      {switcherOpen && !searchActive ? (
-        <CategorySwitcherPanel
-          categories={categories}
-          activeId={activeCategoryId}
-          counts={counts}
-          onChange={switchCategory}
-          onAdd={() => {
-            setSwitcherOpen(false);
-            navigation.navigate('CategoryEdit', {});
-          }}
-        />
-      ) : null}
 
       {isDocument ? (
         <DocumentPreview key={activeCategoryId} categoryId={activeCategoryId} />
@@ -753,6 +757,18 @@ export function CategoryListScreen() {
         }
       />
 
+      <Popover
+        visible={moreAnchor !== null}
+        items={moreItems}
+        onClose={() => setMoreAnchor(null)}
+        top={moreAnchor ? moreAnchor.y + moreAnchor.h + 6 : 0}
+        right={
+          moreAnchor
+            ? Math.max(spacing.lg, width - (moreAnchor.x + moreAnchor.w))
+            : spacing.lg
+        }
+      />
+
       <ActionSheet
         visible={menuItem !== null}
         title={menuItem?.title}
@@ -791,21 +807,37 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-  switcherWrap: {
-    flex: 1,
-  },
-  headerActions: {
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    paddingTop: spacing.xs,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.sm,
+  },
+  actionsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  actionsRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  moreAddGlyph: {
+    color: colors.text,
+    fontSize: fontSize.md,
+    fontWeight: '800',
   },
   iconButton: {
     width: 32,

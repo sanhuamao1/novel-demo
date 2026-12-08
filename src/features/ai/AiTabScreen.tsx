@@ -67,7 +67,7 @@ import { modelContextWindow } from '../../lib/modelLimits';
 import { estimateTokens } from '../../lib/tokenEstimate';
 import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
-import { CAPABILITY } from '../../lib/keys';
+import { CAPABILITY, OUTPUT } from '../../lib/keys';
 import {
   listContentRefCandidates,
   refKey,
@@ -92,7 +92,7 @@ import {
   parseSessionConfig,
   serializeSessionConfig,
 } from '../../lib/sessionConfig';
-import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
+import { formatAnswer, parseReply, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { RootStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
@@ -525,6 +525,27 @@ export function AiTabScreen() {
     [messages, refLabels, refTones],
   );
 
+  // Older cards replies are superseded by the latest one: dim + disable them.
+  const supersededCardsIndices = useMemo(() => {
+    const cardsIndices: number[] = [];
+    messages.forEach((message, index) => {
+      if (message.role !== 'assistant' || message.status === 'streaming') {
+        return;
+      }
+      if (!message.content.trim()) {
+        return;
+      }
+      if (parseReply(message.content).type === 'cards') {
+        cardsIndices.push(index);
+      }
+    });
+    if (cardsIndices.length <= 1) {
+      return new Set<number>();
+    }
+    const last = cardsIndices[cardsIndices.length - 1];
+    return new Set(cardsIndices.filter(index => index !== last));
+  }, [messages]);
+
   const modelOverride = useMemo(() => {
     const base = capability?.model ?? {};
     return { ...base, ...(config.model ?? {}) };
@@ -573,7 +594,7 @@ export function AiTabScreen() {
       [
         capability?.prompt ?? '',
         config.instruction,
-        protocolForOutput(capability?.output ?? 'auto') ?? '',
+        protocolForOutput(capability?.output ?? OUTPUT.auto) ?? '',
       ]
         .filter(part => part && part.trim())
         .join('\n\n');
@@ -759,7 +780,7 @@ export function AiTabScreen() {
     }
   }, [bookId, toast]);
 
-  /** Reset a stage: drop its conversation(s), create a fresh one, prefill. */
+  /** Reset a stage: drop its conversation(s), create a fresh one, refill the first user input. */
   const handleResetStage = useCallback(async () => {
     if (!bookId) {
       return;
@@ -773,8 +794,15 @@ export function AiTabScreen() {
         abort(session.id);
       }
       const db = await getDb();
+      // Preserve the conversation's opening user input so resetting keeps it.
+      const rows = session ? await listMessages(db, session.id) : [];
+      const originInput =
+        rows.find(message => message.role === 'user' && message.content.trim())?.content.trim() ?? '';
       await deleteSessionsByCapability(db, bookId, stage.capabilityKey);
       await enterStage(activeStageIndexRef.current, { forceNew: true });
+      if (originInput) {
+        setInput(originInput);
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '重置环节失败，请稍后重试。');
     }
@@ -1016,6 +1044,21 @@ export function AiTabScreen() {
     }
   }, []);
 
+  // 导向: when landing on a stage (e.g. navigating in from another tab, or
+  // returning from a card detail page), always end up at the latest message.
+  // The FlatList remounts after `loading` clears; a stray top-anchored scroll
+  // event can flip `stickToBottom` before the content-size scroll runs, so we
+  // re-assert bottom after layout settles.
+  useEffect(() => {
+    if (mode !== 'stage' || loading || messages.length === 0) {
+      return;
+    }
+    stickToBottomRef.current = true;
+    const scroll = () => listRef.current?.scrollToEnd({ animated: false });
+    const timer = setTimeout(scroll, 30);
+    return () => clearTimeout(timer);
+  }, [mode, loading, sessionId, messages.length]);
+
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => {
       const isStage = mode === 'stage';
@@ -1036,6 +1079,7 @@ export function AiTabScreen() {
             );
           }}
           onOpenCard={cardIndex => openCardDetail(item.id, cardIndex)}
+          dimmed={supersededCardsIndices.has(index)}
           nextStage={
             isStage && next !== null
               ? {
@@ -1065,6 +1109,7 @@ export function AiTabScreen() {
       categories,
       allowedIdsByIndex,
       turnTagsByIndex,
+      supersededCardsIndices,
       handleAdoptCard,
       openCardDetail,
       messages,
@@ -1439,7 +1484,7 @@ export function AiTabScreen() {
       <ConfirmDialog
         visible={confirmReset}
         title="重置本环节？"
-        message="将删除本环节当前对话，并重新填入提示词与关联内容。"
+        message="将删除本环节当前对话，并重新填入原始输入与关联内容。"
         confirmLabel="重置"
         destructive
         onConfirm={() => {

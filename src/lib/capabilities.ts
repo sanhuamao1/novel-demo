@@ -1,7 +1,7 @@
 import { POLISH_PROMPT, SUMMARY_PROMPT, getCardModule } from '../db/prompts';
 import { STAGE1_WORK_PROMPT, STAGE2_WORK_PROMPT } from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
-import { CAPABILITY, CATEGORY } from './keys';
+import { CAPABILITY, CATEGORY, OUTPUT } from './keys';
 import { parseSceneModel, type SceneModelJson } from './sceneModel';
 
 /**
@@ -12,7 +12,7 @@ import { parseSceneModel, type SceneModelJson } from './sceneModel';
  * Users customize by: (a) saving a preset on top of a capability, and
  * (b) advanced global overrides of `prompt` / `model` stored in app_settings.
  */
-export type CapabilityOutput = 'text' | 'cards' | 'auto';
+export type CapabilityOutput = (typeof OUTPUT)[keyof typeof OUTPUT];
 
 export type Capability = {
   key: string;
@@ -55,7 +55,7 @@ export const CAPABILITIES: Capability[] = [
     name: '默认对话',
     icon: 'ai',
     prompt: '',
-    output: 'auto',
+    output: OUTPUT.auto,
     sources: [],
   },
   {
@@ -64,7 +64,7 @@ export const CAPABILITIES: Capability[] = [
     icon: 'edit',
     editorAction: true,
     prompt: POLISH_PROMPT,
-    output: 'text',
+    output: OUTPUT.text,
     sources: [],
   },
   {
@@ -73,7 +73,7 @@ export const CAPABILITIES: Capability[] = [
     icon: 'list',
     editorAction: true,
     prompt: SUMMARY_PROMPT,
-    output: 'text',
+    output: OUTPUT.text,
     sources: [{ kind: 'chapter', current: true }],
   },
   {
@@ -81,10 +81,13 @@ export const CAPABILITIES: Capability[] = [
     name: '导向',
     icon: 'idea',
     prompt: STAGE1_WORK_PROMPT,
-    output: 'auto',
+    output: OUTPUT.auto,
     sources: [
       { kind: 'template', key: CATEGORY.work },
       { kind: 'template', key: CATEGORY.character },
+      { kind: 'template', key: CATEGORY.world },
+      { kind: 'template', key: CATEGORY.org },
+      { kind: 'template', key: CATEGORY.place },
     ],
   },
   {
@@ -92,7 +95,7 @@ export const CAPABILITIES: Capability[] = [
     name: '总纲生成',
     icon: 'list',
     prompt: STAGE2_WORK_PROMPT,
-    output: 'auto',
+    output: OUTPUT.auto,
     sources: [
       { kind: 'template', key: CATEGORY.outline_overall },
       { kind: 'cards', key: CATEGORY.work },
@@ -104,7 +107,7 @@ export const CAPABILITIES: Capability[] = [
     name: '卡片生成',
     icon: 'ai',
     prompt: '',
-    output: 'auto',
+    output: OUTPUT.auto,
     sources: [],
   },
 ];
@@ -159,8 +162,8 @@ export function applyCapabilityOverride(
   return { ...capability, prompt, model };
 }
 
-/** Output-protocol block text for a capability's output type (see SESSION_PROTOCOL). */
-export function outputProtocolOf(output: CapabilityOutput): 'text' | 'cards' | 'auto' {
+/** Output-protocol block text for a capability's output type (see `protocolForOutput`). */
+export function outputProtocolOf(output: CapabilityOutput): CapabilityOutput {
   return output;
 }
 

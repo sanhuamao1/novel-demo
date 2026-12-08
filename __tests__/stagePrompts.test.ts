@@ -14,6 +14,22 @@ describe('buildStagePrompt', () => {
     expect(STAGE1_WORK_PROMPT).toContain('cards JSON');
   });
 
+  it('adds world / org / place as optional products', () => {
+    expect(STAGE1_WORK_PROMPT).toContain('「世界观」');
+    expect(STAGE1_WORK_PROMPT).toContain('「组织」');
+    expect(STAGE1_WORK_PROMPT).toContain('「地点」');
+    expect(STAGE1_WORK_PROMPT).toContain('（可选：按故事需要判断，不必强出）');
+    expect(STAGE1_WORK_PROMPT).toContain('【可选设定卡】');
+  });
+
+  it('keeps the core-direction checklist but leaves routing to MODE_AUTO', () => {
+    expect(STAGE1_WORK_PROMPT).toContain('【核心方向】');
+    expect(STAGE1_WORK_PROMPT).toContain('主角身份与核心困境');
+    // 追问机制由运行时 MODE_AUTO 承担，阶段提示词不再重复。
+    expect(STAGE1_WORK_PROMPT).not.toContain('【提问】');
+    expect(STAGE1_WORK_PROMPT).not.toContain('一次只问一个最关键维度');
+  });
+
   it('injects the guides of each referenced module', () => {
     // work guide contains the framework overview; character guide the depth rules.
     expect(STAGE1_WORK_PROMPT).toContain('【框架速览】');

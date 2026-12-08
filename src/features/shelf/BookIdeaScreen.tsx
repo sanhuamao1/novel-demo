@@ -16,8 +16,10 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Line } from 'react-native-svg';
 import { BackButton } from '../../components/BackButton';
 import { GeneratingIndicator } from '../../components/GeneratingIndicator';
+import { HistoryIcon } from '../../components/HistoryIcon';
 import { MessageBubble } from '../../components/MessageBubble';
 import { SendIcon } from '../../components/SendIcon';
 import { useToast } from '../../components/Toast';
@@ -26,6 +28,7 @@ import { isAiConfigured } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import { getSession } from '../../db/repos/aiSessions';
 import type { AiMessageRow, AiSessionRow } from '../../db/types';
+import { SessionSwitcherSheet } from '../ai/SessionSwitcherSheet';
 import {
   abort,
   openSession,
@@ -47,6 +50,16 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'BookIdea'>;
 
 const EMPTY_NAMES: Map<string, string> = new Map();
+
+/** Plus glyph for the "new conversation" header action. */
+function PlusGlyph({ color, size = 20 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
 
 export function BookIdeaScreen() {
   const insets = useSafeAreaInsets();
@@ -72,16 +85,23 @@ export function BookIdeaScreen() {
   const [creating, setCreating] = useState(false);
   /** True once a work card has been adopted (enables 「创建作品」). */
   const [canCreate, setCanCreate] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const seedsRequestedRef = useRef(false);
+  /** Session resolved last time, so returning (e.g. from card detail) reuses it. */
+  const resolvedSessionIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     const db = await getDb();
     setConfigured(await isAiConfigured(db));
     let target = sessionIdParam ? await getSession(db, sessionIdParam) : null;
+    if (!target && resolvedSessionIdRef.current) {
+      target = await getSession(db, resolvedSessionIdRef.current);
+    }
     if (!target) {
       target = await openSession(null, { capabilityKey: CAPABILITY.map_work });
     }
+    resolvedSessionIdRef.current = target.id;
     const [rows, cards] = await Promise.all([
       listMessages(db, target.id),
       collectAdoptedCards(db, target.id),
@@ -275,6 +295,18 @@ export function BookIdeaScreen() {
     [navigation],
   );
 
+  /** Leave the current (history) conversation and start a fresh one. */
+  const handleNewConversation = useCallback(() => {
+    setInput('');
+    setHistoryOpen(false);
+    resolvedSessionIdRef.current = null;
+    if (sessionIdParam) {
+      navigation.setParams({ sessionId: undefined });
+    } else {
+      load().catch(error => console.log('[Moxia] new conversation failed', error));
+    }
+  }, [sessionIdParam, navigation, load]);
+
   /** Create the book from all adopted cards, then enter the in-book 导向 mode. */
   const handleCreate = useCallback(async () => {
     if (!session || creating) {
@@ -335,6 +367,24 @@ export function BookIdeaScreen() {
         <Text style={styles.title} numberOfLines={1}>
           {session?.title && session.title !== '未命名会话' ? session.title : '导向'}
         </Text>
+        {sessionIdParam ? (
+          <Pressable
+            onPress={handleNewConversation}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="新对话"
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.headerIconPressed]}>
+            <PlusGlyph color={colors.accent} size={18} />
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => setHistoryOpen(true)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="导向历史"
+          style={({ pressed }) => [styles.headerIcon, pressed && styles.headerIconPressed]}>
+          <HistoryIcon color={colors.accent} size={20} />
+        </Pressable>
       </View>
 
       {!configured ? (
@@ -428,6 +478,29 @@ export function BookIdeaScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+
+      <SessionSwitcherSheet
+        visible={historyOpen}
+        bookId={null}
+        scope="global"
+        activeSessionId={session?.id ?? null}
+        onSelect={target => {
+          setHistoryOpen(false);
+          setInput('');
+          resolvedSessionIdRef.current = target.id;
+          if (target.id !== sessionIdParam) {
+            navigation.setParams({ sessionId: target.id });
+          }
+        }}
+        onChanged={() => {}}
+        onActiveDeleted={() => {
+          setHistoryOpen(false);
+          setInput('');
+          resolvedSessionIdRef.current = null;
+          navigation.setParams({ sessionId: undefined });
+        }}
+        onClose={() => setHistoryOpen(false)}
+      />
     </View>
   );
 }
@@ -449,6 +522,17 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.xl,
     fontWeight: '800',
+  },
+  headerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+  },
+  headerIconPressed: {
+    opacity: 0.85,
   },
   configBanner: {
     marginHorizontal: spacing.lg,

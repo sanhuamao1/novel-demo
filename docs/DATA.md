@@ -376,7 +376,7 @@ type TextReply = { type: 'text'; content: string };
 | `chat` | 默认对话 | — | auto | 无 |
 | `polish` | 润色 | editorAction | text | 无（用选区） |
 | `summary` | 生成摘要 | editorAction | text | `chapter:current` |
-| `map_work` | 导向 | — | auto | `template:work` + `template:character` |
+| `map_work` | 导向 | — | auto | `template:work` + `template:character` + `template:world` + `template:org` + `template:place` |
 | `map_outline` | 总纲生成 | — | auto | `template:outline_overall` + `cards:work` + `cards:character`（全部人物卡） |
 | `card` | 卡片生成 | — | auto | 运行时按入口 + 分类动态构造（见下） |
 

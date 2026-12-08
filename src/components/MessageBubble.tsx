@@ -38,6 +38,8 @@ type Props = {
   onAdoptCard?: (card: ParsedCard, index: number) => void;
   /** Open a card's detail page. */
   onOpenCard?: (index: number) => void;
+  /** A newer cards reply superseded this one: dim it and disable interaction. */
+  dimmed?: boolean;
   /** Extra button shown below the list, e.g. next stage. */
   nextStage?: { label: string; onPress: () => void };
   /** Start page: create the book from adopted cards (shown below the list). */
@@ -62,6 +64,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   onReroll,
   onAdoptCard,
   onOpenCard,
+  dimmed,
   nextStage,
   onCreate,
   createDisabled,
@@ -167,6 +170,7 @@ export const MessageBubble = memo(function MessageBubbleView({
             adoptedIndices={meta.adoptedIndices}
             onAdoptCard={onAdoptCard}
             onOpenCard={onOpenCard}
+            dimmed={dimmed}
             nextStage={nextStage}
             onCreate={onCreate}
             createDisabled={createDisabled}
@@ -210,6 +214,7 @@ function CardList({
   adoptedIndices,
   onAdoptCard,
   onOpenCard,
+  dimmed,
   nextStage,
   onCreate,
   createDisabled,
@@ -221,6 +226,7 @@ function CardList({
   adoptedIndices: number[];
   onAdoptCard?: (card: ParsedCard, index: number) => void;
   onOpenCard?: (index: number) => void;
+  dimmed?: boolean;
   nextStage?: { label: string; onPress: () => void };
   onCreate?: () => void;
   createDisabled?: boolean;
@@ -261,10 +267,12 @@ function CardList({
         const target = resolved[index];
         const adopted = adoptedSet.has(index);
         return (
-          <View key={`${index}-${card.title}`} style={[styles.cardRow, adopted && styles.cardRowAdopted]}>
+          <View
+            key={`${index}-${card.title}`}
+            style={[styles.cardRow, adopted && styles.cardRowAdopted, dimmed && styles.cardRowDimmed]}>
             <Pressable
               onPress={() => onOpenCard?.(index)}
-              disabled={!onOpenCard}
+              disabled={!onOpenCard || dimmed}
               style={({ pressed }) => [styles.cardMain, pressed && styles.cardPressed]}>
               <CategoryIcon name={target?.icon ?? 'file'} size={15} color={colors.textMuted} />
               <Text style={[styles.cardTag, target?.isUpdate ? styles.cardTagUpdate : styles.cardTagNew]}>
@@ -276,13 +284,14 @@ function CardList({
             </Pressable>
             <Pressable
               onPress={() => onAdoptCard?.(card, index)}
-              disabled={adopted || !onAdoptCard}
+              disabled={adopted || dimmed || !onAdoptCard}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={adopted ? '已采纳' : '采纳'}
               style={({ pressed }) => [
                 styles.adoptIcon,
                 adopted && styles.adoptIconDone,
+                dimmed && styles.adoptDisabled,
                 pressed && styles.cardPressed,
               ]}>
               <CheckIcon color={adopted ? colors.accent : colors.onAccent} size={16} />
@@ -290,7 +299,7 @@ function CardList({
           </View>
         );
       })}
-      {anyAdopted && nextStage ? (
+      {anyAdopted && nextStage && !dimmed ? (
         <Pressable
           onPress={nextStage.onPress}
           style={({ pressed }) => [styles.nextStageButton, pressed && styles.cardPressed]}>
@@ -463,6 +472,9 @@ const styles = StyleSheet.create({
   },
   cardRowAdopted: {
     opacity: 0.5,
+  },
+  cardRowDimmed: {
+    opacity: 0.4,
   },
   cardMain: {
     flex: 1,

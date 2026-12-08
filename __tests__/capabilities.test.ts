@@ -67,6 +67,9 @@ describe('capability registry', () => {
     expect(idea?.sources.map(source => ('key' in source ? source.key : source.kind))).toEqual([
       'work',
       'character',
+      'world',
+      'org',
+      'place',
     ]);
   });
 

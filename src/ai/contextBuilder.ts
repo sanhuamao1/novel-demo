@@ -7,6 +7,7 @@ import {
   REPLY_SCHEMA,
 } from '../db/prompts';
 import type { CapabilityOutput } from '../lib/capabilities';
+import { OUTPUT } from '../lib/keys';
 import {
   resolveContentRefs,
   type ContentRef,
@@ -117,11 +118,11 @@ export function assembleSystem(input: SystemAssemblyInput): string | null {
  *   - auto  → route text / question / cards by need (chat / presets)
  */
 export function protocolForOutput(output: CapabilityOutput): string | null {
-  if (output === 'text') {
+  if (output === OUTPUT.text) {
     return MODE_TEXT;
   }
   const shared = `${REPLY_SCHEMA}\n\n${CARD_OUTPUT_RULES}`;
-  return output === 'cards' ? `${shared}\n\n${MODE_CARDS}` : `${shared}\n\n${MODE_AUTO}`;
+  return output === OUTPUT.cards ? `${shared}\n\n${MODE_CARDS}` : `${shared}\n\n${MODE_AUTO}`;
 }
 
 export type BuildSystemArgs = {

@@ -92,6 +92,7 @@ describe('assembleSystem', () => {
     const auto = protocolForOutput('auto') ?? '';
     expect(auto).toContain('卡片格式');
     expect(auto).toContain('按用户需求选择输出形态');
+    expect(auto).toContain('先用 question 追问');
     // cards → schema + card rules + forced cards instruction.
     const cards = protocolForOutput('cards') ?? '';
     expect(cards).toContain('卡片格式');
