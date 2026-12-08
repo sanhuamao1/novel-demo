@@ -114,7 +114,7 @@ const LORE_OPTIONS = {
   ),
 };
 const OUTLINE_OPTIONS = {
-  title: '大纲',
+  title: '规划',
   tabBarIcon: ({ color, focused, size }: TabIconArgs) => (
     <OutlineIcon color={color} focused={focused} size={size} />
   ),

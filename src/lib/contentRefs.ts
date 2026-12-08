@@ -255,8 +255,8 @@ export type CardCandidate = {
   title: string;
   categoryId: string;
   categoryName: string;
-  /** `lore` (设定) or `outline` (大纲) — drives the picker's top-level tabs. */
-  placement: 'lore' | 'outline';
+  /** `lore` (设定) / `outline` (大纲) / `narrative` (叙事) — drives the picker's top-level tabs. */
+  placement: 'lore' | 'outline' | 'narrative';
   /** `card` (card list) or `document` (single document). */
   view: 'card' | 'document';
 };

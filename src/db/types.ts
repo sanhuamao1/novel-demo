@@ -5,7 +5,7 @@
 
 export type BookStatus = 'writing' | 'done' | 'archived';
 export type ChapterStatus = 'draft' | 'done' | 'revise';
-export type Placement = 'lore' | 'outline';
+export type Placement = 'lore' | 'outline' | 'narrative';
 export type CategoryView = 'card' | 'document';
 
 export type BookRow = {

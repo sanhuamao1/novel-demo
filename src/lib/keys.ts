@@ -19,6 +19,12 @@ export const CATEGORY = {
   outline_volume: 'outline_volume',
   outline_chapter: 'outline_chapter',
   event: 'event',
+  narrative_goal: 'narrative_goal',
+  narrative_relation: 'narrative_relation',
+  narrative_growth: 'narrative_growth',
+  narrative_suspense: 'narrative_suspense',
+  narrative_world: 'narrative_world',
+  narrative_theme: 'narrative_theme',
 } as const;
 
 export const CAPABILITY = {

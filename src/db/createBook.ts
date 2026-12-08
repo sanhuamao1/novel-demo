@@ -36,11 +36,17 @@ export async function createBookWithPresets(
 
     // Resolve skeleton template ids by stable key (seeded at boot).
     const templateRows = await tx.execute(
-      'SELECT id, key FROM md_templates WHERE key IS NOT NULL',
+      'SELECT id, key, content FROM md_templates WHERE key IS NOT NULL',
     );
     const templateIdByKey = new Map<string, string>();
-    for (const row of (templateRows.rows ?? []) as { id: string; key: string }[]) {
+    const templateContentByKey = new Map<string, string>();
+    for (const row of (templateRows.rows ?? []) as {
+      id: string;
+      key: string;
+      content: string;
+    }[]) {
       templateIdByKey.set(row.key, row.id);
+      templateContentByKey.set(row.key, row.content);
     }
 
     // 1. Copy preset categories.
@@ -77,7 +83,8 @@ export async function createBookWithPresets(
       );
     }
 
-    // 2. Document-type categories get one empty card each.
+    // 2. Document-type categories get one card each, prefilled with the body of
+    // the skeleton bound to that category (作品 = book title, others = category name).
     for (const c of PRESET_CATEGORIES) {
       if (c.view !== 'document') {
         continue;
@@ -87,11 +94,12 @@ export async function createBookWithPresets(
         continue;
       }
       const cardTitle = c.key === CATEGORY.work ? bookTitle : c.name;
+      const content = templateContentByKey.get(c.key) ?? '';
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
-        [makeId(), bookId, categoryId, cardTitle, ts, ts],
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [makeId(), bookId, categoryId, cardTitle, content, ts, ts],
       );
     }
 

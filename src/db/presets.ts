@@ -10,7 +10,7 @@
 import { SKELETON_PROMPTS } from './prompts';
 import { CATEGORY } from '../lib/keys';
 
-export type PresetPlacement = 'lore' | 'outline';
+export type PresetPlacement = 'lore' | 'outline' | 'narrative';
 export type PresetView = 'card' | 'document';
 
 export type PresetCategory = {
@@ -33,7 +33,7 @@ export type PresetTemplate = {
   content: string;
 };
 
-/** 10 preset categories. */
+/** Preset categories: 10 setting/outline categories + 6 叙事线 (narrative). */
 export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: CATEGORY.work, name: '作品', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
   { key: CATEGORY.character, name: '人物', placement: 'lore', view: 'card', relForward: 1, relBoth: 1, relOwn: 0, relDesc: 1 },
@@ -45,9 +45,15 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: CATEGORY.outline_volume, name: '篇纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
   { key: CATEGORY.outline_chapter, name: '章纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
   { key: CATEGORY.event, name: '事件', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_goal, name: '目标线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_relation, name: '关系线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_growth, name: '成长线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_suspense, name: '悬疑线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_world, name: '世界线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
 ];
 
-/** 10 skeleton templates, identified by `key`. */
+/** 16 skeleton templates, identified by `key`. */
 export const SKELETONS: PresetTemplate[] = SKELETON_PROMPTS.map(prompt => ({
   key: prompt.key,
   name: prompt.name,
@@ -66,4 +72,4 @@ export function getPresetCategory(key: string): PresetCategory | null {
  * rely on change — including any edit to `db/prompts.ts`. On mismatch the app
  * wipes user data and re-seeds (AI configs / API keys are kept).
  */
-export const PRESET_VERSION = 43;
+export const PRESET_VERSION = 46;

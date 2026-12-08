@@ -85,8 +85,34 @@ export function OutlineIcon({ color, size = 24, focused }: IconProps) {
   );
 }
 
-export function AiIcon({ color, size = 24, focused }: IconProps) {
+/** 叙事 (narrative): a winding line threading through nodes. */
+export function NarrativeIcon({ color, size = 24, focused }: IconProps) {
   return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path {...BASE} d="M4 19c5 0 5-7 10-7s6-5 6-7" stroke={color} />
+      <Circle
+        {...BASE}
+        cx="4"
+        cy="19"
+        r="1.6"
+        stroke={color}
+        fill={color}
+        fillOpacity={focused ? 1 : 0.7}
+      />
+      <Circle
+        {...BASE}
+        cx="20"
+        cy="5"
+        r="1.6"
+        stroke={color}
+        fill={color}
+        fillOpacity={focused ? 1 : 0.7}
+      />
+    </Svg>
+  );
+}
+
+export function AiIcon({ color, size = 24, focused }: IconProps) {  return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
       <Path
         {...BASE}

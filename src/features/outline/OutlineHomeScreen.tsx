@@ -23,15 +23,21 @@ import {
 } from '../../db/repos/items';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { previewText } from '../../lib/plaintext';
+import { NarrativeIcon, OutlineIcon } from '../../nav/TabIcons';
 import type { OutlineStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<OutlineStackParamList, 'OutlineHome'>;
 
+/** Top-level split of the 规划 tab: classic outline vs. narrative lines. */
+type Zone = 'outline' | 'narrative';
+
 /**
- * Outline tab: one row of pills generated from every `placement='outline'`
- * category (总纲 / 篇纲 / 章纲 / 事件), each showing that category's card list.
+ * 规划 tab: a left icon toggles between 大纲 (`placement='outline'`) and
+ * 叙事线 (`placement='narrative'`). Next to it, one row of pills lists the
+ * active zone's categories (总纲 / 篇纲 / 章纲 / 事件 …), each showing that
+ * category's card list.
  */
 export function OutlineHomeScreen() {
   const navigation = useNavigation<Nav>();
@@ -39,6 +45,7 @@ export function OutlineHomeScreen() {
   const { bookId } = useCurrentBook();
   const toast = useToast();
 
+  const [zone, setZone] = useState<Zone>('outline');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
@@ -62,13 +69,13 @@ export function OutlineHomeScreen() {
     }
     const db = await getDb();
     const all = await listCategories(db, bookId);
-    const outline = all.filter(c => c.placement === 'outline');
-    setCategories(outline);
+    const scoped = all.filter(c => c.placement === zone);
+    setCategories(scoped);
     setActiveCategoryId(current =>
-      current && outline.some(c => c.id === current) ? current : outline[0]?.id ?? null,
+      current && scoped.some(c => c.id === current) ? current : scoped[0]?.id ?? null,
     );
-    return outline;
-  }, [bookId]);
+    return scoped;
+  }, [bookId, zone]);
 
   useFocusEffect(
     useCallback(() => {
@@ -122,6 +129,17 @@ export function OutlineHomeScreen() {
     },
     [activeCategoryId],
   );
+
+  const toggleZone = useCallback(() => {
+    setZone(current => (current === 'outline' ? 'narrative' : 'outline'));
+    // Clear immediately so the old zone's pills/list never flash under the new
+    // icon; `loadCategories` repopulates once the DB query resolves.
+    setCategories([]);
+    setActiveCategoryId(null);
+    setItems([]);
+    setQuery('');
+    setSearchOpen(false);
+  }, []);
 
   const handleAdd = useCallback(async () => {
     if (!bookId || !activeCategoryId) {
@@ -244,6 +262,23 @@ export function OutlineHomeScreen() {
           </>
         ) : (
           <>
+            <Pressable
+              onPress={toggleZone}
+              hitSlop={8}
+              style={({ pressed }) => [styles.zoneToggle, pressed && styles.zoneTogglePressed]}
+              accessibilityRole="button"
+              accessibilityLabel={zone === 'outline' ? '切换到叙事线' : '切换到大纲'}>
+              <OutlineIcon
+                color={zone === 'outline' ? colors.accent : colors.textMuted}
+                size={20}
+                focused={zone === 'outline'}
+              />
+              <NarrativeIcon
+                color={zone === 'narrative' ? colors.accent : colors.textMuted}
+                size={20}
+                focused={zone === 'narrative'}
+              />
+            </Pressable>
             {categories.length > 0 ? (
               <ScrollView
                 horizontal
@@ -302,8 +337,12 @@ export function OutlineHomeScreen() {
 
       {categories.length === 0 ? (
         <EmptyState
-          title="还没有大纲"
-          body="这本书没有大纲分类，可在设定页新建分类并设为大纲。"
+          title={zone === 'outline' ? '还没有大纲' : '还没有叙事线'}
+          body={
+            zone === 'outline'
+              ? '这本书没有大纲分类，可在设定页新建分类并设为大纲。'
+              : '这本书没有叙事线分类。'
+          }
         />
       ) : isDocument ? (
         <DocumentPreview key={activeCategoryId} categoryId={activeCategoryId ?? ''} />
@@ -370,6 +409,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.lg,
     marginLeft: 'auto',
+  },
+  zoneToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  zoneTogglePressed: {
+    opacity: 0.7,
   },
   headerSearch: {
     flex: 1,

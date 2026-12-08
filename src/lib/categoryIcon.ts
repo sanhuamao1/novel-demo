@@ -17,6 +17,12 @@ export const DEFAULT_CATEGORY_ICONS: Record<string, string> = {
   [CATEGORY.outline_volume]: 'tree',
   [CATEGORY.outline_chapter]: 'file',
   [CATEGORY.event]: 'zap',
+  [CATEGORY.narrative_goal]: 'star',
+  [CATEGORY.narrative_relation]: 'users',
+  [CATEGORY.narrative_growth]: 'flame',
+  [CATEGORY.narrative_suspense]: 'key',
+  [CATEGORY.narrative_world]: 'globe',
+  [CATEGORY.narrative_theme]: 'gem',
 };
 
 /** Palette of icon keys offered by the icon picker in the category editor. */

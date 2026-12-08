@@ -183,9 +183,10 @@ export async function getDocumentItem(db: DB, categoryId: string): Promise<LoreI
 
 /**
  * Document categories must always have exactly one card. If the row is missing
- * (e.g. legacy data), create it so the grid entry is never a dead end. Card-type
- * categories are not backfilled here — returns `null` for them so callers never
- * fabricate a phantom card named after the category.
+ * (e.g. legacy data), create it so the grid entry is never a dead end. The new
+ * card is prefilled with the body of the skeleton bound to the category (when
+ * one is bound). Card-type categories are not backfilled here — returns `null`
+ * for them so callers never fabricate a phantom card named after the category.
  */
 export async function ensureDocumentItem(
   db: DB,
@@ -198,10 +199,20 @@ export async function ensureDocumentItem(
   if (existing) {
     return existing;
   }
+  let content = '';
+  if (category.card_template_id) {
+    const template = await queryOne<{ content: string }>(
+      db,
+      "SELECT content FROM md_templates WHERE id = ? AND kind = 'skeleton'",
+      [category.card_template_id],
+    );
+    content = template?.content ?? '';
+  }
   return createItem(db, {
     bookId: category.book_id ?? '',
     categoryId: category.id,
     title: category.name,
+    content,
   });
 }
 
