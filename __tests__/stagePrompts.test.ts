@@ -40,6 +40,12 @@ describe('stage ① (作品 + 核心人物) prompt', () => {
     expect(STAGE1_SETUP_PROMPT).toContain('禁止写成「作品」「作品卡」「未命名」');
   });
 
+  it('spells out the real skeleton template key for each product', () => {
+    expect(STAGE1_SETUP_PROMPT).toContain('骨架模板 key：work');
+    expect(STAGE1_SETUP_PROMPT).toContain('骨架模板 key：character');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('骨架模板 key：works');
+  });
+
   it('does not carry legacy card-id ref rules', () => {
     expect(STAGE1_SETUP_PROMPT).not.toContain('【卡片ID】');
     expect(STAGE1_SETUP_PROMPT).not.toContain('[[c:');

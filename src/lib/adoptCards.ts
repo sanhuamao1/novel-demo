@@ -77,20 +77,19 @@ export function resolveCardCategory(
 
 /**
  * Resolve how a draft card should be presented/adopted: its destination
- * category and whether it targets an existing card (id was shown to the model
- * and its real category matches the draft's category).
+ * category and whether it targets an existing card. A card is an update when it
+ * carries an id that belongs to this book and whose real category matches the
+ * draft's category — the same rule `adoptCards` uses to overwrite in place.
  */
 export function resolveCardDraft(
   card: ParsedCard,
   categories: CategoryLite[],
-  allowedCardIds?: Set<string>,
   cardCategoryIdById?: Map<string, string>,
 ): { categoryId: string | null; isUpdate: boolean } {
   const categoryId = resolveCardCategory(card, categories);
   const isUpdate =
     !!card.id &&
     !!categoryId &&
-    !!allowedCardIds?.has(card.id) &&
     cardCategoryIdById?.get(card.id) === categoryId;
   return { categoryId, isUpdate };
 }

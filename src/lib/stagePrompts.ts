@@ -57,19 +57,20 @@ export function buildStagePrompt(def: StageDef): string {
   const productLines = def.products
     .map(product => {
       const name = product.categoryName ?? categoryNameOf(product.moduleKey);
+      const key = product.moduleKey ? `（骨架模板 key：${product.moduleKey}）` : '';
       const optional = product.optional ? '（可选：按故事需要判断，不必强出）' : '';
       if (product.detail) {
-        return `- categoryName 为「${name}」：${product.detail}${optional}`;
+        return `- categoryName 为「${name}」：${product.detail}${key}${optional}`;
       }
       const note = product.note ? `（${product.note}）` : '';
-      return `- categoryName 为「${name}」一张${note}${optional}`;
+      return `- categoryName 为「${name}」一张${note}${key}${optional}`;
     })
     .join('\n');
 
   const parts = [
     `你是网文创意助手，正在「导向」${def.title}：${def.role}`,
     `【产物】按「输出要求」的 cards JSON 输出以下卡片：\n${productLines}`,
-    '【正文】先用 read_template 读取各产物分类对应的骨架（模板 key 与分类 key 相同，见本书目录），按其小节与顺序填写，不要凭记忆臆造小节；需要参考或更新已有卡片时用 read_card 读取当前正文。',
+    '【正文】先用 read_template 读取下列各产物的骨架模板，模板 key 已在产物行标注（如 work、character），直接按该 key 读取；按其小节与顺序填写，不要凭记忆臆造小节；需要参考或更新已有卡片时用 read_card 读取当前正文。',
     '【对话】用户可能点选灵感，也可能直接描述想法；未采纳前可继续对话，按反馈修订卡片。',
     CARD_GENERATION_RULES,
   ];

@@ -27,9 +27,10 @@ import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { isAiConfigured, listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
+import { listTracesBySession } from '../../db/repos/aiTraces';
 import { getSession, setModel } from '../../db/repos/aiSessions';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
-import type { AiConfigRow, AiMessageRow, AiSessionRow } from '../../db/types';
+import type { AiConfigRow, AiMessageRow, AiSessionRow, AiTraceRow } from '../../db/types';
 import { SessionSwitcherSheet } from '../ai/SessionSwitcherSheet';
 import {
   abort,
@@ -53,6 +54,20 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'BookIdea'>;
 
 const EMPTY_NAMES: Map<string, string> = new Map();
+
+/** Group persisted agent steps by the message they belong to. */
+function groupTraces(rows: AiTraceRow[]): Map<string, AiTraceRow[]> {
+  const map = new Map<string, AiTraceRow[]>();
+  for (const row of rows) {
+    if (!row.message_id) {
+      continue;
+    }
+    const list = map.get(row.message_id) ?? [];
+    list.push(row);
+    map.set(row.message_id, list);
+  }
+  return map;
+}
 
 /** Plus glyph for the "new conversation" header action. */
 function PlusGlyph({ color, size = 20 }: { color: string; size?: number }) {
@@ -79,6 +94,9 @@ export function BookIdeaScreen() {
 
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
+  const [tracesByMessage, setTracesByMessage] = useState<Map<string, AiTraceRow[]>>(
+    new Map(),
+  );
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -114,12 +132,14 @@ export function BookIdeaScreen() {
       target = await openSession(null, { capabilityKey: CAPABILITY.map_work });
     }
     resolvedSessionIdRef.current = target.id;
-    const [rows, cards] = await Promise.all([
+    const [rows, cards, traceRows] = await Promise.all([
       listMessages(db, target.id),
       collectAdoptedCards(db, target.id),
+      listTracesBySession(db, target.id),
     ]);
     setSession(target);
     setMessages(rows);
+    setTracesByMessage(groupTraces(traceRows));
     setCanCreate(hasWorkCard(cards));
     setStreaming(false);
     setLoading(false);
@@ -187,14 +207,22 @@ export function BookIdeaScreen() {
           requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
         }
       } else {
-        // Reload from DB so the final `meta_json` (type / error) takes effect.
+        // Reload from DB so the final `meta_json` (type / error) and the
+        // persisted agent steps (reasoning / tool calls) take effect.
         getDb()
-          .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
-          .then(([row, rows]) => {
+          .then(db =>
+            Promise.all([
+              getSession(db, sessionId),
+              listMessages(db, sessionId),
+              listTracesBySession(db, sessionId),
+            ]),
+          )
+          .then(([row, rows, traceRows]) => {
             if (row) {
               setSession(row);
             }
             setMessages(rows);
+            setTracesByMessage(groupTraces(traceRows));
           })
           .catch(error => console.log('[Moxia] refresh idea session failed', error));
       }
@@ -394,6 +422,7 @@ export function BookIdeaScreen() {
         status={item.status}
         metaJson={item.meta_json}
         itemNameById={EMPTY_NAMES}
+        traces={tracesByMessage.get(item.id)}
         questionAnswered={questionAnswered(messages, index)}
         questionAnswerText={
           messages.slice(index + 1).find(message => message.role === 'user')?.content
@@ -413,7 +442,7 @@ export function BookIdeaScreen() {
         createLabel={creating ? '创建中…' : '创建作品'}
       />
     ),
-    [messages, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
+    [messages, tracesByMessage, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
   );
 
   return (

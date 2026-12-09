@@ -50,21 +50,21 @@ const DEFAULT_MAX_STEPS = 12;
 const DEFAULT_TOKEN_BUDGET = 120_000;
 
 /**
- * Added to the system prompt once the loop is forced to answer without tools
- * (step budget exhausted or over the token budget). Without this the model may
- * keep "calling" tools in the text body (`<tool_call>…`), which would leak into
- * the reply as raw markup.
+ * Appended to the system prompt on the final turn, which carries no tools
+ * (step budget exhausted or over the token budget). The model must produce the
+ * final result now instead of trying to search again.
  */
 const FORCE_FINAL_INSTRUCTION =
-  '本轮不再提供检索工具。请基于已获得的信息直接给出最终结果；如需新增或修改卡片就输出完整的 cards JSON；不要输出工具调用，也不要输出 <tool_call> / <function=…> 之类的文本。';
+  '本轮没有检索工具，请直接产出最终结果（cards JSON 或正文）。';
 
 /**
- * Recover tool calls a model emitted as plain text instead of native
- * `tool_calls` (some providers fall back to markup under long tool loops).
- * Supports `<tool_call>{"name":…,"arguments":…}</tool_call>` and
+ * Parse tool calls a model emitted as plain text instead of native `tool_calls`.
+ * Qwen-style gateways without a tool-call parser leave the model's native XML in
+ * `content`, so this normalizes it back into `ToolCall`s to be executed. Supports
+ * `<tool_call>{"name":…,"arguments":…}</tool_call>` and
  * `<function=NAME>…<parameter=KEY>value</parameter>…</function>`.
  */
-function textToolCalls(content: string): ToolCall[] {
+export function parseTextToolCalls(content: string): ToolCall[] {
   if (!content || !/tool_call|function\s*=/i.test(content)) {
     return [];
   }
@@ -111,6 +111,26 @@ function textToolCalls(content: string): ToolCall[] {
     });
   }
   return calls;
+}
+
+/**
+ * Strip any tool-call markup from a final answer so raw `<tool_call>` / `<function=…>`
+ * text is never shown or persisted. Removes complete blocks, then any residual
+ * tags, then truncates an unclosed opener left by a dropped stream tail.
+ */
+export function stripToolCallMarkup(content: string): string {
+  if (!content || !/tool_call|function\s*=/i.test(content)) {
+    return content;
+  }
+  let out = content;
+  out = out.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+  out = out.replace(/<function\s*=[\s\S]*?<\/function>/gi, '');
+  out = out.replace(/<\/?(?:tool_call|function|parameter)(?:\s*=[^>]*)?>/gi, '');
+  const openIdx = out.search(/<(?:tool_call|function\s*=)/i);
+  if (openIdx !== -1) {
+    out = out.slice(0, openIdx);
+  }
+  return out.trim();
 }
 
 /** Translate a tool call into a short human phase label for the UI. */
@@ -230,9 +250,8 @@ export function runAgent(args: AgentRunArgs): () => void {
         if (cancelled) {
           return;
         }
-        const forceNoTools = step >= maxSteps;
         const overBudget = workingTokenEstimate(args.system, working) > budget;
-        const useTools = !forceNoTools && !overBudget ? toolList : null;
+        const useTools = step < maxSteps && !overBudget ? toolList : null;
 
         const messages: ChatMessage[] = [];
         const systemText = useTools
@@ -258,15 +277,25 @@ export function runAgent(args: AgentRunArgs): () => void {
           args.onTrace?.({ kind: 'reasoning', text: result.reasoning.trim() });
         }
 
-        // Prefer native tool calls; recover ones the model emitted as text.
-        const usedNative = result.toolCalls.length > 0;
-        const toolCalls = usedNative ? result.toolCalls : textToolCalls(result.content ?? '');
+        // The final turn has no tools: never parse text tool calls here, just
+        // deliver the (cleaned) answer. This is the only exit when tools off.
+        if (!useTools) {
+          cancelled = true;
+          args.onPhase?.(null);
+          args.onFinal(stripToolCallMarkup(result.content));
+          return;
+        }
 
-        // No tool calls: this is the final answer.
+        // Tools on: prefer native tool calls; otherwise normalize ones the
+        // model emitted as text (Qwen-style gateways).
+        const usedNative = result.toolCalls.length > 0;
+        const toolCalls = usedNative ? result.toolCalls : parseTextToolCalls(result.content ?? '');
+
+        // No tool call: the model answered directly — this is the final answer.
         if (toolCalls.length === 0) {
           cancelled = true;
           args.onPhase?.(null);
-          args.onFinal(result.content);
+          args.onFinal(stripToolCallMarkup(result.content));
           return;
         }
 
@@ -306,24 +335,6 @@ export function runAgent(args: AgentRunArgs): () => void {
           });
         }
       }
-
-      // Steps exhausted without a plain answer: force a final, tool-less reply.
-      const finalMessages: ChatMessage[] = [];
-      const finalSystem = [args.system, FORCE_FINAL_INSTRUCTION].filter(Boolean).join('\n\n');
-      if (finalSystem) {
-        finalMessages.push({ role: 'system', content: finalSystem });
-      }
-      finalMessages.push(...working);
-      const finalResult = await streamStep(
-        args.config,
-        finalMessages,
-        null,
-        args.onReasoningDelta,
-        registerAbort,
-      );
-      cancelled = true;
-      args.onPhase?.(null);
-      args.onFinal(finalResult.content);
     } catch (error) {
       fail(error);
     }

@@ -206,7 +206,7 @@ export type CardCandidate = {
   view: 'card' | 'document';
 };
 
-export type TemplateCandidate = { id: string; name: string };
+export type TemplateCandidate = { id: string; name: string; kind: 'skeleton' | 'rule' };
 export type ChapterCandidate = { id: string; title: string };
 
 export type ContentCandidates = {
@@ -231,7 +231,7 @@ export async function listContentRefCandidates(
   );
   const templates = await queryAll<TemplateCandidate>(
     db,
-    'SELECT id, name FROM md_templates ORDER BY sort ASC, created_at ASC',
+    'SELECT id, name, kind FROM md_templates ORDER BY sort ASC, created_at ASC',
   );
   const chapters = await queryAll<ChapterCandidate>(
     db,

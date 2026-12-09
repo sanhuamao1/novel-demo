@@ -512,24 +512,6 @@ export function AiTabScreen() {
 
   const locked = useMemo(() => messages.some(message => message.role === 'user'), [messages]);
 
-  // Cumulative card ids tagged anywhere up to each message. These are the only
-  // cards the model may update; anything else it returns is treated as new.
-  const allowedIdsByIndex = useMemo(() => {
-    const out: Set<string>[] = [];
-    let acc = new Set<string>();
-    for (const message of messages) {
-      if (message.role === 'user') {
-        for (const ref of parseTurnContext(message.context_json).refs) {
-          if (ref.kind === 'card') {
-            acc.add(ref.id);
-          }
-        }
-      }
-      out.push(new Set(acc));
-    }
-    return out;
-  }, [messages]);
-
   // Read-only `@` tags per message (labels from current data, id fallback).
   const turnTagsByIndex = useMemo(
     () =>
@@ -1087,7 +1069,6 @@ export function AiTabScreen() {
           metaJson={item.meta_json}
           itemNameById={itemNameById}
           categories={categories}
-          allowedCardIds={allowedIdsByIndex[index]}
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
           traces={tracesByMessage.get(item.id)}
@@ -1125,7 +1106,6 @@ export function AiTabScreen() {
       enterStage,
       itemNameById,
       categories,
-      allowedIdsByIndex,
       cardCategoryIdById,
       turnTagsByIndex,
       tracesByMessage,

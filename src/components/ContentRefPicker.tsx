@@ -151,17 +151,21 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
       return order.map(id => byCategory.get(id)!).filter(group => group.items.length > 0);
     }
     if (tab === 'template') {
-      return [
-        {
-          key: 'template',
-          title: null,
-          items: templates.map(template => ({
-            ref: { kind: 'template', id: template.id },
-            title: template.name,
-            meta: '',
-          })),
-        },
-      ];
+      const toItem = (template: TemplateCandidate): Item => ({
+        ref: { kind: 'template', id: template.id },
+        title: template.name,
+        meta: '',
+      });
+      const skeletons = templates.filter(template => template.kind === 'skeleton');
+      const rules = templates.filter(template => template.kind === 'rule');
+      const grouped: Group[] = [];
+      if (skeletons.length > 0) {
+        grouped.push({ key: 'template-skeleton', title: '骨架', items: skeletons.map(toItem) });
+      }
+      if (rules.length > 0) {
+        grouped.push({ key: 'template-rule', title: '规则', items: rules.map(toItem) });
+      }
+      return grouped;
     }
     return [
       {

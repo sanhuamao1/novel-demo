@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -67,9 +67,18 @@ export function TemplateListScreen() {
     [toast],
   );
 
-  const renderItem = ({ item }: { item: TemplateWithUsage }) => {
+  const groups = useMemo(
+    () => [
+      { key: 'skeleton', title: '骨架', items: templates.filter(t => t.kind === 'skeleton') },
+      { key: 'rule', title: '规则', items: templates.filter(t => t.kind === 'rule') },
+    ],
+    [templates],
+  );
+
+  const renderItem = (item: TemplateWithUsage) => {
     return (
       <Pressable
+        key={item.id}
         onPress={() => navigation.navigate('TemplateEdit', { templateId: item.id })}
         onLongPress={() => requestDelete(item)}
         delayLongPress={350}
@@ -86,17 +95,23 @@ export function TemplateListScreen() {
       <ScreenHeader title="骨架模板" right={<AddButton onPress={handleCreate} />} />
 
       {templates.length === 0 ? (
-        <EmptyState title="还没有骨架模板" body="点击右上角 ＋ 新建。" />
+        <EmptyState title="还没有模板" body="点击右上角 ＋ 新建。" />
       ) : (
-        <FlatList
-          data={templates}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          numColumns={2}
-          columnWrapperStyle={styles.column}
+        <ScrollView
           contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + spacing.xl }]}
-          showsVerticalScrollIndicator={false}
-        />
+          showsVerticalScrollIndicator={false}>
+          {groups.map(group => {
+            if (group.items.length === 0) {
+              return null;
+            }
+            return (
+              <View key={group.key} style={styles.group}>
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                <View style={styles.grid}>{group.items.map(renderItem)}</View>
+              </View>
+            );
+          })}
+        </ScrollView>
       )}
 
       <ConfirmDialog
@@ -120,14 +135,23 @@ const styles = StyleSheet.create({
   list: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
+    gap: spacing.md,
+  },
+  group: {
     gap: spacing.sm,
   },
-  column: {
+  groupTitle: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   row: {
-    flex: 1,
-    maxWidth: '50%',
+    width: '48%',
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: spacing.md,

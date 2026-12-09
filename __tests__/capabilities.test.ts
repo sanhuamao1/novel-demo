@@ -40,6 +40,7 @@ describe('capability registry', () => {
     expect(text).toContain('「人物」');
     expect(text).toContain('生成卡片');
     expect(text).toContain('内容深度控制');
+    expect(text).toContain('只给出一个');
     expect(buildCardInstruction('总纲', 'outline_overall', true)).toContain('生成文档');
   });
 

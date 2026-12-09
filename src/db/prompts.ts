@@ -28,6 +28,7 @@ import narrativeGrowthMd from './skeletons/narrative_growth.md';
 import narrativeSuspenseMd from './skeletons/narrative_suspense.md';
 import narrativeWorldMd from './skeletons/narrative_world.md';
 import narrativeThemeMd from './skeletons/narrative_theme.md';
+import characterNameMd from './skeletons/character_name.md';
 import oneLineStoryMd from './prompts/one_line_story.md';
 import { splitCardModule, type CardModule } from '../lib/cardModule';
 import { CATEGORY } from '../lib/keys';
@@ -38,14 +39,42 @@ export type SkeletonPrompt = {
   content: string;
 };
 
+/** 人物命名原则（纯文本）：来自 `skeletons/character_name.md`。 */
+export const CHARACTER_NAME_PRINCIPLES = characterNameMd.trim();
+
+/**
+ * 姓名生成规则模板（`kind='rule'`）。与 `character_name.md` 同源，顶部加一段
+ * 「对话中 @ 引用时怎么用」的说明，使 `@` 它即是一个自包含的起名技能。
+ */
+const CHARACTER_NAME_TEMPLATE = [
+  '【规则用途】在对话中被 @ 引用、为人物起名/取名时使用。',
+  '1. 结合被 @ 的人物卡（时代、地域、社会阶层、性别、性格、背景、已有姓名）命名。',
+  '2. 未提供人物信息时，按用户描述推断合理背景。',
+  '3. 以纯文本列出 5–10 个候选姓名，各附一句贴合人物的简短说明。',
+  '4. 不要输出 cards / question JSON，也不要只给一个名字。',
+  '---',
+  CHARACTER_NAME_PRINCIPLES,
+].join('\n');
+
+/** 独立规则模板（不进 `CARD_MODULES`，不绑定任何分类）。 */
+export const RULE_TEMPLATES: SkeletonPrompt[] = [
+  { key: 'gen_character_name', name: '人物姓名生成规则', content: CHARACTER_NAME_TEMPLATE },
+];
+
 /** Build a card module from its raw text (template [+ ```guide fence + guide]). */
 function cardModule(key: string, name: string, raw: string): CardModule {
   return { key, name, ...splitCardModule(raw) };
 }
 
+/** Append the single-name naming rule to a card module's guide (character only). */
+function withNamingGuide(module: CardModule): CardModule {
+  const block = `【人物命名】为人物取名时只给出一个最贴合其身份、背景与气质的姓名，遵循以下规则：\n${CHARACTER_NAME_PRINCIPLES}`;
+  return { ...module, guide: module.guide ? `${module.guide}\n\n${block}` : block };
+}
+
 /** 15 份卡片模块：正文模板 + 生成指引同源。按展示顺序排列。 */
 export const CARD_MODULES: CardModule[] = [
-  cardModule(CATEGORY.character, '人物', characterMd),
+  withNamingGuide(cardModule(CATEGORY.character, '人物', characterMd)),
   cardModule(CATEGORY.place, '地点', placeMd),
   cardModule(CATEGORY.org, '组织', orgMd),
   cardModule(CATEGORY.item, '物品', itemMd),

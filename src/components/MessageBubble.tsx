@@ -27,9 +27,7 @@ type Props = {
   metaJson?: string;
   itemNameById: Map<string, string>;
   categories?: CategoryLite[];
-  /** Card ids from this session's associations (for 新建 / 更新 tagging). */
-  allowedCardIds?: Set<string>;
-  /** Card id → its real category id; cross-category ids are not updates. */
+  /** Card id → its real category id; a same-category id is an update. */
   cardCategoryIdById?: Map<string, string>;
   /** Question reply support. */
   questionAnswered?: boolean;
@@ -61,7 +59,6 @@ export const MessageBubble = memo(function MessageBubbleView({
   metaJson,
   itemNameById,
   categories,
-  allowedCardIds,
   cardCategoryIdById,
   questionAnswered,
   questionAnswerText,
@@ -173,7 +170,6 @@ export const MessageBubble = memo(function MessageBubbleView({
           <CardList
             cards={reply.items}
             categories={categories ?? []}
-            allowedCardIds={allowedCardIds}
             cardCategoryIdById={cardCategoryIdById}
             adoptedIndices={meta.adoptedIndices}
             onAdoptCard={onAdoptCard}
@@ -218,7 +214,6 @@ export const MessageBubble = memo(function MessageBubbleView({
 function CardList({
   cards,
   categories,
-  allowedCardIds,
   cardCategoryIdById,
   adoptedIndices,
   onAdoptCard,
@@ -231,7 +226,6 @@ function CardList({
 }: {
   cards: ParsedCard[];
   categories: CategoryLite[];
-  allowedCardIds?: Set<string>;
   cardCategoryIdById?: Map<string, string>;
   adoptedIndices: number[];
   onAdoptCard?: (card: ParsedCard, index: number) => void;
@@ -247,18 +241,13 @@ function CardList({
 
   const resolved = useMemo(() => {
     return cards.map(card => {
-      const { isUpdate } = resolveCardDraft(
-        card,
-        categories,
-        allowedCardIds,
-        cardCategoryIdById,
-      );
+      const { isUpdate } = resolveCardDraft(card, categories, cardCategoryIdById);
       return {
         icon: resolveCardIcon(card, categories),
         isUpdate,
       };
     });
-  }, [cards, categories, allowedCardIds, cardCategoryIdById]);
+  }, [cards, categories, cardCategoryIdById]);
 
   const stats = useMemo(() => {
     let updates = 0;

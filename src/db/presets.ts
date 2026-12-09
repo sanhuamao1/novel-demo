@@ -7,7 +7,8 @@
  * holds categories + skeleton templates.
  */
 
-import { SKELETON_PROMPTS } from './prompts';
+import { RULE_TEMPLATES, SKELETON_PROMPTS } from './prompts';
+import type { TemplateKind } from './types';
 import { CATEGORY } from '../lib/keys';
 
 export type PresetPlacement = 'lore' | 'outline' | 'narrative';
@@ -29,7 +30,7 @@ export type PresetTemplate = {
   /** Stable semantic key (`md_templates.key`). */
   key: string;
   name: string;
-  kind: 'skeleton';
+  kind: TemplateKind;
   content: string;
 };
 
@@ -52,13 +53,21 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
 ];
 
-/** 16 skeleton templates, identified by `key`. */
-export const SKELETONS: PresetTemplate[] = SKELETON_PROMPTS.map(prompt => ({
-  key: prompt.key,
-  name: prompt.name,
-  kind: 'skeleton',
-  content: prompt.content,
-}));
+/** 15 skeleton templates + 1 rule template, identified by `key`. */
+export const SKELETONS: PresetTemplate[] = [
+  ...SKELETON_PROMPTS.map(prompt => ({
+    key: prompt.key,
+    name: prompt.name,
+    kind: 'skeleton' as const,
+    content: prompt.content,
+  })),
+  ...RULE_TEMPLATES.map(prompt => ({
+    key: prompt.key,
+    name: prompt.name,
+    kind: 'rule' as const,
+    content: prompt.content,
+  })),
+];
 
 const PRESET_CATEGORY_BY_KEY = new Map(PRESET_CATEGORIES.map(category => [category.key, category]));
 

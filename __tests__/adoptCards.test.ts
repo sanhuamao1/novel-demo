@@ -84,18 +84,17 @@ describe('resolveCardDraft', () => {
     { id: 'cat_work', name: '作品', icon: 'file' },
   ];
 
-  it('marks an associated, same-category id as an update', () => {
+  it('marks a same-category id as an update', () => {
     expect(
       resolveCardDraft(
         { categoryName: '人物', title: '苏晚', contentMd: '正文', id: 'card_1' },
         draftCategories,
-        new Set(['card_1']),
         new Map([['card_1', 'cat_character']]),
       ),
     ).toEqual({ categoryId: 'cat_character', isUpdate: true });
   });
 
-  it('rejects ids that are unassociated or belong to another category', () => {
+  it('rejects ids that are unknown or belong to another category', () => {
     const card = {
       categoryName: '人物',
       title: '苏晚',
@@ -106,17 +105,11 @@ describe('resolveCardDraft', () => {
       resolveCardDraft(
         card,
         draftCategories,
-        new Set(),
-        new Map([['card_1', 'cat_character']]),
+        new Map([['card_1', 'cat_work']]),
       ).isUpdate,
     ).toBe(false);
     expect(
-      resolveCardDraft(
-        card,
-        draftCategories,
-        new Set(['card_1']),
-        new Map([['card_1', 'cat_work']]),
-      ).isUpdate,
+      resolveCardDraft(card, draftCategories, new Map([['other', 'cat_character']])).isUpdate,
     ).toBe(false);
   });
 

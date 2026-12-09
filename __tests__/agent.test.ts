@@ -13,6 +13,7 @@ import { PROVIDERS, getProvider } from '../src/lib/aiProviders';
 import { bodyFor, type ChatMessage, type ChatTool } from '../src/lib/aiRequest';
 import { applyThinking } from '../src/ai/provider';
 import { executeTool } from '../src/ai/tools';
+import { parseTextToolCalls, stripToolCallMarkup } from '../src/ai/agentRuntime';
 import type { AiConfigRow } from '../src/db/types';
 import type { DB } from '@op-engineering/op-sqlite';
 
@@ -183,5 +184,47 @@ describe('executeTool guards', () => {
   it('reports a missing id before touching the db', async () => {
     const out = JSON.parse(await executeTool('read_card', '{}', ctx));
     expect(out.error).toContain('缺少 id');
+  });
+});
+
+describe('parseTextToolCalls', () => {
+  it('parses the Qwen-style <function=…><parameter=…> markup', () => {
+    const content =
+      '方向明确，直接生成卡片。\n\n' +
+      '<tool_call>\n<function=search_cards>\n<parameter=query>\n培育员 船长 幼苗\n</parameter>\n</function>\n</tool_call>';
+    const calls = parseTextToolCalls(content);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].function.name).toBe('search_cards');
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ query: '培育员 船长 幼苗' });
+  });
+
+  it('parses the JSON <tool_call>{…}</tool_call> form', () => {
+    const content =
+      '<tool_call>{"name":"read_card","arguments":{"id":"c1"}}</tool_call>';
+    const calls = parseTextToolCalls(content);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].function.name).toBe('read_card');
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ id: 'c1' });
+  });
+
+  it('returns nothing for plain text', () => {
+    expect(parseTextToolCalls('就是一段普通回答，没有工具调用。')).toEqual([]);
+  });
+});
+
+describe('stripToolCallMarkup', () => {
+  it('removes a complete tool-call block, keeping the prose', () => {
+    const content =
+      '方向明确，直接生成卡片。\n\n' +
+      '<tool_call>\n<function=search_cards>\n<parameter=query>\n培育员\n</parameter>\n</function>\n</tool_call>';
+    expect(stripToolCallMarkup(content)).toBe('方向明确，直接生成卡片。');
+  });
+
+  it('truncates an unclosed opener left by a dropped stream tail', () => {
+    expect(stripToolCallMarkup('好的\n<tool_call>\n<function=sear')).toBe('好的');
+  });
+
+  it('leaves plain text untouched', () => {
+    expect(stripToolCallMarkup('就是一段普通回答。')).toBe('就是一段普通回答。');
   });
 });
