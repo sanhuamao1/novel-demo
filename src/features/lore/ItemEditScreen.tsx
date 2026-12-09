@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -28,6 +28,7 @@ import {
 } from '../../db/repos/items';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import type { Sel } from '../../lib/refs';
+import { uniqueRefs } from '../../lib/refs';
 import { useAutosave } from '../../hooks/useAutosave';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import type { ItemEditParams, TabParamList } from '../../nav/types';
@@ -328,6 +329,17 @@ export function ItemEditScreen() {
     [insertRefAt, autosave.schedule],
   );
 
+  /** Refs already used in the body, shown as quick-insert chips above the bar. */
+  const bodyRefs = useMemo(() => uniqueRefs(content), [content]);
+
+  const handleInsertRef = useCallback(
+    (ref: { kind: 'card' | 'template'; id: string; name: string }) => {
+      insertRefAt(selectionRef.current, ref.id, ref.name, ref.kind);
+      autosave.schedule();
+    },
+    [insertRefAt, autosave.schedule, selectionRef],
+  );
+
   if (loading) {
     return (
       <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
@@ -402,6 +414,8 @@ export function ItemEditScreen() {
           onUnordered={handleUnordered}
           onOrdered={handleOrdered}
           onRef={handleOpenPicker}
+          refs={bodyRefs}
+          onInsertRef={handleInsertRef}
         />
       </KeyboardAvoidingView>
 

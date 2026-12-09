@@ -101,6 +101,19 @@ export const STAGE1_SETUP_DEF: StageDef = {
 
 export const STAGE1_SETUP_PROMPT = buildStagePrompt(STAGE1_SETUP_DEF);
 
+/** 阶段②：故事基础建设，建立故事真正需要的世界观，并按需补充地点与组织。 */
+export const STAGE_WORLD_DEF: StageDef = {
+  title: '第二阶段：故事基础建设',
+  role: '基于作品卡与核心人物卡，建立故事真正需要的基础设定。',
+  products: [
+    { moduleKey: CATEGORY.world },
+    { moduleKey: CATEGORY.place, optional: true, detail: '按需 0–N 张' },
+    { moduleKey: CATEGORY.org, optional: true, detail: '按需 0–N 张' },
+  ]
+};
+
+export const STAGE_WORLD_PROMPT = buildStagePrompt(STAGE_WORLD_DEF);
+
 /** 旧阶段②：核心人物设计，已并入阶段①；保留给历史会话读取。 */
 export const STAGE2_CHARACTER_DEF: StageDef = {
   title: '第二阶段：核心人物设计',

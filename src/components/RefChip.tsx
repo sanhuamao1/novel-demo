@@ -32,9 +32,7 @@ export function RefChip({ name, onPress, onRemove }: Props) {
 const styles = StyleSheet.create({
   chip: {
     borderRadius: 12,
-    lineHeight: 20,
     overflow: 'hidden',
-    includeFontPadding: false,
     fontSize: fontSize.sm,
   },
   validChip: {

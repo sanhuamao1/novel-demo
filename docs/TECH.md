@@ -209,7 +209,7 @@ type Capability = {
 };
 ```
 
-- 7 个能力是代码常量：`chat / polish / summary / card / map_work / map_character / map_outline`。`map_character` 为旧阶段②，已并入阶段①，仅保留给历史会话。
+- 8 个能力是代码常量：`chat / polish / summary / card / map_work / map_world / map_character / map_outline`。`map_character` 为旧阶段②，已并入阶段①，仅保留给历史会话。
 - `listMenuCapabilities()` → 编辑器 AI 行；`listChatPickerCapabilities()` → AI Tab 只列默认对话。
 - 分类生成统一走 `card`：`categoryId` + `mode` 决定会话装配；无模板不显示入口。
 - 全局覆盖在 `app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并提示词 / 模型。

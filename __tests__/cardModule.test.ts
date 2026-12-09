@@ -41,6 +41,9 @@ describe('CARD_MODULES registry', () => {
     expect(getCardModule('character')?.guide).toContain('内容深度控制');
     expect(getCardModule('work')?.guide).toContain('标题规范');
     expect(getCardModule('outline_overall')?.guide).toContain('对齐作品卡');
+    expect(getCardModule('world')?.guide).toContain('【任务目标】');
+    expect(getCardModule('place')?.guide).toContain('地点卡');
+    expect(getCardModule('org')?.guide).toContain('生成组织卡');
   });
 
   it('exposes modules by key', () => {

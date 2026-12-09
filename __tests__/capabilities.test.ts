@@ -77,6 +77,17 @@ describe('capability registry', () => {
     expect(setup?.prompt).toContain('角色类型判断');
   });
 
+  it('wires the world/place/org skeletons into stage-② (故事基础建设)', () => {
+    const world = getCapability('map_world');
+    expect(world?.name).toBe('导向·故事基础建设');
+    expect(world?.kind).toBe('agent');
+    expect(world?.prompt).toContain('第二阶段：故事基础建设');
+    expect(world?.prompt).toContain('「世界观」');
+    expect(world?.prompt).toContain('「地点」');
+    expect(world?.prompt).toContain('「组织」');
+    expect(world?.prompt).toContain('【任务目标】');
+  });
+
   it('keeps the retired stage-② capability for history', () => {
     const cast = getCapability('map_character');
     expect(cast?.kind).toBe('agent');

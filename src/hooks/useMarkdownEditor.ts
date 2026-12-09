@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextInputInstance, TextInputSelectionChangeEvent } from 'react-native';
-import { insertRef, type Sel } from '../lib/refs';
+import { insertAnyRef, type RefKind, type Sel } from '../lib/refs';
 import {
   applyListContinuation,
   toggleHeading,
@@ -97,8 +97,8 @@ export function useMarkdownEditor({ initialContent = '', onChange }: Options = {
   );
 
   const insertRefAt = useCallback(
-    (selection: Sel, id: string, name: string) =>
-      applyResult(insertRef(contentRef.current, selection, id, name)),
+    (selection: Sel, id: string, name: string, kind: RefKind = 'card') =>
+      applyResult(insertAnyRef(contentRef.current, selection, kind, id, name)),
     [applyResult],
   );
 

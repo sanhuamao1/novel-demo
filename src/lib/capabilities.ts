@@ -8,6 +8,7 @@ import {
   STAGE1_SETUP_PROMPT,
   STAGE2_CHARACTER_PROMPT,
   STAGE4_OUTLINE_PROMPT,
+  STAGE_WORLD_PROMPT,
 } from './stagePrompts';
 import { CAPABILITY } from './keys';
 import type { SceneModelJson } from './sceneModel';
@@ -95,6 +96,13 @@ export const CAPABILITIES: Capability[] = [
     name: '导向·作品与人物',
     icon: 'idea',
     prompt: STAGE1_SETUP_PROMPT,
+    kind: 'agent',
+  },
+  {
+    key: CAPABILITY.map_world,
+    name: '导向·故事基础建设',
+    icon: 'globe',
+    prompt: STAGE_WORLD_PROMPT,
     kind: 'agent',
   },
   {

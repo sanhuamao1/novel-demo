@@ -239,6 +239,7 @@ type TextReply = { type: 'text'; content: string };
 | `summary` | 生成摘要 | text | `chapter:current` |
 | `card` | 卡片生成 | auto | 运行时按入口 / 分类构造 |
 | `map_work` | 导向·作品与人物 | auto | `template:work` + `template:character` + `cards:work` |
+| `map_world` | 导向·故事基础建设 | auto | `template:world` + `template:place` + `template:org` |
 | `map_character` | 导向·核心人物 | auto | 旧导向②，已并入①；仅历史会话保留 |
 | `map_outline` | 总纲生成 | auto | `template:outline_overall` + `cards:work` + `cards:character` + `cards:world` |
 

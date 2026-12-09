@@ -48,12 +48,21 @@ describe('stage wiring', () => {
     expect(stageEnabled(STAGES[0])).toBe(true);
   });
 
-  it('only ① is enabled in this cut', () => {
-    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual(['setup']);
+  it('② is the world-building stage and is wired', () => {
+    expect(STAGES[1].key).toBe('world');
+    expect(STAGES[1].label).toBe('世界');
+    expect(STAGES[1].capabilityKey).toBe('map_world');
+    expect(STAGES[1].kickoff).toBeDefined();
+    expect(stageEnabled(STAGES[1])).toBe(true);
+  });
+
+  it('enables ① and ② in this cut', () => {
+    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual(['setup', 'world']);
   });
 
   it('nextEnabledIndex skips disabled stages', () => {
-    expect(nextEnabledIndex(0)).toBeNull();
+    expect(nextEnabledIndex(0)).toBe(1);
+    expect(nextEnabledIndex(1)).toBeNull();
     expect(nextEnabledIndex(-1)).toBe(0);
   });
 

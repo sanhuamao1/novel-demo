@@ -5,6 +5,9 @@ export type RefKind = 'card' | 'template';
 
 export type Ref = { kind: RefKind; id: string; name: string; start: number; end: number };
 
+/** A ref without positional data (kind + id + display name). */
+export type RefEnd = { kind: RefKind; id: string; name: string };
+
 export type RefToken = {
   kind: RefKind;
   token: string;
@@ -67,10 +70,40 @@ export function findRefs(md: string): Ref[] {
 }
 
 export function insertRef(text: string, sel: Sel, id: string, name: string): Result {
-  const token = makeRef(id, name);
+  return insertAnyRef(text, sel, 'card', id, name);
+}
+
+/** Insert a ref of either kind, preserving the `[[c:…]]` / `[[t:…]]` token. */
+export function insertAnyRef(
+  text: string,
+  sel: Sel,
+  kind: RefKind,
+  id: string,
+  name: string,
+): Result {
+  const token = makeAnyRef(kind, id, name);
   const next = text.slice(0, sel.start) + token + text.slice(sel.end);
   const pos = sel.start + token.length;
   return { text: next, selection: { start: pos, end: pos } };
+}
+
+/**
+ * Distinct refs already present in `md`, de-duplicated by `kind:id` and kept in
+ * first-appearance order (first name wins). Drives the editor's quick-insert
+ * chips: whatever has been inserted shows up, in the order it was used.
+ */
+export function uniqueRefs(md: string): RefEnd[] {
+  const seen = new Set<string>();
+  const out: RefEnd[] = [];
+  for (const ref of findRefs(md)) {
+    const key = `${ref.kind}:${ref.id}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push({ kind: ref.kind, id: ref.id, name: ref.name });
+  }
+  return out;
 }
 
 export function removeRef(text: string, start: number, end: number): string {

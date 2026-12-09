@@ -9,6 +9,8 @@ import {
   STAGE2_CHARACTER_PROMPT,
   STAGE4_OUTLINE_DEF,
   STAGE4_OUTLINE_PROMPT,
+  STAGE_WORLD_DEF,
+  STAGE_WORLD_PROMPT,
 } from '../src/lib/stagePrompts';
 
 describe('stage ① (作品 + 核心人物) prompt', () => {
@@ -67,6 +69,41 @@ describe('stage ① (作品 + 核心人物) prompt', () => {
     // Templates come from the skeleton injection, never the stage prompt.
     expect(STAGE1_SETUP_PROMPT).not.toContain('## 一、基础标识');
     expect(STAGE1_SETUP_PROMPT).not.toContain('## 一、角色封面');
+  });
+});
+
+describe('stage ② (故事基础建设) prompt', () => {
+  it('targets the 世界观 / 地点 / 组织 categories with its title and role', () => {
+    expect(STAGE_WORLD_PROMPT).toContain('「世界观」');
+    expect(STAGE_WORLD_PROMPT).toContain('「地点」');
+    expect(STAGE_WORLD_PROMPT).toContain('「组织」');
+    expect(STAGE_WORLD_PROMPT).toContain(STAGE_WORLD_DEF.title);
+    expect(STAGE_WORLD_PROMPT).toContain(STAGE_WORLD_DEF.role);
+  });
+
+  it('marks 地点 and 组织 as optional', () => {
+    expect(STAGE_WORLD_PROMPT).toContain('可选');
+  });
+
+  it('injects the shared generation rules exactly once', () => {
+    expect(STAGE_WORLD_PROMPT.split('【通用生成原则】')).toHaveLength(2);
+  });
+
+  it('injects the world/place/org generation guides', () => {
+    expect(STAGE_WORLD_PROMPT).toContain('【任务目标】');
+    expect(STAGE_WORLD_PROMPT).toContain('地点卡');
+    expect(STAGE_WORLD_PROMPT).toContain('生成组织卡');
+  });
+
+  it('spells out the skeleton template keys', () => {
+    expect(STAGE_WORLD_PROMPT).toContain('骨架模板 key：world');
+    expect(STAGE_WORLD_PROMPT).toContain('骨架模板 key：place');
+    expect(STAGE_WORLD_PROMPT).toContain('骨架模板 key：org');
+  });
+
+  it('does not embed any body template headings', () => {
+    expect(STAGE_WORLD_PROMPT).not.toContain('## 一、世界基本定位');
+    expect(STAGE_WORLD_PROMPT).not.toContain('## 一、组织概况');
   });
 });
 
