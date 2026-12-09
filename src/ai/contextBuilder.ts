@@ -1,15 +1,5 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import {
-  CARD_OUTPUT_RULES,
-  MODE_AUTO,
-  MODE_CARDS,
-  MODE_CARDS_QUESTION,
-  MODE_TEXT,
-  REPLY_SCHEMA,
-} from '../db/prompts';
-import type { CapabilityOutput } from '../lib/capabilities';
-import { OUTPUT } from '../lib/keys';
-import {
   resolveContentRefs,
   type ContentRef,
   type ResolvedBlock,
@@ -50,8 +40,6 @@ export type SystemAssemblyInput = {
   prompt: string | null;
   /** Resolved associations, in order (chapter refs included here). */
   related?: ResolvedBlock[];
-  /** Output-protocol block (by capability output type). */
-  protocol?: string | null;
 };
 
 function renderBlocks(blocks: ResolvedBlock[]): string {
@@ -87,10 +75,9 @@ export function renderRelated(blocks: ResolvedBlock[]): string | null {
 }
 
 /**
- * Pure assembly:
- *   body → `## 关联内容` (cards / chapters, fenced) → `## 骨架模板`
- *   (templates, fenced) → `## 输出要求`.
- * Returns `null` when there is nothing to inject.
+ * Pure assembly: body (prompt) → `## 关联内容` (cards / chapters, fenced) →
+ * `## 骨架模板` (templates, fenced). Returns `null` when there is nothing to
+ * inject.
  */
 export function assembleSystem(input: SystemAssemblyInput): string | null {
   const parts: string[] = [];
@@ -104,41 +91,13 @@ export function assembleSystem(input: SystemAssemblyInput): string | null {
     parts.push(relatedBlock);
   }
 
-  if (input.protocol && input.protocol.trim()) {
-    parts.push(`## 输出要求\n${input.protocol.trim()}`);
-  }
-
   return parts.length > 0 ? parts.join('\n\n') : null;
-}
-
-/**
- * Output-protocol text for a capability's output mode. All structured modes
- * share `REPLY_SCHEMA`; they differ only in the routing/forcing instruction.
- *   - text          → plain text only (polish / summary)
- *   - cards         → must emit one cards JSON (generators / idea)
- *   - cards_question → must emit cards, may ask one question when the direction
- *                     is genuinely missing (导向 stages)
- *   - auto          → route text / question / cards by need (chat / presets)
- */
-export function protocolForOutput(output: CapabilityOutput): string | null {
-  if (output === OUTPUT.text) {
-    return MODE_TEXT;
-  }
-  const shared = `${REPLY_SCHEMA}\n\n${CARD_OUTPUT_RULES}`;
-  if (output === OUTPUT.cards) {
-    return `${shared}\n\n${MODE_CARDS}`;
-  }
-  if (output === OUTPUT.cards_question) {
-    return `${shared}\n\n${MODE_CARDS_QUESTION}`;
-  }
-  return `${shared}\n\n${MODE_AUTO}`;
 }
 
 export type BuildSystemArgs = {
   bookId: string | null;
   prompt: string | null;
   refs: ContentRef[];
-  protocol: string | null;
   runtime?: { chapter?: RuntimeChapter | null };
 };
 
@@ -151,6 +110,5 @@ export async function buildSystem(db: DB, args: BuildSystemArgs): Promise<string
   return assembleSystem({
     prompt: args.prompt,
     related,
-    protocol: args.protocol,
   });
 }

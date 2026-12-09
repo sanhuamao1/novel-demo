@@ -1,12 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { readMessageMeta } from '../lib/messageMeta';
-import {
-  parseReplyWithMeta,
-  splitStreamingContent,
-  type AnswerPayload,
-  type ReplyQuestion,
-} from '../lib/reply';
+import type { AnswerPayload, ReplyQuestion } from '../lib/question';
 import type { CategoryLite } from '../lib/adoptCards';
 import { resolveCardDraft, resolveCardIcon } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
@@ -77,16 +72,18 @@ export const MessageBubble = memo(function MessageBubbleView({
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
   const streaming = status === 'streaming';
-  const parsed = useMemo(
-    () => (!streaming && content.trim() ? parseReplyWithMeta(content) : null),
-    [streaming, content],
-  );
-  const reply = parsed?.reply ?? null;
-  const thinking = parsed?.thinking ?? '';
-  const streamSplit = useMemo(
-    () => (streaming ? splitStreamingContent(content) : { thinking: '', jsonStarted: false }),
-    [streaming, content],
-  );
+  // Structured payloads live in meta; text lives in content. Build a single view
+  // the render branches below can switch on.
+  const view = useMemo(() => {
+    if (meta.type === 'cards' && meta.items.length > 0) {
+      return { type: 'cards' as const, items: meta.items };
+    }
+    if (meta.type === 'question' && meta.question) {
+      return { type: 'question' as const, question: meta.question };
+    }
+    return content.trim() ? { type: 'text' as const, content } : null;
+  }, [meta.type, meta.items, meta.question, content]);
+  const thinking = meta.reasoning;
 
   if (isUser) {
     return (
@@ -122,8 +119,7 @@ export const MessageBubble = memo(function MessageBubbleView({
     );
   }
 
-  const isWide =
-    reply?.type === 'cards' || reply?.type === 'question';
+  const isWide = view?.type === 'cards' || view?.type === 'question';
 
   const streamingLabel =
     meta.type === 'cards'
@@ -132,22 +128,7 @@ export const MessageBubble = memo(function MessageBubbleView({
         ? '正在思考'
         : '正在生成';
 
-  const streamingBody = streaming ? (
-    <>
-      {streamSplit.thinking ? (
-        <View style={styles.thinkingLive}>
-          <Text style={styles.thinkingText} selectable>
-            {streamSplit.thinking}
-          </Text>
-        </View>
-      ) : null}
-      {streamSplit.jsonStarted ? (
-        <GeneratingIndicator label={streamingLabel} />
-      ) : streamSplit.thinking ? null : (
-        <GeneratingIndicator label="正在思考" />
-      )}
-    </>
-  ) : null;
+  const streamingBody = streaming ? <GeneratingIndicator label={streamingLabel} /> : null;
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
@@ -158,17 +139,17 @@ export const MessageBubble = memo(function MessageBubbleView({
           <>
             {traces && traces.length > 0 ? <TraceBlock traces={traces} /> : null}
             {thinking ? <ThinkingBlock text={thinking} /> : null}
-            {reply && reply.type === 'question' && onAnswerQuestion ? (
+            {view && view.type === 'question' && onAnswerQuestion ? (
           <QuestionCard
-            question={reply}
+            question={view.question}
             answered={questionAnswered}
             answerText={questionAnswerText}
-            onAnswer={payload => onAnswerQuestion(reply, payload)}
-            onReroll={onReroll ? () => onReroll(reply) : undefined}
+            onAnswer={payload => onAnswerQuestion(view.question, payload)}
+            onReroll={onReroll ? () => onReroll(view.question) : undefined}
           />
-        ) : reply && reply.type === 'cards' ? (
+        ) : view && view.type === 'cards' ? (
           <CardList
-            cards={reply.items}
+            cards={view.items}
             categories={categories ?? []}
             cardCategoryIdById={cardCategoryIdById}
             adoptedIndices={meta.adoptedIndices}
@@ -180,10 +161,8 @@ export const MessageBubble = memo(function MessageBubbleView({
             createDisabled={createDisabled}
             createLabel={createLabel}
           />
-        ) : reply && reply.type === 'text' && reply.content ? (
-          <MarkdownBlock value={reply.content} itemNameById={itemNameById} selectable />
-        ) : content.trim() ? (
-          <MarkdownBlock value={content} itemNameById={itemNameById} selectable />
+        ) : view && view.type === 'text' && view.content ? (
+          <MarkdownBlock value={view.content} itemNameById={itemNameById} selectable />
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}
@@ -196,9 +175,9 @@ export const MessageBubble = memo(function MessageBubbleView({
             {meta.error ? `生成失败：${meta.error}` : '生成失败'}
           </Text>
         ) : null}
-        {!streaming && reply?.type === 'text' && reply.content ? (
+        {!streaming && view?.type === 'text' && view.content ? (
           <View style={styles.actions}>
-            <CopyButton text={reply.content} />
+            <CopyButton text={view.content} />
           </View>
         ) : null}
       </View>

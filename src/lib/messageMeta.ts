@@ -1,16 +1,21 @@
 /** Helpers for reading the `ai_messages.meta_json` envelope. */
 
-import type { ReplyType } from './reply';
+import { toParsedCards, type ParsedCard } from './cards';
+import { normalizeQuestion, type ReplyQuestion } from './question';
 
 export type MessageMeta = {
   /** Reply kind recorded when the message finished streaming. */
-  type: ReplyType;
+  type: 'text' | 'cards' | 'question';
   capabilityKey: string | null;
   error: string | null;
   /** Cards from this reply have been adopted via the review page. */
   adopted: boolean;
   /** Per-card adoption (idea variant): indices of cards adopted from this reply. */
   adoptedIndices: number[];
+  /** Structured payloads (cards/question): the message `content` holds text only. */
+  items: ParsedCard[];
+  question: ReplyQuestion | null;
+  reasoning: string;
 };
 
 const EMPTY: MessageMeta = {
@@ -19,6 +24,9 @@ const EMPTY: MessageMeta = {
   error: null,
   adopted: false,
   adoptedIndices: [],
+  items: [],
+  question: null,
+  reasoning: '',
 };
 
 function readAdoptedIndices(value: unknown): number[] {
@@ -55,11 +63,19 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
   const source = parsed as Record<string, unknown>;
   const type =
     source.type === 'cards' || source.type === 'question' ? source.type : 'text';
+  const items = toParsedCards(source.items);
+  const question =
+    source.question && typeof source.question === 'object'
+      ? normalizeQuestion(source.question as Record<string, unknown>)
+      : null;
   return {
     type,
     capabilityKey: asField(source.capabilityKey),
     error: asField(source.error),
     adopted: source.adopted === true,
     adoptedIndices: readAdoptedIndices(source.adoptedIndices),
+    items,
+    question,
+    reasoning: typeof source.reasoning === 'string' ? source.reasoning : '',
   };
 }

@@ -146,51 +146,16 @@ export const CARD_OUTPUT_RULES =
   '- 单选字段只写选中的一项；多选字段用「、」连接，不罗列全部候选、不带 □、不带斜杠。\n' +
   '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
   '- 无内容或无意义的字段整行删除。\n' +
+  '【产出方式】\n' +
+  '- 要出卡就调用 emit_cards 工具，把卡片作为该工具的参数提交；不要输出任何 JSON 文本，也不要用 <tool_call>/<function>/<parameter> 之类包裹，没有名为 cards 的工具。\n' +
   '【新建与更新】\n' +
   '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
-  '- 更新已有卡片：item 必须带 id，且该卡片的分类必须与 item.categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
-  '- id 以检索结果（search_cards / read_card 等）或「关联内容」里给出的卡片 id 为准，不要臆造；无法确认 id 或分类不一致时按新建处理（不带 id）。\n' +
+  '- 更新已有卡片：item 必须带 id，且该卡片的分类必须与 categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
+  '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准，不要臆造；无法确认 id 或分类不一致时按新建处理（不带 id）。\n' +
   '- 卡片正文里涉及其他卡片时直接写其名称（纯文本），不要使用 [[c:…]] / [[t:…]] 之类的引用语法，也不要写「待分配」等占位。\n';
 
-/**
- * 结构化回复的 JSON 形状（question / cards）+ 语法约束。各输出模式共享。
- * 解析器契约，勿改结构。
- */
-export const REPLY_SCHEMA = [
-  '结构化 JSON 形态（何时使用由下方「输出形态」规则决定）：',
-  '- question（选项）形态：',
-  '  {"type":"question","topic":"<维度>","question":"<问题>","multiple":false,"allowCustom":true,"options":[{"label":"<选项>","desc":"<可选说明>","recommended":false}]}',
-  '- cards（卡片集）形态：',
-  '  {"type":"cards","items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}',
-  '  （更新已有卡：item 额外带 "id":"<卡片ID>"）',
-  '- 顶层必须是单个对象，items 才是数组；禁止直接输出 [...] 数组。',
-  '- 不要用 Markdown 代码围栏包裹 JSON，也不要在 JSON 前后添加解释或多余文字。',
-  '- 需要输出 JSON 时直接输出 JSON 本身；禁止「信息已足够」「好的，我将生成」之类的旁白。',
-  '- JSON 的结构符号（冒号、逗号、括号、引号）一律用英文半角；中文全角标点只能出现在字符串内容里。',
-  '- JSON 字符串内容里不要出现英文双引号，需要引用时改用「」。',
-].join('\n');
-
-/** 纯文本模式：只回正文，不出 JSON。 */
-export const MODE_TEXT =
-  '本次只输出纯文本正文，不要输出 JSON（question / cards）。';
-
-/** 强制出卡模式（纯生成器）：必须输出单个 cards JSON。 */
-export const MODE_CARDS =
-  '本次必须输出一个 cards JSON（type=cards），不要输出自然语言、question 或前后说明。';
-
-/** 生成 + 追问模式（导向阶段）：默认出卡，方向缺失时才允许追问一个关键点。 */
-export const MODE_CARDS_QUESTION = [
-  '本次是卡片生成任务，按以下规则选择输出形态：',
-  '- 方向明确时必须输出一个 cards JSON（{"type":"cards","items":[...]}），不要输出纯文本说明或前后旁白。',
-  '- 只有核心方向确实缺失、或与用户已给信息矛盾时，才用一个 question JSON 追问最关键的一点；方向明确则直接生成。',
-  '- 用户要求修订时，仍输出完整的 cards JSON。',
-].join('\n');
-
-/** 自动路由模式（默认对话 / 预设）：按需求在 text / question / cards 间选择。 */
-export const MODE_AUTO = [
-  '按用户需求选择输出形态：',
-  '- 需要生成或修改内容、且应落成卡片时，输出 cards JSON；',
-  '- 需要用户从固定选项中做选择时，输出 question JSON；',
-  '- 核心方向确实缺失、或与用户已给信息矛盾时，先用 question 追问一个最关键的点，不要臆造后直接生成；方向明确则直接产出；',
-  '- 其余情况用自然语言回答（纯文本）。',
-].join('\n');
+/** 需要用户做选择时，走 ask_question 工具（而非正文 JSON）。 */
+export const ASK_QUESTION_RULE =
+  '【追问方式】\n' +
+  '- 需要用户从选项里做选择时，调用 ask_question 工具给出问题与候选；不要输出 question JSON 文本。\n' +
+  '- 只有核心方向确实缺失、或与用户已给信息矛盾时才追问最关键的一点。';

@@ -22,7 +22,7 @@ describe('card output rules', () => {
 describe('capability registry', () => {
   it('looks up capabilities by key', () => {
     expect(getCapability('chat')?.name).toBe('默认对话');
-    expect(getCapability('map_work')?.output).toBe('cards_question');
+    expect(getCapability('map_work')?.kind).toBe('agent');
     expect(getCapability('card')?.name).toBe('卡片生成');
     expect(getCapability('nope')).toBeNull();
   });
@@ -70,7 +70,7 @@ describe('capability registry', () => {
   it('wires the work + character skeletons into the stage-① capability', () => {
     const setup = getCapability('map_work');
     expect(setup?.name).toBe('导向·作品与人物');
-    expect(setup?.output).toBe('cards_question');
+    expect(setup?.kind).toBe('agent');
     expect(setup?.prompt).toContain('read_template');
     expect(setup?.prompt).toContain('【标题规范】');
     expect(setup?.prompt).toContain('【主驱动判断】');
@@ -79,16 +79,17 @@ describe('capability registry', () => {
 
   it('keeps the retired stage-② capability for history', () => {
     const cast = getCapability('map_character');
-    expect(cast?.output).toBe('cards_question');
+    expect(cast?.kind).toBe('agent');
     expect(cast?.prompt).toContain('角色类型判断');
     expect(cast?.prompt).toContain('主角 1–2 张');
   });
 
   it('keeps the 总纲 capability ready for the later stage', () => {
     const overall = getCapability('map_outline');
-    expect(overall?.output).toBe('cards_question');
+    expect(overall?.kind).toBe('agent');
     expect(overall?.prompt).toContain('第四阶段：全书规划');
     expect(overall?.prompt).toContain('【服从作品卡】');
     expect(overall?.prompt).toContain('全部人物卡');
   });
 });
+

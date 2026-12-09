@@ -35,11 +35,3 @@ export const CAPABILITY = {
   map_character: 'map_character',
   map_outline: 'map_outline',
 } as const;
-
-/** Capability output modes (`ai_sessions` / capability `output`). */
-export const OUTPUT = {
-  text: 'text',
-  cards: 'cards',
-  cards_question: 'cards_question',
-  auto: 'auto',
-} as const;

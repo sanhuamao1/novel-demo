@@ -13,6 +13,8 @@ import { PROVIDERS, getProvider } from '../src/lib/aiProviders';
 import { bodyFor, type ChatMessage, type ChatTool } from '../src/lib/aiRequest';
 import { applyThinking } from '../src/ai/provider';
 import { executeTool } from '../src/ai/tools';
+import { isTerminalTool } from '../src/ai/tools';
+import { agentResultFromTerminal } from '../src/ai/agentResult';
 import { parseTextToolCalls, stripToolCallMarkup } from '../src/ai/agentRuntime';
 import type { AiConfigRow } from '../src/db/types';
 import type { DB } from '@op-engineering/op-sqlite';
@@ -226,5 +228,45 @@ describe('stripToolCallMarkup', () => {
 
   it('leaves plain text untouched', () => {
     expect(stripToolCallMarkup('就是一段普通回答。')).toBe('就是一段普通回答。');
+  });
+});
+
+describe('agentResultFromTerminal', () => {
+  it('recognizes terminal tools', () => {
+    expect(isTerminalTool('emit_cards')).toBe(true);
+    expect(isTerminalTool('ask_question')).toBe(true);
+    expect(isTerminalTool('search_cards')).toBe(false);
+  });
+
+  it('converts emit_cards args into a cards result', () => {
+    const result = agentResultFromTerminal(
+      'emit_cards',
+      JSON.stringify({ items: [{ categoryName: '人物', title: '程也', contentMd: '正文' }] }),
+    );
+    expect(result).toEqual({
+      kind: 'cards',
+      items: [{ categoryName: '人物', title: '程也', contentMd: '正文' }],
+    });
+  });
+
+  it('converts ask_question args into a question result', () => {
+    const result = agentResultFromTerminal(
+      'ask_question',
+      JSON.stringify({
+        topic: '方向',
+        question: '选哪个？',
+        options: [{ label: 'A', recommended: true }, { label: 'B' }],
+      }),
+    );
+    expect(result?.kind).toBe('question');
+    if (result?.kind === 'question') {
+      expect(result.question.question).toBe('选哪个？');
+      expect(result.question.options).toHaveLength(2);
+    }
+  });
+
+  it('returns null for empty emit_cards items or non-terminal tools', () => {
+    expect(agentResultFromTerminal('emit_cards', JSON.stringify({ items: [] }))).toBeNull();
+    expect(agentResultFromTerminal('search_cards', '{}')).toBeNull();
   });
 });

@@ -5,10 +5,15 @@ import { CONTEXT_MAX_CHARS } from '../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../db/sql';
 
 /**
- * Read-only tools the agent may call. Every tool is scoped to the current book
- * (the `bookId` passed in `ToolContext`) — a card from another book is never
- * returned. Writing is intentionally NOT a tool: the model produces a `cards`
- * draft that the user adopts via the existing flow.
+ * Tools the agent may call.
+ *
+ * Two kinds:
+ *  - Retrieval (read-only): scoped to the current book via `ToolContext.bookId`;
+ *    executed by `executeTool`.
+ *  - Terminal: `emit_cards` / `ask_question` carry the final structured result.
+ *    They are NOT executed against the DB — `agentRuntime` intercepts them and
+ *    ends the turn. This is how structured output leaves the model: through the
+ *    native tool channel, never as JSON text inside `content`.
  */
 
 export type ToolContext = { db: DB; bookId: string | null };
@@ -21,7 +26,8 @@ function tool(name: string, description: string, parameters: JsonSchema): ChatTo
 
 const SEARCH_LIMIT = 20;
 
-export const AGENT_TOOLS: ChatTool[] = [
+/** Retrieval tools (executed against the DB). */
+export const RETRIEVAL_TOOLS: ChatTool[] = [
   tool(
     'list_categories',
     '列出本书的全部分类（设定/大纲/叙事线），含 key、名称、类型与卡片数。用于了解有哪些卡片类型可检索。返回体很小。',
@@ -88,6 +94,72 @@ export const AGENT_TOOLS: ChatTool[] = [
     },
   ),
 ];
+
+/** Terminal tool names (carry the final result, handled by agentRuntime). */
+export const TERMINAL_TOOL_NAMES = ['emit_cards', 'ask_question'] as const;
+export type TerminalToolName = (typeof TERMINAL_TOOL_NAMES)[number];
+
+export function isTerminalTool(name: string): name is TerminalToolName {
+  return name === 'emit_cards' || name === 'ask_question';
+}
+
+/** Terminal tools. Their arguments ARE the structured result. */
+export const TERMINAL_TOOLS: ChatTool[] = [
+  tool(
+    'emit_cards',
+    '产出卡片时调用：把要新建或修改的卡片作为参数提交。这是唯一的出卡方式。新建卡片不带 id；更新已有卡必须带其真实 id（取自检索结果），且分类与 categoryName 一致。正文 contentMd 写完整正文，按该分类骨架模板的小节与顺序填写。',
+    {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          description: '要产出的卡片列表',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '更新已有卡时填其真实 id；新建卡省略' },
+              categoryName: { type: 'string', description: '分类名称，如「人物」「作品」' },
+              title: { type: 'string', description: '卡片标题（名称本身）' },
+              contentMd: { type: 'string', description: '完整 Markdown 正文' },
+            },
+            required: ['categoryName', 'title', 'contentMd'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+  ),
+  tool(
+    'ask_question',
+    '需要用户从选项中做选择时调用：提出一个问题并给出候选选项。',
+    {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', description: '问题所属维度，如「主角设定」' },
+        question: { type: 'string', description: '问题正文' },
+        multiple: { type: 'boolean', description: '是否可多选，默认 false' },
+        allowCustom: { type: 'boolean', description: '是否允许自定义输入，默认 true' },
+        options: {
+          type: 'array',
+          description: '候选选项',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: '选项标题' },
+              desc: { type: 'string', description: '选项说明（可选）' },
+              recommended: { type: 'boolean', description: '是否推荐（可选）' },
+            },
+            required: ['label'],
+          },
+        },
+      },
+      required: ['question', 'options'],
+    },
+  ),
+];
+
+/** Full tool set offered to the agent: retrieval + terminal. */
+export const AGENT_TOOLS: ChatTool[] = [...RETRIEVAL_TOOLS, ...TERMINAL_TOOLS];
 
 export const AGENT_TOOL_NAMES = AGENT_TOOLS.map(item => item.function.name);
 

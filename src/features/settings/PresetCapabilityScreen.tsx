@@ -93,7 +93,7 @@ export function PresetCapabilityScreen() {
           {overridden.has(item.key) ? <Text style={styles.badge}>已覆盖</Text> : null}
         </View>
         <Text style={styles.cellMeta} numberOfLines={2}>
-          输出 {item.output}
+          {item.kind === 'agent' ? '智能体（检索 + 工具）' : '文本动作'}
         </Text>
       </Pressable>
     );

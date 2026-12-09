@@ -64,9 +64,8 @@ import { providerOf } from '../../lib/aiProviders';
 import { hydrateThinking, setThinking as setThinkingGlobal, useAiThinking } from '../../ai/thinkingStore';
 import { modelContextWindow } from '../../lib/modelLimits';
 import { estimateRequestTokens } from '../../lib/tokenEstimate';
-import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
-import { CAPABILITY, OUTPUT } from '../../lib/keys';
+import { CAPABILITY } from '../../lib/keys';
 import {
   listContentRefCandidates,
   mergeContentRefs,
@@ -87,7 +86,8 @@ import {
 } from '../../lib/stages';
 import { refToneColor, type RefTone } from '../../lib/refTone';
 import { parseSessionConfig } from '../../lib/sessionConfig';
-import { formatAnswer, parseReply, questionAnswered, type ReplyQuestion } from '../../lib/reply';
+import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/question';
+import { readMessageMeta } from '../../lib/messageMeta';
 import type { RootStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import {
@@ -542,10 +542,7 @@ export function AiTabScreen() {
       if (message.role !== 'assistant' || message.status === 'streaming') {
         return;
       }
-      if (!message.content.trim()) {
-        return;
-      }
-      if (parseReply(message.content).type === 'cards') {
+      if (readMessageMeta(message.meta_json).type === 'cards') {
         cardsIndices.push(index);
       }
     });
@@ -622,15 +619,11 @@ export function AiTabScreen() {
     }
     const systemText =
       session?.system_snapshot ??
-      [
-        capability?.prompt ?? '',
-        config.instruction,
-        protocolForOutput(capability?.output ?? OUTPUT.auto) ?? '',
-      ]
+      [capability?.prompt ?? '', config.instruction]
         .filter(part => part && part.trim())
         .join('\n\n');
     return Math.min(1, estimateRequestTokens(systemText, messages) / contextWindow);
-  }, [contextWindow, session?.system_snapshot, capability?.prompt, capability?.output, config.instruction, messages]);
+  }, [contextWindow, session?.system_snapshot, capability?.prompt, config.instruction, messages]);
 
   const refreshSession = useCallback(async () => {
     if (!session) {

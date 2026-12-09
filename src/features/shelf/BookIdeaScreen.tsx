@@ -42,7 +42,7 @@ import {
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { setMode } from '../../ai/aiTabModeStore';
 import { chooseModel } from '../../lib/sceneModel';
-import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
+import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/question';
 import type { ParsedCard } from '../../lib/cards';
 import { CAPABILITY } from '../../lib/keys';
 import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
@@ -752,3 +752,4 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
 });
+

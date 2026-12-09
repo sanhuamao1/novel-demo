@@ -2,7 +2,7 @@
  * @format
  */
 
-import { assembleSystem, protocolForOutput } from '../src/ai/contextBuilder';
+import { assembleSystem } from '../src/ai/contextBuilder';
 import { makeTitle } from '../src/ai/sessionUtils';
 import {
   inferProviderByBaseUrl,
@@ -14,7 +14,7 @@ import {
 import { bodyFor, parseModelsResponse } from '../src/lib/aiRequest';
 
 describe('assembleSystem', () => {
-  it('returns null when there is no prompt, related content or protocol', () => {
+  it('returns null when there is no prompt or related content', () => {
     expect(assembleSystem({ prompt: null })).toBeNull();
     expect(assembleSystem({ prompt: '' })).toBeNull();
   });
@@ -71,40 +71,6 @@ describe('assembleSystem', () => {
         related: [{ kind: 'card', label: '人物 · 甲', content: '```\ncode\n```' }],
       }) ?? '';
     expect(text).toContain('````\n```\ncode\n```\n````');
-  });
-
-  it('appends a single output requirement section from the protocol', () => {
-    const out =
-      assembleSystem({
-        prompt: '生成',
-        protocol: '只输出正文。',
-      }) ?? '';
-    expect(out).toContain('## 输出要求\n只输出正文。');
-    expect(out.match(/## 输出要求/g)).toHaveLength(1);
-  });
-
-  it('maps capability output types to protocols', () => {
-    // text → plain text only, no card rules.
-    expect(protocolForOutput('text')).toContain('纯文本');
-    expect(protocolForOutput('text')).not.toContain('卡片格式');
-    // auto → schema + card rules + routing (can take text / question / cards).
-    const auto = protocolForOutput('auto') ?? '';
-    expect(auto).toContain('卡片格式');
-    expect(auto).toContain('按用户需求选择输出形态');
-    expect(auto).toContain('先用 question 追问');
-    expect(auto).toContain('分类必须与 item.categoryName 一致');
-    // cards → schema + card rules + forced cards instruction.
-    const cards = protocolForOutput('cards') ?? '';
-    expect(cards).toContain('卡片格式');
-    expect(cards).toContain('必须输出一个 cards JSON');
-    expect(cards).not.toContain('按用户需求选择输出形态');
-    // cards_question → cards by default, one question only when the direction is missing.
-    const cardsQuestion = protocolForOutput('cards_question') ?? '';
-    expect(cardsQuestion).toContain('卡片格式');
-    expect(cardsQuestion).toContain('必须输出一个 cards JSON');
-    expect(cardsQuestion).toContain('question JSON 追问最关键的一点');
-    expect(cardsQuestion).not.toContain('其余情况用自然语言回答');
-    expect(cardsQuestion).toContain('禁止直接输出 [...] 数组');
   });
 });
 

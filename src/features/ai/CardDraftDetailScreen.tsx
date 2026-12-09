@@ -28,7 +28,7 @@ import { resolveCardCategory, resolveCardIcon } from '../../lib/adoptCards';
 import { buildDiff } from '../../lib/diff';
 import { adoptCardFromDraft, markCardAdopted, readAdoptedEntries } from '../../lib/stages';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
-import { parseReply } from '../../lib/reply';
+import { readMessageMeta } from '../../lib/messageMeta';
 import type { ParsedCard } from '../../lib/cards';
 import type { RootStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -91,7 +91,7 @@ export function CardDraftDetailScreen() {
       if (!alive) {
         return;
       }
-      const reply = message ? parseReply(message.content) : null;
+      const reply = message ? readMessageMeta(message.meta_json) : null;
       const found = reply && reply.type === 'cards' ? reply.items[index] ?? null : null;
       setCard(found);
       if (found) {
@@ -169,7 +169,7 @@ export function CardDraftDetailScreen() {
     } finally {
       setSaving(false);
     }
-  }, [card, saving, adopted, adoptMode, bookId, sessionId, messageId, index, toast]);
+  }, [card, saving, adopted, adoptMode, bookId, sessionId, messageId, index, toast, contentRef]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>

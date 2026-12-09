@@ -9,26 +9,29 @@ import {
   STAGE2_CHARACTER_PROMPT,
   STAGE4_OUTLINE_PROMPT,
 } from './stagePrompts';
-import { CAPABILITY, OUTPUT } from './keys';
+import { CAPABILITY } from './keys';
 import type { SceneModelJson } from './sceneModel';
 /**
  * Built-in capabilities are code constants (never editable rows). A capability
- * defines how to generate (prompt), what it may output (output) and its default
- * model overrides. It carries NO default associations: the agent retrieves
- * cards / templates on demand via read-only tools, and users may still `@`-tag
- * specific content manually.
+ * defines how to generate (prompt), whether it runs as a tool-using agent or a
+ * plain one-shot text action (`kind`), and its default model overrides. It
+ * carries NO default associations — the agent retrieves cards on demand.
  *
- * Users customize by: (a) saving a preset on top of a capability, and
- * (b) advanced global overrides of `prompt` / `model` stored in app_settings.
+ *   - agent → conversation/agent loop with retrieval + terminal tools
+ *             (chat / 导向 stages / card generation)
+ *   - text  → plain streaming text action, no tools (polish / summary)
+ *
+ * Users customize by: (a) saving a preset, and (b) advanced global overrides of
+ * `prompt` / `model` stored in app_settings.
  */
-export type CapabilityOutput = (typeof OUTPUT)[keyof typeof OUTPUT];
+export type CapabilityKind = 'agent' | 'text';
 
 export type Capability = {
   key: string;
   name: string;
   icon: string;
   prompt: string;
-  output: CapabilityOutput;
+  kind: CapabilityKind;
   model?: SceneModelJson;
   /** Offered in the editor AI bar (plain text one-shots: polish / summary). */
   editorAction?: boolean;
@@ -49,15 +52,15 @@ export function buildCardInstruction(
   const guide = moduleKey ? getCardModule(moduleKey)?.guide ?? '' : '';
   const target = isDocument ? '文档' : '卡片';
   const templateHint = moduleKey
-    ? `正文先用 read_template 读取「${moduleKey}」骨架（模板 key 与分类 key 相同），按其小节与顺序填写（格式细则见输出要求，不要照抄示例）；更新已有${target}前先用 read_card 读取其当前正文。`
-    : `正文按对应分类骨架的小节与顺序填写（格式细则见输出要求，不要照抄示例）；更新已有${target}前先读取其当前正文。`;
+    ? `正文先用 read_template 读取「${moduleKey}」骨架（模板 key 与分类 key 相同），按其小节与顺序填写（格式细则见下方卡片格式，不要照抄示例）；更新已有${target}前先用 read_card 读取其当前正文。`
+    : `正文按对应分类骨架的小节与顺序填写（格式细则见下方卡片格式，不要照抄示例）；更新已有${target}前先读取其当前正文。`;
   return [
     `你是「${categoryName}」设定助手，根据用户方向生成${target}。`,
     `categoryName 固定填「${categoryName}」。`,
     templateHint,
     CARD_GENERATION_RULES,
     guide,
-    '【输出形态】默认以卡片形式产出或修改设定；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（具体路由与格式见「输出要求」）。',
+    '【产出方式】要出卡就调用 emit_cards 工具；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（需要选择时调用 ask_question）。',
   ]
     .filter(part => part && part.trim())
     .join('\n');
@@ -69,7 +72,7 @@ export const CAPABILITIES: Capability[] = [
     name: '默认对话',
     icon: 'ai',
     prompt: '',
-    output: OUTPUT.auto,
+    kind: 'agent',
   },
   {
     key: CAPABILITY.polish,
@@ -77,7 +80,7 @@ export const CAPABILITIES: Capability[] = [
     icon: 'edit',
     editorAction: true,
     prompt: POLISH_PROMPT,
-    output: OUTPUT.text,
+    kind: 'text',
   },
   {
     key: CAPABILITY.summary,
@@ -85,14 +88,14 @@ export const CAPABILITIES: Capability[] = [
     icon: 'list',
     editorAction: true,
     prompt: SUMMARY_PROMPT,
-    output: OUTPUT.text,
+    kind: 'text',
   },
   {
     key: CAPABILITY.map_work,
     name: '导向·作品与人物',
     icon: 'idea',
     prompt: STAGE1_SETUP_PROMPT,
-    output: OUTPUT.cards_question,
+    kind: 'agent',
   },
   {
     // 旧阶段②，已并入阶段①；仅供历史会话读取，不再被任何阶段引用。
@@ -100,21 +103,21 @@ export const CAPABILITIES: Capability[] = [
     name: '导向·核心人物',
     icon: 'users',
     prompt: STAGE2_CHARACTER_PROMPT,
-    output: OUTPUT.cards_question,
+    kind: 'agent',
   },
   {
     key: CAPABILITY.map_outline,
     name: '总纲生成',
     icon: 'list',
     prompt: STAGE4_OUTLINE_PROMPT,
-    output: OUTPUT.cards_question,
+    kind: 'agent',
   },
   {
     key: CAPABILITY.card,
     name: '卡片生成',
     icon: 'ai',
     prompt: '',
-    output: OUTPUT.auto,
+    kind: 'agent',
   },
 ];
 

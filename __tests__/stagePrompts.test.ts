@@ -15,7 +15,7 @@ describe('stage ① (作品 + 核心人物) prompt', () => {
   it('targets both the 作品 and 人物 categories', () => {
     expect(STAGE1_SETUP_PROMPT).toContain('「作品」');
     expect(STAGE1_SETUP_PROMPT).toContain('「人物」');
-    expect(STAGE1_SETUP_PROMPT).toContain('cards JSON');
+    expect(STAGE1_SETUP_PROMPT).toContain('emit_cards');
   });
 
   it('keeps the protagonist / core-cast counts', () => {

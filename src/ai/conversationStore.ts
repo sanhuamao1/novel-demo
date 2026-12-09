@@ -40,18 +40,19 @@ import {
   type SessionConfig,
 } from '../lib/sessionConfig';
 import { parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
-import { canonicalReply, isBrokenReply, parseReply } from '../lib/reply';
+import { ASK_QUESTION_RULE, CARD_OUTPUT_RULES } from '../db/prompts';
 import {
   chatOnce,
   isConnectionError,
   streamChat,
   type ChatMessage,
 } from '../lib/sse';
-import { buildSystem, protocolForOutput, renderRelated } from './contextBuilder';
+import { buildSystem, renderRelated } from './contextBuilder';
 import { resolveProvider } from './provider';
 import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
 import { runAgent, type AgentTrace } from './agentRuntime';
+import type { AgentResult } from './agentResult';
 import { AGENT_TOOLS } from './tools';
 import { buildWorkspaceSystem } from './workspaceContext';
 import { getThinking } from './thinkingStore';
@@ -73,6 +74,8 @@ type Runtime = {
   lastFlushed: string;
   flushTimer: ReturnType<typeof setInterval> | null;
   turnCount: number;
+  /** Final structured result of this turn (agent path); null while streaming. */
+  result: AgentResult | null;
 };
 
 type Listener = (delta: ConversationDelta) => void;
@@ -350,16 +353,13 @@ async function sendLocked(
       [capability.prompt, config.instruction]
         .filter(part => part && part.trim())
         .join('\n\n') || null;
-    const protocol = protocolForOutput(capability.output);
-    const legacySystem =
-      legacyPrompt || protocol
-        ? await buildSystem(db, {
-            bookId: current.book_id,
-            prompt: legacyPrompt,
-            refs: [],
-            protocol,
-          })
-        : null;
+    const legacySystem = legacyPrompt
+      ? await buildSystem(db, {
+          bookId: current.book_id,
+          prompt: legacyPrompt,
+          refs: [],
+        })
+      : null;
     const bookRow = current.book_id
       ? await queryOne<{ title: string }>(db, 'SELECT title FROM books WHERE id = ?', [
           current.book_id,
@@ -370,14 +370,18 @@ async function sendLocked(
       bookTitle: bookRow?.title ?? null,
       toolsEnabled: supportsTools,
     });
-    // Tools on: keep any generation instruction, then append the workspace
-    // directory + retrieval rules. Tools off: plain conversation uses the
-    // workspace; a generator keeps its own prompt.
-    system = supportsTools
-      ? legacySystem
-        ? `${legacySystem}\n\n${workspace}`
-        : workspace
-      : legacySystem ?? workspace;
+    // Output rules for card/question production follow the agent's tools.
+    const outputRules =
+      supportsTools && capability.kind === 'agent'
+        ? `${CARD_OUTPUT_RULES}\n\n${ASK_QUESTION_RULE}`
+        : '';
+    system = [
+      legacySystem,
+      outputRules || null,
+      workspace,
+    ]
+      .filter((part): part is string => !!part && !!part.trim())
+      .join('\n\n');
     await setSnapshot(db, current.id, system);
   }
   if (current.turn_count === 0) {
@@ -428,12 +432,9 @@ async function sendLocked(
     if (message.id === assistant.id) {
       continue;
     }
+    // `content` holds text only; cards/question turns have empty content and are
+    // not replayed (there is no JSON to imitate anymore). User text is always kept.
     if (message.role === 'system' || !message.content) {
-      continue;
-    }
-    // Drop truncated/broken JSON replies from earlier turns — feeding them back
-    // makes the model imitate the broken output and stop early.
-    if (message.role === 'assistant' && isBrokenReply(message.content)) {
       continue;
     }
     // Re-attach a turn's frozen `@` associations to its user message so later
@@ -447,9 +448,6 @@ async function sendLocked(
       if (turn.hint) {
         content = `${content}\n\n${turn.hint}`;
       }
-    } else if (message.role === 'assistant') {
-      // Keep a model's bare cards array from being imitated next turn.
-      content = canonicalReply(content);
     }
     historyMessages.push({ role: message.role, content });
   }
@@ -463,6 +461,7 @@ async function sendLocked(
     lastFlushed: '',
     flushTimer: null,
     turnCount: current.turn_count,
+    result: null,
   };
   runtimes.set(current.id, runtime);
   notify(current.id, { messageId: assistant.id, content: '', status: 'streaming' });
@@ -502,14 +501,24 @@ async function sendLocked(
     runtime.abort = null;
     runtimes.delete(current.id);
     try {
-      const replyType = parseReply(runtime.buffer).type;
-      const meta = {
+      const result = runtime.result;
+      const type = result?.kind ?? 'text';
+      const meta: Record<string, unknown> = {
         ...baseMeta,
-        type: replyType,
+        type,
         ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
       };
-      await updateContent(db, assistant.id, runtime.buffer);
+      if (result?.kind === 'cards') {
+        meta.items = result.items;
+      } else if (result?.kind === 'question') {
+        meta.question = result.question;
+      }
+      // `content` stores TEXT only; structured results live in `meta_json`.
+      // A null result (plain no-tools streaming) is treated as text from buffer.
+      const content = result ? (result.kind === 'text' ? result.text : '') : runtime.buffer;
+      runtime.buffer = content;
+      await updateContent(db, assistant.id, content);
       await setStatus(db, assistant.id, status, JSON.stringify(meta));
       await touch(db, current.id, runtime.turnCount + 1);
     } catch (error) {
@@ -573,8 +582,8 @@ async function sendLocked(
       history: historyMessages,
       toolContext: { db, bookId: current.book_id },
       onTrace: persistTrace,
-      onFinal: async content => {
-        runtime.buffer = content;
+      onFinal: async result => {
+        runtime.result = result;
         await traceChain;
         runFinalize('done');
       },

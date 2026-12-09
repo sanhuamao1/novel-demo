@@ -3,7 +3,7 @@ import { getDb } from '../db/db';
 import { chatOnce } from '../lib/sse';
 import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
 import { resolveProvider } from './provider';
-import { buildSystem, protocolForOutput } from './contextBuilder';
+import { buildSystem } from './contextBuilder';
 import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './summaryMessages';
 
 export { SUMMARY_SYSTEM_PROMPT, buildSummaryMessages } from './summaryMessages';
@@ -36,7 +36,6 @@ export async function generateSummary(input: {
         bookId: null,
         prompt: capability.prompt,
         refs: [{ kind: 'chapter', id: 'current' }],
-        protocol: protocolForOutput(capability.output),
         runtime: {
           chapter: { title: input.chapterTitle, content: input.content },
         },

@@ -9,7 +9,8 @@ import {
   type ToolCall,
 } from '../lib/sse';
 import { estimateTokens } from '../lib/tokenEstimate';
-import { executeTool, type ToolContext } from './tools';
+import { executeTool, isTerminalTool, type ToolContext } from './tools';
+import { agentResultFromTerminal, type AgentResult } from './agentResult';
 
 /**
  * Agent turn engine.
@@ -17,8 +18,8 @@ import { executeTool, type ToolContext } from './tools';
  * A single user turn may involve several model calls: the model searches, reads
  * cards, then finally answers. The tool results live ONLY in this loop's working
  * message list — they are never returned to the caller / persisted as chat
- * history. The caller only receives the final answer content plus optional trace
- * events (reasoning + tool steps) for display.
+ * history. The turn ends with an `AgentResult`: structured output arrives through
+ * the terminal tools (`emit_cards` / `ask_question`), everything else is text.
  */
 
 export type AgentTrace =
@@ -42,7 +43,7 @@ export type AgentRunArgs = {
   /** Phase label for live UI (e.g. "检索「主角」", "读取 人物·萧战"). */
   onPhase?: (label: string | null) => void;
   onTrace?: (trace: AgentTrace) => void;
-  onFinal: (content: string) => void;
+  onFinal: (result: AgentResult) => void;
   onError: (error: Error) => void;
 };
 
@@ -55,7 +56,7 @@ const DEFAULT_TOKEN_BUDGET = 120_000;
  * final result now instead of trying to search again.
  */
 const FORCE_FINAL_INSTRUCTION =
-  '本轮没有检索工具，请直接产出最终结果（cards JSON 或正文）。';
+  '本轮没有检索工具，请直接产出最终结果：要出卡就调用 emit_cards，要提问就调用 ask_question，否则直接文本回答。';
 
 /**
  * Parse tool calls a model emitted as plain text instead of native `tool_calls`.
@@ -277,30 +278,38 @@ export function runAgent(args: AgentRunArgs): () => void {
           args.onTrace?.({ kind: 'reasoning', text: result.reasoning.trim() });
         }
 
-        // The final turn has no tools: never parse text tool calls here, just
-        // deliver the (cleaned) answer. This is the only exit when tools off.
-        if (!useTools) {
-          cancelled = true;
-          args.onPhase?.(null);
-          args.onFinal(stripToolCallMarkup(result.content));
-          return;
-        }
-
-        // Tools on: prefer native tool calls; otherwise normalize ones the
-        // model emitted as text (Qwen-style gateways).
+        // Prefer native tool calls; otherwise normalize ones the model emitted
+        // as text (Qwen-style gateways that skip the tool-call parser).
         const usedNative = result.toolCalls.length > 0;
-        const toolCalls = usedNative ? result.toolCalls : parseTextToolCalls(result.content ?? '');
+        const toolCalls = usedNative
+          ? result.toolCalls
+          : parseTextToolCalls(result.content ?? '');
 
-        // No tool call: the model answered directly — this is the final answer.
-        if (toolCalls.length === 0) {
+        // A terminal tool carries the final structured result — end the turn.
+        const terminal = toolCalls.find(call => isTerminalTool(call.function.name));
+        if (terminal) {
+          const agentResult = agentResultFromTerminal(
+            terminal.function.name,
+            terminal.function.arguments,
+          );
           cancelled = true;
           args.onPhase?.(null);
-          args.onFinal(stripToolCallMarkup(result.content));
+          args.onFinal(
+            agentResult ?? { kind: 'text', text: stripToolCallMarkup(result.content) },
+          );
           return;
         }
 
-        // Record the assistant tool-call turn, then run each tool and feed the
-        // results back into the working set (this is what the model sees next).
+        // No (usable) tool call: the model answered directly.
+        if (toolCalls.length === 0 || !useTools) {
+          cancelled = true;
+          args.onPhase?.(null);
+          args.onFinal({ kind: 'text', text: stripToolCallMarkup(result.content) });
+          return;
+        }
+
+        // Record the assistant tool-call turn, then run each retrieval tool and
+        // feed the results back into the working set (what the model sees next).
         // Text-recovered calls are stripped from the visible content.
         working.push({
           role: 'assistant',

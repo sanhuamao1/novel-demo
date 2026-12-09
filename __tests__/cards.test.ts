@@ -2,157 +2,82 @@
  * @format
  */
 
-import { parseCardsPayload, sanitizeCardMarkdown } from '../src/lib/cards';
+import { sanitizeCardMarkdown, toParsedCards } from '../src/lib/cards';
 import { readMessageMeta } from '../src/lib/messageMeta';
 
-describe('parseCardsPayload', () => {
-  it('parses an items payload', () => {
-    const result = parseCardsPayload(
-      JSON.stringify({
-        items: [
-          { categoryName: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
-          { categoryName: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
-        ],
-      }),
-    );
-    expect(result).toEqual({
-      ok: true,
-      cards: [
+describe('toParsedCards', () => {
+  it('normalizes an emit_cards items array', () => {
+    expect(
+      toParsedCards([
         { categoryName: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
         { categoryName: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
-      ],
-    });
+      ]),
+    ).toEqual([
+      { categoryName: 'character', title: '铁无咎', contentMd: '## 概览\n铸剑师' },
+      { categoryName: 'place', title: '铸剑炉', contentMd: '## 概览\n城西' },
+    ]);
   });
 
   it('keeps an optional update id', () => {
-    const result = parseCardsPayload(
-      JSON.stringify({
-        items: [
-          { id: 'card_1', categoryName: '人物', title: '苏晚', contentMd: '新正文' },
-          { categoryName: '人物', title: '林墨', contentMd: '新卡' },
-        ],
-      }),
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.cards[0].id).toBe('card_1');
-      expect(result.cards[1].id).toBeUndefined();
-    }
+    const cards = toParsedCards([
+      { id: 'card_1', categoryName: '人物', title: '苏晚', contentMd: '新正文' },
+      { categoryName: '人物', title: '林墨', contentMd: '新卡' },
+    ]);
+    expect(cards[0].id).toBe('card_1');
+    expect(cards[1].id).toBeUndefined();
   });
 
-  it('strips a ```json fence', () => {
-    const raw = '```json\n{"items":[{"title":"甲","contentMd":"正文"}]}\n```';
-    const result = parseCardsPayload(raw);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.cards).toEqual([{ categoryName: '', title: '甲', contentMd: '正文' }]);
-    }
-  });
-
-  it('accepts field aliases and only { items }', () => {
-    const result = parseCardsPayload(
-      JSON.stringify({ items: [{ category: 'place', title: '乙', content: '正文' }] }),
-    );
-    expect(result).toEqual({
-      ok: true,
-      cards: [{ categoryName: 'place', title: '乙', contentMd: '正文' }],
-    });
+  it('accepts field aliases', () => {
+    expect(
+      toParsedCards([{ category: 'place', title: '乙', content: '正文' }]),
+    ).toEqual([{ categoryName: 'place', title: '乙', contentMd: '正文' }]);
   });
 
   it('fills a missing title and drops fully empty items', () => {
-    const result = parseCardsPayload(
-      JSON.stringify({ items: [{ contentMd: '只有正文' }, { title: '', contentMd: '' }] }),
-    );
-    expect(result).toEqual({
-      ok: true,
-      cards: [{ categoryName: '', title: '未命名', contentMd: '只有正文' }],
-    });
+    expect(
+      toParsedCards([{ contentMd: '只有正文' }, { title: '', contentMd: '' }]),
+    ).toEqual([{ categoryName: '', title: '未命名', contentMd: '只有正文' }]);
   });
 
-  it('recovers from leading/trailing noise around the JSON object', () => {
-    const result = parseCardsPayload(
-      '这是结果：{"items":[{"title":"丙","contentMd":"正文"}]} 完毕',
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.cards[0].title).toBe('丙');
-    }
-  });
-
-  it('treats a bare single card object as invalid (must be inside items)', () => {
-    expect(parseCardsPayload(JSON.stringify({ title: '甲', contentMd: '正文' }))).toEqual({
-      ok: false,
-      reason: 'invalid',
-    });
-  });
-
-  it('rejects a non-array items and invalid json', () => {
-    expect(parseCardsPayload(JSON.stringify({ items: 'nope' }))).toEqual({
-      ok: false,
-      reason: 'invalid',
-    });
-    expect(parseCardsPayload('not json at all')).toEqual({
-      ok: false,
-      reason: 'invalid',
-    });
-  });
-
-  it('reports empty input separately', () => {
-    expect(parseCardsPayload('')).toEqual({ ok: false, reason: 'empty' });
-    expect(parseCardsPayload('   ')).toEqual({ ok: false, reason: 'empty' });
-  });
-
-  it('accepts an empty items array', () => {
-    expect(parseCardsPayload(JSON.stringify({ items: [] }))).toEqual({
-      ok: true,
-      cards: [],
-    });
-  });
-
-  it('ignores a truncated trailing object and keeps the first complete one', () => {
-    const first = JSON.stringify({ items: [{ title: '甲', contentMd: 'A' }] });
-    const truncated = '{"items":[{"title":"乙","contentMd":"B';
-    const result = parseCardsPayload(`思考文字\n${first}\n${truncated}`);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.cards).toHaveLength(1);
-      expect(result.cards[0].title).toBe('甲');
-    }
-  });
-
-  it('prefers the last complete items object when several are present', () => {
-    const first = JSON.stringify({ items: [{ title: '草稿', contentMd: 'A' }] });
-    const second = JSON.stringify({ items: [{ title: '终稿', contentMd: 'B' }] });
-    const result = parseCardsPayload(`${first}\n${second}`);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.cards[0].title).toBe('终稿');
-    }
+  it('returns an empty list for a non-array', () => {
+    expect(toParsedCards('nope')).toEqual([]);
+    expect(toParsedCards(undefined)).toEqual([]);
   });
 });
 
 describe('readMessageMeta', () => {
-  it('parses the known fields', () => {
-    expect(
-      readMessageMeta(
-        JSON.stringify({
-          type: 'cards',
-          capabilityKey: 'character',
-          error: 'boom',
-        }),
-      ),
-    ).toEqual({
-      type: 'cards',
-      capabilityKey: 'character',
-      error: 'boom',
-      adopted: false,
-      adoptedIndices: [],
-    });
+  it('parses the known fields and structured payloads', () => {
+    const meta = readMessageMeta(
+      JSON.stringify({
+        type: 'cards',
+        capabilityKey: 'character',
+        error: 'boom',
+        items: [{ categoryName: '人物', title: '苏晚', contentMd: '正文' }],
+      }),
+    );
+    expect(meta.type).toBe('cards');
+    expect(meta.capabilityKey).toBe('character');
+    expect(meta.error).toBe('boom');
+    expect(meta.adopted).toBe(false);
+    expect(meta.adoptedIndices).toEqual([]);
+    expect(meta.items).toEqual([{ categoryName: '人物', title: '苏晚', contentMd: '正文' }]);
+    expect(meta.question).toBeNull();
+  });
+
+  it('parses a question payload', () => {
+    const meta = readMessageMeta(
+      JSON.stringify({
+        type: 'question',
+        question: { topic: '方向', question: '选哪个？', options: [{ label: 'A' }] },
+      }),
+    );
+    expect(meta.type).toBe('question');
+    expect(meta.question?.question).toBe('选哪个？');
+    expect(meta.question?.options).toEqual([{ label: 'A' }]);
   });
 
   it('defaults to text for an unknown or missing type', () => {
     expect(readMessageMeta(JSON.stringify({ type: 'bogus' })).type).toBe('text');
-    expect(readMessageMeta(JSON.stringify({ type: 'question' })).type).toBe('question');
   });
 
   it('falls back to empty fields for malformed or missing input', () => {
@@ -162,6 +87,9 @@ describe('readMessageMeta', () => {
       error: null,
       adopted: false,
       adoptedIndices: [],
+      items: [],
+      question: null,
+      reasoning: '',
     };
     expect(readMessageMeta(undefined)).toEqual(empty);
     expect(readMessageMeta('')).toEqual(empty);
@@ -223,16 +151,12 @@ describe('sanitizeCardMarkdown', () => {
     );
   });
 
-  it('sanitizes AI card bodies during parsing', () => {
-    const result = parseCardsPayload(
-      JSON.stringify({
-        items: [{ title: '林野', contentMd: '- 角色类型：□ 主角　□ 配角\n- 身份：医生' }],
-      }),
-    );
-    expect(result).toEqual({
-      ok: true,
-      cards: [{ categoryName: '', title: '林野', contentMd: '- 身份：医生' }],
-    });
+  it('sanitizes AI card bodies when normalizing tool output', () => {
+    expect(
+      toParsedCards([
+        { title: '林野', contentMd: '- 角色类型：□ 主角　□ 配角\n- 身份：医生' },
+      ]),
+    ).toEqual([{ categoryName: '', title: '林野', contentMd: '- 身份：医生' }]);
   });
 
   it('cuts a leaked generation guide block and drops html comments', () => {

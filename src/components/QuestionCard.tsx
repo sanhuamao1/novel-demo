@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import type { AnswerPayload, ReplyQuestion } from '../lib/reply';
+import type { AnswerPayload, ReplyQuestion } from '../lib/question';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
 type Props = {
@@ -349,3 +349,4 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
 });
+

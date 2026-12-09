@@ -2,7 +2,7 @@ import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getDb } from '../db/db';
 import { streamChat } from '../lib/sse';
 import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
-import { buildSystem, protocolForOutput } from './contextBuilder';
+import { buildSystem } from './contextBuilder';
 import { resolveProvider } from './provider';
 import { buildPolishMessages } from './polishMessages';
 
@@ -56,7 +56,6 @@ export function runPolish(args: PolishArgs): () => void {
         bookId: args.bookId,
         prompt: capability.prompt,
         refs: [],
-        protocol: protocolForOutput(capability.output),
       });
       if (cancelled) {
         return;

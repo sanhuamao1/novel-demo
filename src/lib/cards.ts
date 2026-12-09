@@ -1,13 +1,9 @@
 /**
- * Cards payload parsing for the AI `cards` reply type.
- *
- * The model returns a single JSON object `{ "items": [ ... ] }` (wrapped in
- * the unified reply protocol's `{ type: 'cards', items }`). Only that shape is
- * supported — a single card must also live inside `items`.
+ * Card shape for the AI `emit_cards` tool output: the model submits a list of
+ * cards as tool arguments, which `toParsedCards` normalizes into `ParsedCard`s.
  */
 
 import { GUIDE_FENCE } from './cardModule';
-import { extractJsonObjects, stripFence, tryParseJson } from './looseJson';
 
 export type ParsedCard = {
   /**
@@ -22,15 +18,7 @@ export type ParsedCard = {
   contentMd: string;
 };
 
-export type CardsParseResult =
-  | { ok: true; cards: ParsedCard[] }
-  | { ok: false; reason: 'empty' | 'invalid' };
-
 const UNTITLED = '未命名';
-
-function hasItems(obj: Record<string, unknown>): boolean {
-  return Array.isArray(obj.items);
-}
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -125,7 +113,7 @@ export function sanitizeCardMarkdown(md: string): string {
   return collapsed.join('\n');
 }
 
-function normalizeCard(entry: unknown): ParsedCard | null {
+export function normalizeCard(entry: unknown): ParsedCard | null {
   if (!entry || typeof entry !== 'object') {
     return null;
   }
@@ -152,39 +140,14 @@ function normalizeCard(entry: unknown): ParsedCard | null {
   return card;
 }
 
-/** Parse a model reply into cards. Only `{ items: [...] }` is accepted. */
-export function parseCardsPayload(raw: string): CardsParseResult {
-  const text = stripFence(raw ?? '');
-  if (!text) {
-    return { ok: false, reason: 'empty' };
-  }
-
-  let data = tryParseJson(text);
-  if (data === undefined || typeof data !== 'object') {
-    // Scan complete top-level objects; prefer the last one that has `items`
-    // (a model may emit a draft then a final reply, or a truncated tail).
-    let lastItems: unknown;
-    let lastObject: unknown;
-    for (const candidate of extractJsonObjects(text)) {
-      const parsed = tryParseJson(candidate);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        lastObject = parsed;
-        if (hasItems(parsed as Record<string, unknown>)) {
-          lastItems = parsed;
-        }
-      }
-    }
-    data = lastItems ?? lastObject;
-  }
-  if (!data || typeof data !== 'object') {
-    return { ok: false, reason: 'invalid' };
-  }
-
-  const items = (data as { items?: unknown }).items;
+/**
+ * Normalize a raw `items` array (as carried by the `emit_cards` tool arguments)
+ * into `ParsedCard`s, dropping entries that have neither a title nor a body.
+ */
+export function toParsedCards(items: unknown): ParsedCard[] {
   if (!Array.isArray(items)) {
-    return { ok: false, reason: 'invalid' };
+    return [];
   }
-
   const cards: ParsedCard[] = [];
   for (const entry of items) {
     const card = normalizeCard(entry);
@@ -192,5 +155,5 @@ export function parseCardsPayload(raw: string): CardsParseResult {
       cards.push(card);
     }
   }
-  return { ok: true, cards };
+  return cards;
 }
