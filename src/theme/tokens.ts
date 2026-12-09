@@ -13,6 +13,8 @@ export const colors = {
   warning: '#fbbf24',
   danger: '#f87171',
   onAccent: '#0f172a',
+  /** Dimmed backdrop behind modals / sheets. */
+  overlay: 'rgba(0,0,0,0.55)',
 } as const;
 
 export const spacing = {

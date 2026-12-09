@@ -30,7 +30,7 @@ describe('capability registry', () => {
     const text = buildCardInstruction('人物', 'character', false);
     expect(text).toContain('「人物」');
     expect(text).toContain('生成卡片');
-    expect(text).toContain('【生成指引】');
+    expect(text).toContain('内容深度控制');
     expect(buildCardInstruction('总纲', 'outline_overall', true)).toContain('生成文档');
   });
 
@@ -58,22 +58,27 @@ describe('capability registry', () => {
     expect(merged.model).toBe(base.model);
   });
 
-  it('wires the stage-1 skeleton semantics into the map_work prompt', () => {
+  it('wires the work skeleton into the stage-① capability', () => {
     const idea = getCapability('map_work');
-    expect(idea?.name).toBe('导向');
+    expect(idea?.name).toBe('导向·作品卡');
     expect(idea?.prompt).toContain('骨架模板');
-    expect(idea?.prompt).toContain('【生成指引】');
-    expect(idea?.prompt).toContain('【框架速览】');
-    expect(idea?.sources.map(source => ('key' in source ? source.key : source.kind))).toEqual([
-      'work',
-      'character',
-      'world',
-      'org',
-      'place',
+    expect(idea?.prompt).toContain('【标题规范】');
+    expect(idea?.prompt).toContain('【主驱动判断】');
+    expect(idea?.sources).toEqual([{ kind: 'template', key: 'work' }]);
+  });
+
+  it('wires the character skeleton plus work card into the stage-② capability', () => {
+    const cast = getCapability('map_character');
+    expect(cast?.output).toBe('auto');
+    expect(cast?.prompt).toContain('角色类型判断');
+    expect(cast?.prompt).toContain('主角 1–2 张');
+    expect(cast?.sources).toEqual([
+      { kind: 'template', key: 'character' },
+      { kind: 'cards', key: 'work' },
     ]);
   });
 
-  it('defines the 总纲 stage capability with work + all characters', () => {
+  it('keeps the 总纲 capability ready for the later stage', () => {
     const overall = getCapability('map_outline');
     expect(overall?.output).toBe('auto');
     expect(overall?.prompt).toContain('【对齐作品卡】');
@@ -82,6 +87,7 @@ describe('capability registry', () => {
       { kind: 'template', key: 'outline_overall' },
       { kind: 'cards', key: 'work' },
       { kind: 'cards', key: 'character' },
+      { kind: 'cards', key: 'world' },
     ]);
   });
 });

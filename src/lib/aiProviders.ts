@@ -90,16 +90,28 @@ export function serializeModels(models: string[]): string {
   return JSON.stringify(out);
 }
 
-/** The provider's primary model: first in the list, else the legacy `model`. */
-export function firstModel(config: {
-  model?: string;
-  models_json?: string | null;
-}): string {
+/** Selectable models for a provider; falls back to the legacy `model` field. */
+export function modelsOf(config: { model?: string; models_json?: string | null }): string[] {
   const models = parseModels(config.models_json);
   if (models.length > 0) {
-    return models[0];
+    return models;
   }
-  return config.model?.trim() ?? '';
+  const legacy = config.model?.trim();
+  return legacy ? [legacy] : [];
+}
+
+/** Display name for a provider config (custom name, else the preset's name). */
+export function providerNameOf(config: {
+  name?: string;
+  base_url: string;
+  extra_json?: string;
+}): string {
+  const custom = config.name?.trim();
+  if (custom) {
+    return custom;
+  }
+  const key = parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url);
+  return getProvider(key).name;
 }
 
 /** Match a saved/detected Base URL back to one of the locked presets. */

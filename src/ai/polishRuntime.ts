@@ -1,12 +1,9 @@
-import { listConfigs } from '../db/repos/aiConfigs';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
-import { getLastUsedModel } from '../db/repos/settings';
 import { getDb } from '../db/db';
 import { streamChat } from '../lib/sse';
-import { chooseModel } from '../lib/sceneModel';
 import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
 import { buildSystem, protocolForOutput } from './contextBuilder';
-import { applySceneModelOverrides } from './conversationStore';
+import { resolveProvider } from './provider';
 import { buildPolishMessages } from './polishMessages';
 
 export type PolishArgs = {
@@ -53,20 +50,7 @@ export function runPolish(args: PolishArgs): () => void {
         base,
         await getCapabilityOverride(db, base.key),
       );
-      const configs = await listConfigs(db);
-      const lastUsed = await getLastUsedModel(db);
-      const choice = chooseModel({
-        configs,
-        sceneModel: capability.model,
-        session: null,
-        lastUsed,
-      });
-      const config = choice.configId
-        ? configs.find(row => row.id === choice.configId) ?? null
-        : null;
-      if (!config || !choice.model) {
-        throw new Error('请先在设置 · AI 配置里添加模型');
-      }
+      const { requestConfig } = await resolveProvider(db, { sceneModel: capability.model });
 
       const system = await buildSystem(db, {
         bookId: args.bookId,
@@ -78,10 +62,6 @@ export function runPolish(args: PolishArgs): () => void {
         return;
       }
       const messages = buildPolishMessages(system, args.selection, args.direction);
-      const requestConfig = {
-        ...applySceneModelOverrides(config, capability.model ?? {}, choice.model),
-        model: choice.model,
-      };
 
       abortStream = streamChat({
         config: requestConfig,

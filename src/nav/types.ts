@@ -8,6 +8,10 @@ export type RootStackParamList = {
     index: number;
     mode: 'create' | 'stage';
     bookId?: string;
+    /** Conversation the draft belongs to; adopted cards are re-attached to it. */
+    sessionId?: string;
+    /** The draft targets an existing card (show a diff against it). */
+    update?: boolean;
   };
   // Debug/config screens reachable from the shelf (same components as Settings).
   AiConfigList: undefined;
@@ -35,11 +39,16 @@ export type TabParamList = {
 
 /** Shared params for the reusable card editor (lore + outline/event cards). */
 export type ItemEditParams = { itemId?: string; categoryId?: string; isNew?: boolean };
-export type ItemPreviewParams = { itemId: string; categoryId?: string };
+export type ItemPreviewParams = {
+  itemId: string;
+  categoryId?: string;
+  /** Show a settings gear (opened from the 设定「文档」aggregate tab). */
+  docSettings?: boolean;
+};
 
 export type ChaptersStackParamList = {
   ChapterList: undefined;
-  ChapterEditor: { chapterId: string };
+  ChapterEditor: { chapterId: string; view?: 'body' | 'outline' };
   VersionList: { chapterId: string };
   VersionDiff: { chapterId: string; versionId: string; againstVersionId?: string };
   ItemPreview: ItemPreviewParams;
@@ -57,7 +66,7 @@ export type LoreStackParamList = {
   CategoryList: { categoryId?: string } | undefined;
   ItemPreview: ItemPreviewParams;
   ItemEdit: ItemEditParams;
-  CategoryEdit: { categoryId?: string };
+  CategoryEdit: { categoryId?: string; mode?: 'card' | 'document' };
 };
 
 export type SettingsStackParamList = {

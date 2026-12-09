@@ -73,13 +73,6 @@ export function insertRef(text: string, sel: Sel, id: string, name: string): Res
   return { text: next, selection: { start: pos, end: pos } };
 }
 
-export function insertTemplateRef(text: string, sel: Sel, id: string, name: string): Result {
-  const token = makeTemplateRef(id, name);
-  const next = text.slice(0, sel.start) + token + text.slice(sel.end);
-  const pos = sel.start + token.length;
-  return { text: next, selection: { start: pos, end: pos } };
-}
-
 export function removeRef(text: string, start: number, end: number): string {
   return text.slice(0, start) + text.slice(end);
 }
@@ -165,14 +158,6 @@ export function maskRefs(md: string): { masked: string; map: RefToken[] } {
   });
   out += md.slice(last);
   return { masked: out, map };
-}
-
-export function resolveRefNames(md: string, itemNameById: Map<string, string>): string {
-  const re = refRe();
-  return md.replace(re, (match: string, rawKind: string, id: string) => {
-    const name = itemNameById.get(id);
-    return name === undefined ? match : makeAnyRef(kindOf(rawKind), id, name);
-  });
 }
 
 export function hasUnsupportedSyntax(md: string): UnsupportedSyntax | null {

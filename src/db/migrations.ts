@@ -267,9 +267,9 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
     );
   },
   // v11: replace `scenes` with code-defined capabilities + book-scoped
-  // `presets`, and unify identity to `id` (random) + `key` (stable). See
-  // docs/REFACTOR_CAPABILITIES.md. Dev-stage: rebuild the affected tables
-  // (business data is wiped by the PRESET_VERSION sync runner afterwards).
+  // `presets`, and unify identity to `id` (random) + `key` (stable).
+  // Dev-stage: rebuild the affected tables (business data is wiped by the
+  // PRESET_VERSION sync runner afterwards).
   async (db: DB) => {
     await db.execute('PRAGMA foreign_keys = OFF');
     await db.execute('DROP TABLE IF EXISTS ai_messages');
@@ -443,6 +443,15 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE lore_categories DROP COLUMN card_gen_capability');
     await db.execute('ALTER TABLE lore_categories DROP COLUMN card_gen_preset_id');
+  },
+  // v20: 章纲 stops being an outline card category and becomes a field on the
+  // chapter itself (`outline`). The old `revise` status is folded into `draft`
+  // (status is now pending / draft / done). A PRESET_VERSION bump wipes/re-seeds
+  // business data after this DDL runs, so the legacy `outline_chapter` category
+  // simply disappears on reseed.
+  async (db: DB) => {
+    await db.execute("ALTER TABLE chapters ADD COLUMN outline TEXT NOT NULL DEFAULT ''");
+    await db.execute("UPDATE chapters SET status = 'draft' WHERE status = 'revise'");
   },
 ];
 

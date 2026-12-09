@@ -3,9 +3,9 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BackButton } from '../../components/BackButton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
+import { AddButton, ScreenHeader } from '../../components/ScreenHeader';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import {
@@ -83,13 +83,7 @@ export function TemplateListScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.goBack()} />
-        <Text style={styles.title}>骨架模板</Text>
-        <Pressable onPress={handleCreate} hitSlop={10} style={styles.addButton}>
-          <Text style={styles.addButtonText}>＋</Text>
-        </Pressable>
-      </View>
+      <ScreenHeader title="骨架模板" right={<AddButton onPress={handleCreate} />} />
 
       {templates.length === 0 ? (
         <EmptyState title="还没有骨架模板" body="点击右上角 ＋ 新建。" />
@@ -122,32 +116,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
-  },
-  title: {
-    flex: 1,
-    color: colors.text,
-    fontSize: fontSize.xl,
-    fontWeight: '800',
-  },
-  addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  addButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-    lineHeight: 20,
   },
   list: {
     paddingHorizontal: spacing.lg,

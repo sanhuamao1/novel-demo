@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AppState,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -8,7 +7,6 @@ import {
   Text,
   TextInput,
   View,
-  type AppStateStatus,
   type TextInputInstance,
   type TextInputSelectionChangeEvent,
 } from 'react-native';
@@ -20,6 +18,7 @@ import { generateSummary } from '../../ai/summaryRuntime';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
 import { MenuIcon } from '../../components/MenuIcon';
+import { OutlineToggleIcon } from '../../components/EditorModeIcon';
 import { PromptDialog } from '../../components/PromptDialog';
 import { GeneratingIndicator } from '../../components/GeneratingIndicator';
 import { useToast } from '../../components/Toast';
@@ -28,6 +27,7 @@ import { touchBook } from '../../db/repos/books';
 import {
   getChapter,
   updateChapterContent,
+  updateChapterOutline,
   updateChapterStatus,
   updateChapterSummary,
   updateChapterTitle,
@@ -46,6 +46,7 @@ import {
 } from '../../lib/format';
 import { PARAGRAPH_INDENT, applyParagraphIndent, isBlankBody, normalizeParagraphIndent } from '../../lib/text';
 import { countWords } from '../../lib/wordcount';
+import { useAutosave } from '../../hooks/useAutosave';
 import type { ChaptersStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, spacing } from '../../theme/tokens';
@@ -65,6 +66,8 @@ export function ChapterEditorScreen() {
 
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
+  const [outlineText, setOutlineText] = useState('');
+  const [view, setView] = useState<'body' | 'outline'>(route.params.view ?? 'body');
   const [status, setStatus] = useState<ChapterStatus>('draft');
   const [wordCount, setWordCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -84,38 +87,41 @@ export function ChapterEditorScreen() {
   const editorRef = useRef<TextInputInstance>(null);
   const pendingCursorRef = useRef<number | null>(null);
   const textRef = useRef('');
+  const outlineRef = useRef('');
   /** Last non-empty selection, kept so tapping the AI bar after the input
    *  collapses the selection still has a target to act on. */
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const lastSavedRef = useRef('');
+  const lastSavedOutlineRef = useRef('');
   const titleRef = useRef('');
   const savedTitleRef = useRef('');
   const loadedRef = useRef(false);
   const firstFocusRef = useRef(true);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const persist = useCallback(async () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
     if (!loadedRef.current) {
       return;
     }
-    const value = textRef.current;
-    if (value === lastSavedRef.current) {
-      return;
-    }
-    // Don't persist an untouched indented blank (new chapter still empty).
-    if (isBlankBody(value) && isBlankBody(lastSavedRef.current)) {
-      return;
-    }
-    lastSavedRef.current = value;
     try {
       const db = await getDb();
-      await updateChapterContent(db, chapterId, value, countWords(value));
-      if (bookId) {
-        await touchBook(db, bookId);
+      const body = textRef.current;
+      const contentChanged =
+        body !== lastSavedRef.current &&
+        !(isBlankBody(body) && isBlankBody(lastSavedRef.current));
+      if (contentChanged) {
+        lastSavedRef.current = body;
+        await updateChapterContent(db, chapterId, body, countWords(body));
+        if (bookId) {
+          await touchBook(db, bookId);
+        }
+      }
+      const outline = outlineRef.current;
+      if (outline !== lastSavedOutlineRef.current) {
+        lastSavedOutlineRef.current = outline;
+        await updateChapterOutline(db, chapterId, outline);
+        if (bookId) {
+          await touchBook(db, bookId);
+        }
       }
     } catch (error) {
       console.log('[Moxia] save chapter failed', error);
@@ -142,6 +148,14 @@ export function ChapterEditorScreen() {
     }
   }, [chapterId, bookId]);
 
+  const autosave = useAutosave({
+    save: async () => {
+      await persistTitle();
+      await persist();
+    },
+    delay: AUTOSAVE_DELAY,
+  });
+
   const load = useCallback(async () => {
     const db = await getDb();
     const chapter = await getChapter(db, chapterId);
@@ -157,6 +171,10 @@ export function ChapterEditorScreen() {
     setSummaryOpen(false);
     titleRef.current = chapter.title;
     savedTitleRef.current = chapter.title;
+
+    outlineRef.current = chapter.outline;
+    lastSavedOutlineRef.current = chapter.outline;
+    setOutlineText(chapter.outline);
 
     // Blank chapters open already indented so the first line matches body
     // style. Existing content is normalized so the opening paragraph matches
@@ -193,22 +211,10 @@ export function ChapterEditorScreen() {
   useFocusEffect(
     useCallback(() => {
       return () => {
-        persistTitle();
-        persist();
+        autosave.flush().catch(() => {});
       };
-    }, [persistTitle, persist]),
+    }, [autosave.flush]),
   );
-
-  // Flush when the app goes to the background.
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (state !== 'active') {
-        persistTitle();
-        persist();
-      }
-    });
-    return () => subscription.remove();
-  }, [persistTitle, persist]);
 
   const handleSelectionChange = useCallback((event: TextInputSelectionChangeEvent) => {
     const { start, end } = event.nativeEvent.selection;
@@ -219,17 +225,17 @@ export function ChapterEditorScreen() {
     }
   }, []);
 
-  const scheduleAutosave = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-    timerRef.current = setTimeout(() => {
-      persist();
-    }, AUTOSAVE_DELAY);
-  }, [persist]);
+  const scheduleAutosave = autosave.schedule;
 
   const handleChangeText = useCallback(
     (value: string) => {
+      if (view === 'outline') {
+        outlineRef.current = value;
+        selectionRef.current = null;
+        setOutlineText(value);
+        scheduleAutosave();
+        return;
+      }
       const indented = applyParagraphIndent(textRef.current, value);
       const next = indented ? indented.text : value;
 
@@ -245,7 +251,7 @@ export function ChapterEditorScreen() {
       }
       scheduleAutosave();
     },
-    [scheduleAutosave],
+    [scheduleAutosave, view],
   );
 
   // Move the caret to just after the auto-inserted indent once the new value
@@ -264,23 +270,20 @@ export function ChapterEditorScreen() {
   }, [text]);
 
   const handleBack = useCallback(async () => {
-    await persistTitle();
-    await persist();
+    await autosave.flush();
     navigation.goBack();
-  }, [persistTitle, persist, navigation]);
+  }, [autosave.flush, navigation]);
 
   const openHistory = useCallback(async () => {
-    await persistTitle();
-    await persist();
+    await autosave.flush();
     navigation.navigate('VersionList', { chapterId });
-  }, [persistTitle, persist, navigation, chapterId]);
+  }, [autosave.flush, navigation, chapterId]);
 
   const handleSaveVersion = useCallback(
     async (note: string) => {
       setSavingVersion(false);
       try {
-        await persistTitle();
-        await persist();
+        await autosave.flush();
         const db = await getDb();
         await createFromChapter(db, chapterId, 'manual', note);
         toast.success('已存为版本');
@@ -289,13 +292,22 @@ export function ChapterEditorScreen() {
         toast.error('存为版本失败，请稍后重试。');
       }
     },
-    [persistTitle, persist, chapterId, toast],
+    [autosave.flush, chapterId, toast],
   );
 
-  const handleChangeTitle = useCallback((value: string) => {
-    titleRef.current = value;
-    setTitle(value);
-  }, []);
+  const handleChangeTitle = useCallback(
+    (value: string) => {
+      titleRef.current = value;
+      setTitle(value);
+      autosave.schedule();
+    },
+    [autosave.schedule],
+  );
+
+  const toggleView = useCallback(() => {
+    autosave.flush().catch(error => console.log('[Moxia] save before view switch failed', error));
+    setView(current => (current === 'body' ? 'outline' : 'body'));
+  }, [autosave.flush]);
 
   const handleAiAction = useCallback(
     (capabilityKey: string) => {
@@ -325,8 +337,7 @@ export function ChapterEditorScreen() {
         throw new Error('选区已失效');
       }
       // Snapshot the persisted body first so the adopted version is revertible.
-      await persistTitle();
-      await persist();
+      await autosave.flush();
 
       const current = textRef.current;
       let start = polish.start;
@@ -344,10 +355,7 @@ export function ChapterEditorScreen() {
       await createFromChapter(db, chapterId, 'ai_adopt');
 
       const next = current.slice(0, start) + replacement + current.slice(end);
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      autosave.cancel();
       textRef.current = next;
       lastSavedRef.current = next;
       selectionRef.current = null;
@@ -359,15 +367,14 @@ export function ChapterEditorScreen() {
       }
       setPolish(null);
     },
-    [polish, persistTitle, persist, chapterId, bookId],
+    [polish, autosave.flush, autosave.cancel, chapterId, bookId],
   );
 
   const handleGenerateSummary = useCallback(async () => {
     if (summaryGenerating) {
       return;
     }
-    await persistTitle();
-    await persist();
+    await autosave.flush();
     const content = textRef.current;
     if (!content.trim()) {
       toast.info('正文为空，无法生成摘要');
@@ -466,7 +473,31 @@ export function ChapterEditorScreen() {
           numberOfLines={1}
           autoCorrect={false}
         />
-        <Text style={styles.wordCount}>{formatWordCount(wordCount)} 字</Text>
+        {view === 'body' ? (
+          <Text style={styles.wordCount}>{formatWordCount(wordCount)} 字</Text>
+        ) : null}
+        <Pressable
+          onPress={toggleView}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={view === 'body' ? '切换到章纲' : '切换到正文'}
+          style={({ pressed }) => [
+            styles.statusButton,
+            view === 'outline' && styles.viewToggleActive,
+            pressed && styles.statusButtonPressed,
+          ]}>
+          <OutlineToggleIcon
+            color={view === 'outline' ? colors.onAccent : colors.text}
+            size={14}
+          />
+          <Text
+            style={[
+              styles.statusButtonText,
+              view === 'outline' && styles.viewToggleTextActive,
+            ]}>
+            {view === 'outline' ? '章纲' : '正文'}
+          </Text>
+        </Pressable>
         <Pressable
           onPress={cycleStatus}
           hitSlop={8}
@@ -529,11 +560,11 @@ export function ChapterEditorScreen() {
       <TextInput
         ref={editorRef}
         style={styles.editor}
-        value={text}
+        value={view === 'outline' ? outlineText : text}
         onChangeText={handleChangeText}
         onSelectionChange={handleSelectionChange}
         onBlur={persist}
-        placeholder="开始写作…"
+        placeholder={view === 'outline' ? '写下本章章纲…' : '开始写作…'}
         placeholderTextColor={colors.textMuted}
         selectionColor={colors.accent}
         multiline
@@ -609,6 +640,12 @@ const styles = StyleSheet.create({
   },
   statusButtonPressed: {
     opacity: 0.7,
+  },
+  viewToggleActive: {
+    backgroundColor: colors.accent,
+  },
+  viewToggleTextActive: {
+    color: colors.onAccent,
   },
   statusDot: {
     width: 6,

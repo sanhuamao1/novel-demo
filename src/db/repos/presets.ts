@@ -1,6 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
+import { nextSort, now, queryAll, queryOne, run, updateById } from '../sql';
 import type { PresetRow } from '../types';
 
 export async function listPresets(db: DB, bookId: string): Promise<PresetRow[]> {
@@ -89,32 +89,8 @@ export type PresetPatch = Partial<{
   model_json: string;
 }>;
 
-const PATCH_COLUMNS: Record<keyof PresetPatch, string> = {
-  name: 'name',
-  icon: 'icon',
-  capability_key: 'capability_key',
-  instruction: 'instruction',
-  attachments_json: 'attachments_json',
-  model_json: 'model_json',
-};
-
 export async function updatePreset(db: DB, id: string, patch: PresetPatch): Promise<void> {
-  const sets: string[] = [];
-  const params: Scalar[] = [];
-  for (const key of Object.keys(patch) as (keyof PresetPatch)[]) {
-    const value = patch[key];
-    if (value === undefined) {
-      continue;
-    }
-    sets.push(`${PATCH_COLUMNS[key]} = ?`);
-    params.push(value);
-  }
-  if (sets.length === 0) {
-    return;
-  }
-  sets.push('updated_at = ?');
-  params.push(now(), id);
-  await run(db, `UPDATE presets SET ${sets.join(', ')} WHERE id = ?`, params);
+  await updateById(db, 'presets', id, patch);
 }
 
 export async function deletePreset(db: DB, id: string): Promise<void> {

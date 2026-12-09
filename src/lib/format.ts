@@ -8,19 +8,19 @@ export const BOOK_STATUS_LABEL: Record<BookStatus, string> = {
 };
 
 export const CHAPTER_STATUS_LABEL: Record<ChapterStatus, string> = {
+  pending: '待写',
   draft: '草稿',
   done: '完成',
-  revise: '待改',
 };
 
 export const CHAPTER_STATUS_COLOR: Record<ChapterStatus, string> = {
+  pending: colors.warning,
   draft: colors.textMuted,
   done: colors.success,
-  revise: colors.warning,
 };
 
 export const BOOK_STATUS_OPTIONS: BookStatus[] = ['writing', 'done', 'archived'];
-export const CHAPTER_STATUS_OPTIONS: ChapterStatus[] = ['draft', 'done', 'revise'];
+export const CHAPTER_STATUS_OPTIONS: ChapterStatus[] = ['pending', 'draft', 'done'];
 
 /** Compact word count: 999 / 3,204 / 12.4万. */
 export function formatWordCount(n: number): string {

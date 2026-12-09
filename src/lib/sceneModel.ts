@@ -1,3 +1,5 @@
+import { modelsOf } from './aiProviders';
+
 export type SceneReasoningEffort = 'low' | 'high' | 'max';
 
 /** The `scenes.scene_model_json` envelope: overrides the provider defaults. */
@@ -105,27 +107,6 @@ export type ModelSessionLite = {
 };
 
 export type ModelChoice = { configId: string | null; model: string };
-
-function modelsOf(config: ModelConfigLite): string[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(config.models_json);
-  } catch {
-    parsed = null;
-  }
-  const out: string[] = [];
-  if (Array.isArray(parsed)) {
-    for (const entry of parsed) {
-      if (typeof entry === 'string' && entry.trim() && !out.includes(entry.trim())) {
-        out.push(entry.trim());
-      }
-    }
-  }
-  if (out.length === 0 && config.model?.trim()) {
-    out.push(config.model.trim());
-  }
-  return out;
-}
 
 /**
  * Pure model resolver shared by the runtime and the AI Tab chip:

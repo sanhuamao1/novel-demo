@@ -5,6 +5,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import {
   CONTEXT_MAX_CHARS,
+  mergeContentRefs,
   parseContentRefs,
   refKey,
   resolveContentRefs,
@@ -53,6 +54,25 @@ describe('ContentRef parse / serialize', () => {
       ]),
     ).toBe('[{"kind":"card","id":"c1"}]');
     expect(serializeContentRefs([])).toBe('[]');
+  });
+
+  it('merges ref lists in order, dropping duplicates across lists', () => {
+    expect(
+      mergeContentRefs(
+        [
+          { kind: 'template', id: 't1' },
+          { kind: 'card', id: 'c1' },
+        ],
+        [
+          { kind: 'card', id: 'c1' },
+          { kind: 'card', id: 'c2' },
+        ],
+      ),
+    ).toEqual([
+      { kind: 'template', id: 't1' },
+      { kind: 'card', id: 'c1' },
+      { kind: 'card', id: 'c2' },
+    ]);
   });
 
   it('builds stable keys', () => {

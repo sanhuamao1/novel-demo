@@ -7,8 +7,9 @@ import {
   REASONING_EFFORTS,
   getProvider,
   inferProviderByBaseUrl,
+  modelsOf,
   parseExtra,
-  parseModels,
+  providerNameOf,
   type ReasoningEffort,
 } from '../lib/aiProviders';
 import type { SceneModelJson } from '../lib/sceneModel';
@@ -22,20 +23,6 @@ type Props = {
 
 const DEFAULT_TEMPERATURE = 0.8;
 const DEFAULT_TOP_P = 0.9;
-
-function providerNameOf(config: AiConfigRow): string {
-  return (
-    config.name.trim() ||
-    getProvider(
-      parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url),
-    ).name
-  );
-}
-
-function modelsOf(config: AiConfigRow): string[] {
-  const models = parseModels(config.models_json);
-  return models.length > 0 ? models : config.model ? [config.model] : [];
-}
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;

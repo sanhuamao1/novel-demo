@@ -17,7 +17,6 @@ export const CATEGORY = {
   world: 'world',
   outline_overall: 'outline_overall',
   outline_volume: 'outline_volume',
-  outline_chapter: 'outline_chapter',
   event: 'event',
   narrative_goal: 'narrative_goal',
   narrative_relation: 'narrative_relation',
@@ -33,6 +32,7 @@ export const CAPABILITY = {
   summary: 'summary',
   card: 'card',
   map_work: 'map_work',
+  map_character: 'map_character',
   map_outline: 'map_outline',
 } as const;
 

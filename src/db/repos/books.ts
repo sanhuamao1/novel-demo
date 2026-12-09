@@ -3,12 +3,6 @@ import { makeId } from '../../lib/id';
 import { nextSort, now, queryAll, queryOne, run } from '../sql';
 import type { BookRow, BookStatus, BookWithStats } from '../types';
 
-const STATUS_VALUES: BookStatus[] = ['writing', 'done', 'archived'];
-
-export function isBookStatus(value: string): value is BookStatus {
-  return (STATUS_VALUES as string[]).includes(value);
-}
-
 export async function listBooks(db: DB): Promise<BookWithStats[]> {
   return queryAll<BookWithStats>(
     db,

@@ -14,6 +14,9 @@ function resolveRefs(md: string): string {
 export function stripMarkdown(md: string): string {
   let text = resolveRefs(md);
 
+  // Drop the internal ```guide block entirely (fence + body).
+  text = text.replace(/```guide\b[\s\S]*?(?:```|$)/g, '');
+
   // Drop fenced code block fences but keep inner text.
   text = text.replace(/```[^\n]*\n?/g, '');
 

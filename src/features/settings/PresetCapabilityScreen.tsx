@@ -3,9 +3,9 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BackButton } from '../../components/BackButton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
+import { AddButton, ScreenHeader } from '../../components/ScreenHeader';
 import { getDb } from '../../db/db';
 import { getCapabilityOverrides } from '../../db/repos/capabilityOverrides';
 import { deletePreset, listPresets } from '../../db/repos/presets';
@@ -101,20 +101,14 @@ export function PresetCapabilityScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.goBack()} />
-        <Text style={styles.title}>预设与能力</Text>
-        {tab === 'presets' ? (
-          <Pressable
-            onPress={() => navigation.navigate('PresetEdit', {})}
-            hitSlop={10}
-            style={styles.addButton}>
-            <Text style={styles.addButtonText}>＋</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.addPlaceholder} />
-        )}
-      </View>
+      <ScreenHeader
+        title="预设与能力"
+        right={
+          tab === 'presets' ? (
+            <AddButton onPress={() => navigation.navigate('PresetEdit', {})} />
+          ) : undefined
+        }
+      />
 
       <View style={styles.tabRow}>
         {TABS.map(item => {
@@ -180,36 +174,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
-  },
-  title: {
-    flex: 1,
-    color: colors.text,
-    fontSize: fontSize.xl,
-    fontWeight: '800',
-  },
-  addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  addButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-    lineHeight: 20,
-  },
-  addPlaceholder: {
-    width: 34,
-    height: 34,
   },
   tabRow: {
     flexDirection: 'row',

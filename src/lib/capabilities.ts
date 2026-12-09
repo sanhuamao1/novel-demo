@@ -1,9 +1,12 @@
 import { POLISH_PROMPT, SUMMARY_PROMPT, getCardModule } from '../db/prompts';
-import { STAGE1_WORK_PROMPT, STAGE2_WORK_PROMPT } from './stagePrompts';
+import {
+  STAGE1_WORK_PROMPT,
+  STAGE2_CHARACTER_PROMPT,
+  STAGE5_OUTLINE_PROMPT,
+} from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
 import { CAPABILITY, CATEGORY, OUTPUT } from './keys';
-import { parseSceneModel, type SceneModelJson } from './sceneModel';
-
+import type { SceneModelJson } from './sceneModel';
 /**
  * Built-in capabilities are code constants (never editable rows). A capability
  * defines how to generate (prompt), what it may output (output), its default
@@ -78,28 +81,34 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     key: CAPABILITY.map_work,
-    name: '导向',
+    name: '导向·作品卡',
     icon: 'idea',
     prompt: STAGE1_WORK_PROMPT,
     output: OUTPUT.auto,
+    sources: [{ kind: 'template', key: CATEGORY.work }],
+  },
+  {
+    key: CAPABILITY.map_character,
+    name: '导向·核心人物',
+    icon: 'users',
+    prompt: STAGE2_CHARACTER_PROMPT,
+    output: OUTPUT.auto,
     sources: [
-      { kind: 'template', key: CATEGORY.work },
       { kind: 'template', key: CATEGORY.character },
-      { kind: 'template', key: CATEGORY.world },
-      { kind: 'template', key: CATEGORY.org },
-      { kind: 'template', key: CATEGORY.place },
+      { kind: 'cards', key: CATEGORY.work },
     ],
   },
   {
     key: CAPABILITY.map_outline,
     name: '总纲生成',
     icon: 'list',
-    prompt: STAGE2_WORK_PROMPT,
+    prompt: STAGE5_OUTLINE_PROMPT,
     output: OUTPUT.auto,
     sources: [
       { kind: 'template', key: CATEGORY.outline_overall },
       { kind: 'cards', key: CATEGORY.work },
       { kind: 'cards', key: CATEGORY.character },
+      { kind: 'cards', key: CATEGORY.world },
     ],
   },
   {
@@ -160,14 +169,4 @@ export function applyCapabilityOverride(
       : capability.prompt;
   const model = override.model ? override.model : capability.model;
   return { ...capability, prompt, model };
-}
-
-/** Output-protocol block text for a capability's output type (see `protocolForOutput`). */
-export function outputProtocolOf(output: CapabilityOutput): CapabilityOutput {
-  return output;
-}
-
-/** Safe-cast a raw `scene_model_json`-style object to `SceneModelJson`. */
-export function normalizeModelOverride(raw: unknown): SceneModelJson {
-  return parseSceneModel(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {}));
 }

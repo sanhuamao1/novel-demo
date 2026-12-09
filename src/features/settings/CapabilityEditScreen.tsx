@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,6 +13,7 @@ import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
+import { ChoiceDialog } from '../../components/ChoiceDialog';
 import { ModelOverrideEditor } from '../../components/ModelOverrideEditor';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SaveIcon } from '../../components/SaveIcon';
@@ -27,11 +28,16 @@ import {
 import type { AiConfigRow } from '../../db/types';
 import { getCapability } from '../../lib/capabilities';
 import { isEmptySceneModel, type SceneModelJson } from '../../lib/sceneModel';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'CapabilityEdit'>;
 type Route = RouteProp<SettingsStackParamList, 'CapabilityEdit'>;
+
+function snapshot(prompt: string, model: SceneModelJson): string {
+  return JSON.stringify([prompt, model]);
+}
 
 export function CapabilityEditScreen() {
   const navigation = useNavigation<Nav>();
@@ -49,6 +55,7 @@ export function CapabilityEditScreen() {
   const [prompt, setPrompt] = useState('');
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [model, setModel] = useState<SceneModelJson>({});
+  const savedRef = useRef('');
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -56,8 +63,11 @@ export function CapabilityEditScreen() {
       getCapabilityOverride(db, capabilityKey),
       listConfigs(db),
     ]);
-    setPrompt(override?.prompt ?? defaultPrompt);
-    setModel(override?.model ?? capability?.model ?? {});
+    const nextPrompt = override?.prompt ?? defaultPrompt;
+    const nextModel = override?.model ?? capability?.model ?? {};
+    setPrompt(nextPrompt);
+    setModel(nextModel);
+    savedRef.current = snapshot(nextPrompt, nextModel);
     setConfigs(configRows);
     setLoading(false);
   }, [capabilityKey, defaultPrompt, capability?.model]);
@@ -69,27 +79,43 @@ export function CapabilityEditScreen() {
     });
   }, [load]);
 
+  const isDirty = useCallback(
+    () => !loading && snapshot(prompt, model) !== savedRef.current,
+    [loading, prompt, model],
+  );
+
+  const persist = useCallback(async () => {
+    const db = await getDb();
+    const promptChanged = !!prompt.trim() && prompt.trim() !== defaultPrompt.trim();
+    const modelChanged =
+      !isEmptySceneModel(model) &&
+      JSON.stringify(model) !== JSON.stringify(capability?.model ?? {});
+    // Both equal to the built-in defaults → no override needed.
+    if (!promptChanged && !modelChanged) {
+      await clearCapabilityOverride(db, capabilityKey);
+    } else {
+      await setCapabilityOverride(db, capabilityKey, {
+        ...(promptChanged ? { prompt } : {}),
+        ...(modelChanged ? { model } : {}),
+      });
+    }
+    savedRef.current = snapshot(prompt, model);
+  }, [capabilityKey, prompt, defaultPrompt, model, capability?.model]);
+
+  const guard = useUnsavedChangesGuard({
+    isDirty,
+    save: persist,
+    onSaveError: () => toast.error('保存失败，请稍后重试。'),
+  });
+
   const handleSave = useCallback(async () => {
     if (saving) {
       return;
     }
     setSaving(true);
     try {
-      const db = await getDb();
-      const promptChanged =
-        !!prompt.trim() && prompt.trim() !== defaultPrompt.trim();
-      const modelChanged =
-        !isEmptySceneModel(model) &&
-        JSON.stringify(model) !== JSON.stringify(capability?.model ?? {});
-      // Both equal to the built-in defaults → no override needed.
-      if (!promptChanged && !modelChanged) {
-        await clearCapabilityOverride(db, capabilityKey);
-      } else {
-        await setCapabilityOverride(db, capabilityKey, {
-          ...(promptChanged ? { prompt } : {}),
-          ...(modelChanged ? { model } : {}),
-        });
-      }
+      await persist();
+      guard.allowLeave();
       navigation.goBack();
     } catch (error) {
       console.log('[Moxia] save capability override failed', error);
@@ -97,13 +123,15 @@ export function CapabilityEditScreen() {
     } finally {
       setSaving(false);
     }
-  }, [saving, capabilityKey, prompt, defaultPrompt, model, capability?.model, navigation, toast]);
+  }, [saving, persist, guard, navigation, toast]);
 
   const handleReset = useCallback(async () => {
     const db = await getDb();
     await clearCapabilityOverride(db, capabilityKey);
+    const nextModel = capability?.model ?? {};
     setPrompt(defaultPrompt);
-    setModel(capability?.model ?? {});
+    setModel(nextModel);
+    savedRef.current = snapshot(defaultPrompt, nextModel);
     toast.success('已恢复默认');
   }, [capabilityKey, defaultPrompt, capability?.model, toast]);
 
@@ -158,6 +186,34 @@ export function CapabilityEditScreen() {
 
         <View style={styles.bottomSpace} />
       </ScrollView>
+
+      <ChoiceDialog
+        visible={guard.pendingLeave}
+        title="尚未保存"
+        message="当前能力设置有未保存的更改。"
+        onCancel={guard.cancelLeave}
+        actions={[
+          { label: '取消', onPress: guard.cancelLeave },
+          {
+            label: '直接返回',
+            variant: 'danger',
+            onPress: () => {
+              guard.leave(false).catch(error =>
+                console.log('[Moxia] leave capability failed', error),
+              );
+            },
+          },
+          {
+            label: '保存并返回',
+            variant: 'primary',
+            onPress: () => {
+              guard.leave(true).catch(error =>
+                console.log('[Moxia] leave capability failed', error),
+              );
+            },
+          },
+        ]}
+      />
     </View>
   );
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomSheet } from './BottomSheet';
 import { getDb } from '../db/db';
 import {
   listContentRefCandidates,
@@ -21,12 +20,13 @@ import {
 } from '../lib/contentRefs';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
-type TabKey = 'lore' | 'template' | 'outline' | 'chapter';
+type TabKey = 'lore' | 'template' | 'outline' | 'narrative' | 'chapter';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'lore', label: '设定' },
   { key: 'template', label: '模板' },
   { key: 'outline', label: '大纲' },
+  { key: 'narrative', label: '叙事' },
   { key: 'chapter', label: '章节' },
 ];
 
@@ -46,15 +46,15 @@ type Group = { key: string; title: string | null; items: Item[] };
 const DOCS_GROUP_KEY = '__docs__';
 
 /**
- * Association picker: a left tab rail (设定 / 模板 / 大纲 / 章节) with a two-column
- * grid on the right. 设定 and 大纲 are grouped by category (small title above each
- * group); cards themselves don't repeat their category. Exception: single-document
- * cards (作品 / 世界观 …) are folded into one「文档」group, and each of those cards
- * carries a small tag with its owning category name. 模板 and 章节 are flat.
+ * Association picker: a left tab rail (设定 / 模板 / 大纲 / 叙事 / 章节) with a
+ * two-column grid on the right. 设定, 大纲 and 叙事 are grouped by category (small
+ * title above each group); cards themselves don't repeat their category. Exception:
+ * single-document cards (作品 / 世界观 …) are folded into one「文档」group on the
+ * 设定 tab, and each of those cards carries a small tag with its owning category
+ * name. 模板 and 章节 are flat.
  * "本章" is a runtime ref and is not listed here.
  */
 export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: Props) {
-  const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   // Fixed panel height so switching tabs never resizes the sheet.
   const listHeight = Math.min(Math.round(height * 0.5), 420);
@@ -102,7 +102,7 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
   }, [selected, onChange, onClose]);
 
   const groups: Group[] = useMemo(() => {
-    if (tab === 'lore' || tab === 'outline') {
+    if (tab === 'lore' || tab === 'outline' || tab === 'narrative') {
       // SQL orders cards by category then card, so first-seen order is the
       // category order; each category becomes a group with a small title.
       // Single-document categories (作品 / 世界观 …) merge into one「文档」group
@@ -182,6 +182,7 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
     return {
       lore: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'lore'),
       outline: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'outline'),
+      narrative: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'narrative'),
       template: count(ref => ref.kind === 'template'),
       chapter: count(ref => ref.kind === 'chapter' && ref.id !== 'current'),
     } as Record<TabKey, number>;
@@ -190,13 +191,8 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
   const isEmpty = groups.every(group => group.items.length === 0);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}
-          onPress={() => {}}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
+    <BottomSheet visible={visible} onClose={onClose} handle style={styles.sheet}>
+      <View style={styles.header}>
             <Text style={styles.title}>关联内容</Text>
             <View style={styles.headerRight}>
               <Text style={styles.count}>已选 {selected.length}</Text>
@@ -283,33 +279,13 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
               </ScrollView>
             </View>
           )}
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
   sheet: {
     maxHeight: '82%',
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceAlt,
-    marginBottom: spacing.sm,
   },
   header: {
     flexDirection: 'row',

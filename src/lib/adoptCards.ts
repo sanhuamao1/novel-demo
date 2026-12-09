@@ -5,9 +5,11 @@ import {
   getDocumentItem,
   getItem,
   listByCategory,
-  saveItem,
+  saveItemIn,
 } from '../db/repos/items';
+import { PRESET_CATEGORIES } from '../db/presets';
 import type { ParsedCard } from './cards';
+import { DEFAULT_CATEGORY_ICONS, iconFor } from './categoryIcon';
 
 /** Minimal category shape needed to resolve a card's destination. */
 export type CategoryLite = {
@@ -32,10 +34,18 @@ export type AdoptItem = {
   id?: string;
 };
 
+export type AdoptedCard = {
+  id: string;
+  categoryId: string;
+  title: string;
+};
+
 export type AdoptResult = {
   created: number;
   overwritten: number;
   skipped: number;
+  /** Cards actually written by this call (used to attach them to the session). */
+  items: AdoptedCard[];
 };
 
 function normalize(value: string): string {
@@ -63,6 +73,48 @@ export function resolveCardCategory(
     }
   }
   return null;
+}
+
+/**
+ * Resolve how a draft card should be presented/adopted: its destination
+ * category and whether it targets an existing card (id was shown to the model
+ * and its real category matches the draft's category).
+ */
+export function resolveCardDraft(
+  card: ParsedCard,
+  categories: CategoryLite[],
+  allowedCardIds?: Set<string>,
+  cardCategoryIdById?: Map<string, string>,
+): { categoryId: string | null; isUpdate: boolean } {
+  const categoryId = resolveCardCategory(card, categories);
+  const isUpdate =
+    !!card.id &&
+    !!categoryId &&
+    !!allowedCardIds?.has(card.id) &&
+    cardCategoryIdById?.get(card.id) === categoryId;
+  return { categoryId, isUpdate };
+}
+
+/**
+ * Resolve the icon key for a card preview row. Matches the live category by name
+ * first (so per-book renames/icon overrides win); when no live category matches
+ * — e.g. the global 起书 page has no book/categories yet — falls back to the
+ * preset category of the same display name, then to the generic `file` icon.
+ */
+export function resolveCardIcon(
+  card: Pick<ParsedCard, 'categoryName'>,
+  categories: CategoryLite[],
+): string {
+  const categoryId = resolveCardCategory(card, categories);
+  if (categoryId) {
+    const category = categories.find(item => item.id === categoryId);
+    if (category) {
+      return iconFor(category);
+    }
+  }
+  const name = normalize(card.categoryName ?? '');
+  const preset = PRESET_CATEGORIES.find(item => normalize(item.name) === name);
+  return preset ? DEFAULT_CATEGORY_ICONS[preset.key] ?? 'file' : 'file';
 }
 
 /** `标题 副本`, `标题 副本 2`, … until the title is free inside the category. */
@@ -93,7 +145,7 @@ export async function adoptCards(
   db: DB,
   input: { bookId: string; items: AdoptItem[] },
 ): Promise<AdoptResult> {
-  const result: AdoptResult = { created: 0, overwritten: 0, skipped: 0 };
+  const result: AdoptResult = { created: 0, overwritten: 0, skipped: 0, items: [] };
   if (input.items.length === 0) {
     return result;
   }
@@ -101,85 +153,104 @@ export async function adoptCards(
   const categories = await listCategories(db, input.bookId);
   const categoryById = new Map(categories.map(category => [category.id, category]));
 
-  for (const item of input.items) {
-    const category = categoryById.get(item.categoryId);
-    const title = item.title.trim() || '未命名';
-    const contentMd = item.contentMd.trim();
+  // All-or-nothing: a mid-list failure leaves no half-adopted cards behind.
+  await db.transaction(async tx => {
+    for (const item of input.items) {
+      const category = categoryById.get(item.categoryId);
+      const title = item.title.trim() || '未命名';
+      const contentMd = item.contentMd.trim();
 
-    if (!contentMd) {
-      result.skipped += 1;
-      continue;
-    }
-
-    // Update an existing card in place when a validated id is supplied.
-    if (item.id) {
-      const existing = await getItem(db, item.id);
-      if (existing && existing.book_id === input.bookId) {
-        await saveItem(db, { id: item.id, title, contentMd });
-        result.overwritten += 1;
+      if (!contentMd) {
+        result.skipped += 1;
         continue;
       }
-      // Unknown / foreign id: fall through and treat as a new card.
-    }
 
-    if (!category) {
-      result.skipped += 1;
-      continue;
-    }
+      // Update an existing card in place only when the id belongs to the same
+      // category as the draft; a cross-category id falls through to create.
+      if (item.id) {
+        const existing = await getItem(tx, item.id);
+        if (
+          existing &&
+          existing.book_id === input.bookId &&
+          category &&
+          existing.category_id === category.id
+        ) {
+          await saveItemIn(tx, { id: item.id, title, contentMd });
+          result.overwritten += 1;
+          result.items.push({ id: item.id, categoryId: category.id, title });
+          continue;
+        }
+        // Unknown / foreign / cross-category id: treat as a new card.
+      }
 
-    if (category.view === 'document') {
-      const existing = await getDocumentItem(db, category.id);
-      if (existing) {
-        await saveItem(db, { id: existing.id, title, contentMd });
-        result.overwritten += 1;
-      } else {
-        await createItem(db, {
+      if (!category) {
+        result.skipped += 1;
+        continue;
+      }
+
+      if (category.view === 'document') {
+        const existing = await getDocumentItem(tx, category.id);
+        if (existing) {
+          await saveItemIn(tx, { id: existing.id, title, contentMd });
+          result.overwritten += 1;
+          result.items.push({ id: existing.id, categoryId: category.id, title });
+        } else {
+          const created = await createItem(tx, {
+            bookId: category.book_id ?? input.bookId,
+            categoryId: category.id,
+            title,
+            content: contentMd,
+          });
+          result.created += 1;
+          result.items.push({ id: created.id, categoryId: category.id, title: created.title });
+        }
+        continue;
+      }
+
+      const rows = await listByCategory(tx, category.id);
+      const existingTitles = titleSet(rows);
+      const duplicate = rows.find(row => row.title.trim() === title) ?? null;
+
+      if (!duplicate) {
+        const finalTitle = nextCopyTitle(title, existingTitles);
+        const created = await createItem(tx, {
           bookId: category.book_id ?? input.bookId,
           categoryId: category.id,
-          title,
+          title: finalTitle,
           content: contentMd,
         });
         result.created += 1;
+        result.items.push({
+          id: created.id,
+          categoryId: category.id,
+          title: created.title,
+        });
+        continue;
       }
-      continue;
-    }
 
-    const rows = await listByCategory(db, category.id);
-    const existingTitles = titleSet(rows);
-    const duplicate = rows.find(row => row.title.trim() === title) ?? null;
+      if (item.policy === 'skip') {
+        result.skipped += 1;
+        continue;
+      }
 
-    if (!duplicate) {
+      if (item.policy === 'overwrite') {
+        await saveItemIn(tx, { id: duplicate.id, title, contentMd });
+        result.overwritten += 1;
+        result.items.push({ id: duplicate.id, categoryId: category.id, title });
+        continue;
+      }
+
       const finalTitle = nextCopyTitle(title, existingTitles);
-      await createItem(db, {
+      const created = await createItem(tx, {
         bookId: category.book_id ?? input.bookId,
         categoryId: category.id,
         title: finalTitle,
         content: contentMd,
       });
       result.created += 1;
-      continue;
+      result.items.push({ id: created.id, categoryId: category.id, title: created.title });
     }
-
-    if (item.policy === 'skip') {
-      result.skipped += 1;
-      continue;
-    }
-
-    if (item.policy === 'overwrite') {
-      await saveItem(db, { id: duplicate.id, title, contentMd });
-      result.overwritten += 1;
-      continue;
-    }
-
-    const finalTitle = nextCopyTitle(title, existingTitles);
-    await createItem(db, {
-      bookId: category.book_id ?? input.bookId,
-      categoryId: category.id,
-      title: finalTitle,
-      content: contentMd,
-    });
-    result.created += 1;
-  }
+  });
 
   return result;
 }

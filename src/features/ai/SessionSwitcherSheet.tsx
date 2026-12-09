@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,7 +10,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomSheet } from '../../components/BottomSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PinIcon } from '../../components/PinIcon';
 import { Popover, type PopoverItem } from '../../components/Popover';
@@ -80,7 +79,6 @@ export function SessionSwitcherSheet({
   onActiveDeleted,
   onClose,
 }: Props) {
-  const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [sessions, setSessions] = useState<AiSessionRow[]>([]);
   const [query, setQuery] = useState('');
@@ -256,19 +254,13 @@ export function SessionSwitcherSheet({
 
   return (
     <>
-      <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-        <Pressable style={styles.backdrop} onPress={onClose}>
-          <Pressable
-            style={[
-              styles.sheet,
-              {
-                paddingBottom: insets.bottom + spacing.md,
-                marginBottom: keyboardHeight,
-              },
-            ]}
-            onPress={() => {}}>
-            <View style={styles.handle} />
-            <View style={styles.headerRow}>
+      <BottomSheet
+        visible={visible}
+        onClose={onClose}
+        handle
+        bottomOffset={keyboardHeight}
+        style={styles.sheet}>
+        <View style={styles.headerRow}>
               <Text style={styles.sheetTitle}>{scope === 'global' ? '导向历史' : '会话'}</Text>
               <SearchInput
                 value={query}
@@ -299,9 +291,7 @@ export function SessionSwitcherSheet({
                 contentContainerStyle={styles.list}
               />
             )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </BottomSheet>
 
       <Popover
         visible={menuAnchor !== null && menuSession !== null}
@@ -342,26 +332,8 @@ export function SessionSwitcherSheet({
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
   sheet: {
     maxHeight: '78%',
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceAlt,
-    marginBottom: spacing.sm,
   },
   headerRow: {
     flexDirection: 'row',

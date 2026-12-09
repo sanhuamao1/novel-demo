@@ -6,7 +6,8 @@
  * supported — a single card must also live inside `items`.
  */
 
-import { CARD_GUIDE_SENTINEL } from './cardModule';
+import { GUIDE_FENCE } from './cardModule';
+import { extractJsonObjects, stripFence, tryParseJson } from './looseJson';
 
 export type ParsedCard = {
   /**
@@ -26,63 +27,6 @@ export type CardsParseResult =
   | { ok: false; reason: 'empty' | 'invalid' };
 
 const UNTITLED = '未命名';
-
-function stripFence(raw: string): string {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```[a-zA-Z]*\s*\r?\n([\s\S]*?)\r?\n?```$/);
-  return fenced ? fenced[1].trim() : trimmed;
-}
-
-function tryParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Extract every complete top-level `{...}` object, aware of JSON strings and
- * escapes. A truncated object (never closed) is dropped so a half-streamed
- * second object can't swallow the first.
- */
-function extractJsonObjects(text: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let start = -1;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-    } else if (ch === '{') {
-      if (depth === 0) {
-        start = i;
-      }
-      depth += 1;
-    } else if (ch === '}') {
-      if (depth > 0) {
-        depth -= 1;
-        if (depth === 0 && start !== -1) {
-          out.push(text.slice(start, i + 1));
-          start = -1;
-        }
-      }
-    }
-  }
-  return out;
-}
 
 function hasItems(obj: Record<string, unknown>): boolean {
   return Array.isArray(obj.items);
@@ -115,6 +59,7 @@ function stripLabelHint(line: string): string {
 
 /**
  * Last-resort cleanup for AI card bodies that copied the skeleton's menu:
+ *   - drop a leaked ```` ```guide ```` block (internal guide, never body)
  *   - drop lines with unfilled `{{...}}` placeholders
  *   - drop lines that kept multiple `□` (a menu, not an answer)
  *   - uncheck a lone `□` (the model picked one)
@@ -123,9 +68,18 @@ function stripLabelHint(line: string): string {
  */
 export function sanitizeCardMarkdown(md: string): string {
   const kept: string[] = [];
+  let inGuide = false;
   for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
-    if (line.includes(CARD_GUIDE_SENTINEL)) {
-      break;
+    const trimmed = line.trim();
+    if (inGuide) {
+      if (/^```[ \t]*$/.test(trimmed)) {
+        inGuide = false;
+      }
+      continue;
+    }
+    if (trimmed.startsWith(GUIDE_FENCE)) {
+      inGuide = true;
+      continue;
     }
     if (/<!--[\s\S]*?-->/.test(line)) {
       continue;
@@ -205,14 +159,14 @@ export function parseCardsPayload(raw: string): CardsParseResult {
     return { ok: false, reason: 'empty' };
   }
 
-  let data = tryParse(text);
+  let data = tryParseJson(text);
   if (data === undefined || typeof data !== 'object') {
     // Scan complete top-level objects; prefer the last one that has `items`
     // (a model may emit a draft then a final reply, or a truncated tail).
     let lastItems: unknown;
     let lastObject: unknown;
     for (const candidate of extractJsonObjects(text)) {
-      const parsed = tryParse(candidate);
+      const parsed = tryParseJson(candidate);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         lastObject = parsed;
         if (hasItems(parsed as Record<string, unknown>)) {

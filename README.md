@@ -13,8 +13,8 @@
 
 | 文档 | 内容 |
 |---|---|
-| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位、功能与行为规则 |
-| [docs/WIREFRAMES.md](docs/WIREFRAMES.md) | 页面草图与交互 |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位、核心模型与流程 |
+| [docs/WIREFRAMES.md](docs/WIREFRAMES.md) | 页面地图与关键交互 |
 | [docs/TECH.md](docs/TECH.md) | 架构、模块、AI 链路 |
 | [docs/DATA.md](docs/DATA.md) | 数据字典（字段唯一事实源） |
 | [docs/RUN.md](docs/RUN.md) | 调试运行命令速查 |
@@ -37,7 +37,7 @@ npm run android
 ## 质量校验
 
 ```bash
-npx tsc --noEmit
+npm run typecheck
 npm run lint
 npm test
 ```

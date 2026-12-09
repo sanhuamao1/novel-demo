@@ -1,208 +1,238 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
+import { GridCard } from '../../components/GridCard';
+import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { EditIcon } from '../../components/EditorModeIcon';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
-import { useToast } from '../../components/Toast';
-import { DocumentPreview } from '../lore/DocumentPreview';
 import { getDb } from '../../db/db';
 import { listCategories } from '../../db/repos/categories';
 import {
   createItem,
-  deleteItemCascade,
-  duplicateItem,
+  ensureDocumentItem,
   listByCategory,
-  renameItemCascade,
 } from '../../db/repos/items';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
+import { useCardActions } from '../../hooks/useCardActions';
+import { CATEGORY } from '../../lib/keys';
 import { previewText } from '../../lib/plaintext';
-import { NarrativeIcon, OutlineIcon } from '../../nav/TabIcons';
+import { EventIcon, NarrativeIcon, OutlineIcon } from '../../nav/TabIcons';
 import type { OutlineStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<OutlineStackParamList, 'OutlineHome'>;
 
-/** Top-level split of the 规划 tab: classic outline vs. narrative lines. */
-type Zone = 'outline' | 'narrative';
+/**
+ * Top-level split of the 规划 tab: 大纲 / 叙事线 / 事件.
+ *   - `outline`   `placement='outline'` minus 事件 (总纲 / 篇纲 / 章纲 …)
+ *   - `narrative` `placement='narrative'`
+ *   - `event`     the 事件 category (`key='event'`)
+ */
+type Zone = 'outline' | 'narrative' | 'event';
+
+/** One card in the two-column grid. */
+type GridCell = { item: LoreItemRow; categoryId: string; chip: string };
+
+type Anchor = { x: number; y: number; w: number; h: number };
 
 /**
- * 规划 tab: a left icon toggles between 大纲 (`placement='outline'`) and
- * 叙事线 (`placement='narrative'`). Next to it, one row of pills lists the
- * active zone's categories (总纲 / 篇纲 / 章纲 / 事件 …), each showing that
- * category's card list.
+ * 规划 tab. A left rail of three zone icons (大纲 / 叙事 / 事件) selects the
+ * zone; the whole zone renders as one two-column grid of cards. Each card shows
+ * a title, a 2-line preview, and a category-name chip at the bottom. The 大纲
+ * zone shows the 总纲 document + 篇纲 cards; the 叙事 zone's ＋ opens a category
+ * popover. (章纲 now lives on the chapter itself, not here.)
  */
 export function OutlineHomeScreen() {
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
-  const toast = useToast();
+  const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [zone, setZone] = useState<Zone>('outline');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
-  const [items, setItems] = useState<LoreItemRow[]>([]);
+  const [cells, setCells] = useState<GridCell[]>([]);
   const [tick, setTick] = useState(0);
+  const reload = useCallback(async () => {
+    setTick(current => current + 1);
+  }, []);
+  const cardActions = useCardActions(reload);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
 
   const [menuItem, setMenuItem] = useState<LoreItemRow | null>(null);
   const [renaming, setRenaming] = useState<LoreItemRow | null>(null);
   const [deleting, setDeleting] = useState<LoreItemRow | null>(null);
 
-  const activeCategory = useMemo(
-    () => categories.find(c => c.id === activeCategoryId) ?? null,
-    [categories, activeCategoryId],
+  const outlineCats = useMemo(
+    () => categories.filter(c => c.placement === 'outline' && c.key !== CATEGORY.event),
+    [categories],
+  );
+  const volumeCat = useMemo(
+    () => outlineCats.find(c => c.key === CATEGORY.outline_volume) ?? null,
+    [outlineCats],
+  );
+  const narrativeCats = useMemo(
+    () => categories.filter(c => c.placement === 'narrative'),
+    [categories],
+  );
+  const narrativeCardCats = useMemo(
+    () => narrativeCats.filter(c => c.view === 'card'),
+    [narrativeCats],
+  );
+  const eventCat = useMemo(
+    () => categories.find(c => c.key === CATEGORY.event) ?? null,
+    [categories],
   );
 
-  const loadCategories = useCallback(async (): Promise<CategoryRow[]> => {
+  const searchable = zone !== 'outline';
+
+  const loadCells = useCallback(async () => {
     if (!bookId) {
-      return [];
+      setCategories([]);
+      setCells([]);
+      return;
     }
     const db = await getDb();
-    const all = await listCategories(db, bookId);
-    const scoped = all.filter(c => c.placement === zone);
-    setCategories(scoped);
-    setActiveCategoryId(current =>
-      current && scoped.some(c => c.id === current) ? current : scoped[0]?.id ?? null,
-    );
-    return scoped;
+    const cats = await listCategories(db, bookId);
+    setCategories(cats);
+
+    const pushDoc = async (cat: CategoryRow) => {
+      const doc = await ensureDocumentItem(db, cat);
+      return doc ? { item: doc, categoryId: cat.id, chip: cat.name } : null;
+    };
+    const listOf = async (cat: CategoryRow) => {
+      const rows = await listByCategory(db, cat.id);
+      return rows.map(item => ({ item, categoryId: cat.id, chip: cat.name }));
+    };
+
+    const out: GridCell[] = [];
+    if (zone === 'outline') {
+      const scope = cats.filter(c => c.placement === 'outline' && c.key !== CATEGORY.event);
+      const overall = scope.find(c => c.key === CATEGORY.outline_overall);
+      const volume = scope.find(c => c.key === CATEGORY.outline_volume);
+      if (overall) {
+        const cell = await pushDoc(overall);
+        if (cell) out.push(cell);
+      }
+      if (volume) out.push(...(await listOf(volume)));
+    } else if (zone === 'narrative') {
+      const narr = cats.filter(c => c.placement === 'narrative');
+      for (const cat of narr.filter(c => c.view === 'document')) {
+        const cell = await pushDoc(cat);
+        if (cell) out.push(cell);
+      }
+      for (const cat of narr.filter(c => c.view === 'card')) {
+        out.push(...(await listOf(cat)));
+      }
+    } else {
+      for (const cat of cats.filter(c => c.key === CATEGORY.event)) {
+        out.push(...(await listOf(cat)));
+      }
+    }
+    setCells(out);
   }, [bookId, zone]);
 
   useFocusEffect(
     useCallback(() => {
-      loadCategories().catch(error =>
-        console.log('[Moxia] load outline categories failed', error),
-      );
-    }, [loadCategories]),
+      loadCells().catch(error => console.log('[Moxia] load outline failed', error));
+    }, [loadCells]),
   );
 
   useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      if (!bookId || !activeCategoryId) {
-        if (!cancelled) {
-          setItems([]);
-        }
-        return;
-      }
-      const db = await getDb();
-      const rows = await listByCategory(db, activeCategoryId);
-      if (!cancelled) {
-        setItems(rows);
-      }
-    };
-    run().catch(error => console.log('[Moxia] load outline items failed', error));
-    return () => {
-      cancelled = true;
-    };
-  }, [bookId, activeCategoryId, tick]);
+    loadCells().catch(error => console.log('[Moxia] load outline failed', error));
+  }, [loadCells, tick]);
 
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) {
-      return items;
+      return cells;
     }
-    return items.filter(
-      item =>
-        item.title.toLowerCase().includes(term) ||
-        item.content_md.toLowerCase().includes(term),
+    return cells.filter(
+      cell =>
+        cell.item.title.toLowerCase().includes(term) ||
+        cell.item.content_md.toLowerCase().includes(term),
     );
-  }, [items, query]);
+  }, [cells, query]);
 
-  const switchCategory = useCallback(
-    (id: string) => {
-      if (id === activeCategoryId) {
+  const switchZone = useCallback(
+    (next: Zone) => {
+      if (next === zone) {
         return;
       }
-      setActiveCategoryId(id);
+      setZone(next);
       setQuery('');
       setSearchOpen(false);
     },
-    [activeCategoryId],
+    [zone],
   );
 
-  const toggleZone = useCallback(() => {
-    setZone(current => (current === 'outline' ? 'narrative' : 'outline'));
-    // Clear immediately so the old zone's pills/list never flash under the new
-    // icon; `loadCategories` repopulates once the DB query resolves.
-    setCategories([]);
-    setActiveCategoryId(null);
-    setItems([]);
-    setQuery('');
-    setSearchOpen(false);
+  const handleAddTo = useCallback(
+    async (categoryId: string) => {
+      if (!bookId) {
+        return;
+      }
+      const db = await getDb();
+      const item = await createItem(db, { bookId, categoryId, content: '' });
+      navigation.navigate('ItemEdit', { itemId: item.id, categoryId, isNew: true });
+    },
+    [bookId, navigation],
+  );
+
+  const openNarrativeAdd = useCallback(() => {
+    addRef.current?.measureInWindow((x, y, w, h) => setAddAnchor({ x, y, w, h }));
   }, []);
 
-  const handleAdd = useCallback(async () => {
-    if (!bookId || !activeCategoryId) {
-      return;
-    }
-    const db = await getDb();
-    const item = await createItem(db, { bookId, categoryId: activeCategoryId, content: '' });
-    navigation.navigate('ItemEdit', {
-      itemId: item.id,
-      categoryId: activeCategoryId,
-      isNew: true,
-    });
-  }, [bookId, activeCategoryId, navigation]);
+  const addItems: PopoverItem[] = useMemo(
+    () =>
+      narrativeCardCats.map(cat => ({
+        key: cat.id,
+        label: cat.name,
+        onPress: () => {
+          handleAddTo(cat.id).catch(error =>
+            console.log('[Moxia] add narrative item failed', error),
+          );
+        },
+      })),
+    [narrativeCardCats, handleAddTo],
+  );
 
   const handleDuplicate = useCallback(
     async (item: LoreItemRow) => {
-      const db = await getDb();
-      await duplicateItem(db, item.id);
-      await loadCategories();
-      setTick(current => current + 1);
+      await cardActions.duplicate(item);
     },
-    [loadCategories],
+    [cardActions],
   );
 
   const handleRename = useCallback(
     async (title: string) => {
-      if (!renaming) {
+      const target = renaming;
+      if (!target) {
         return;
       }
-      const db = await getDb();
-      const result = await renameItemCascade(db, {
-        id: renaming.id,
-        bookId: renaming.book_id,
-        oldTitle: renaming.title,
-        newTitle: title,
-      });
       setRenaming(null);
-      setTick(current => current + 1);
-      if (result.refCount > 0 || result.relationCount > 0) {
-        toast.success(
-          `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
-        );
-      }
+      await cardActions.rename(target, title);
     },
-    [renaming, toast],
+    [renaming, cardActions],
   );
 
   const handleDelete = useCallback(async () => {
-    if (!deleting) {
+    const target = deleting;
+    if (!target) {
       return;
     }
-    const db = await getDb();
-    const result = await deleteItemCascade(db, {
-      id: deleting.id,
-      bookId: deleting.book_id,
-    });
     setDeleting(null);
-    await loadCategories();
-    setTick(current => current + 1);
-    if (result.affected > 0) {
-      toast.success(`已删除，${result.affected} 处引用已转为纯文本名称。`);
-    }
-  }, [deleting, loadCategories, toast]);
+    await cardActions.remove(target);
+  }, [deleting, cardActions]);
 
   const menuItems: ActionSheetItem[] = menuItem
     ? [
@@ -212,42 +242,46 @@ export function OutlineHomeScreen() {
       ]
     : [];
 
-  const renderItem = ({ item }: { item: LoreItemRow }) => {
-    const preview = previewText(item.content_md);
-    return (
-      <Pressable
-        onPress={() =>
-          navigation.navigate('ItemPreview', {
-            itemId: item.id,
-            categoryId: activeCategoryId ?? undefined,
-          })
-        }
-        onLongPress={() => setMenuItem(item)}
-        delayLongPress={350}
-        style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-        <Text style={styles.cardTitle} numberOfLines={1}>
-          {item.title}
-        </Text>
-        {preview ? (
-          <Text style={styles.cardPreview} numberOfLines={2}>
-            {preview}
-          </Text>
-        ) : null}
-      </Pressable>
-    );
-  };
+  const renderCell = ({ item: cell }: { item: GridCell }) => (
+    <GridCard
+      title={cell.item.title}
+      preview={previewText(cell.item.content_md)}
+      chip={cell.chip}
+      onPress={() =>
+        navigation.navigate('ItemPreview', {
+          itemId: cell.item.id,
+          categoryId: cell.categoryId,
+        })
+      }
+      onLongPress={() => setMenuItem(cell.item)}
+    />
+  );
 
-  const isDocument = activeCategory?.view === 'document';
+  const emptyTitle =
+    zone === 'outline' ? '还没有大纲' : zone === 'narrative' ? '还没有叙事线' : '还没有事件';
+  const emptyBody =
+    zone === 'outline'
+      ? '这本书没有大纲分类，可在设定页新建分类并设为大纲。'
+      : zone === 'narrative'
+        ? '这本书没有叙事线分类。'
+        : '这本书没有事件分类。';
+
+  const addCategoryId =
+    zone === 'outline'
+      ? volumeCat?.id
+      : zone === 'event'
+        ? eventCat?.id
+        : undefined;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.actionsRow}>
-        {searchOpen ? (
+        {searchOpen && searchable ? (
           <>
             <SearchInput
               value={query}
               onChangeText={setQuery}
-              placeholder="搜索本分类标题或正文"
+              placeholder="搜索本区标题或正文"
               autoFocus
               style={styles.headerSearch}
             />
@@ -262,110 +296,110 @@ export function OutlineHomeScreen() {
           </>
         ) : (
           <>
-            <Pressable
-              onPress={toggleZone}
-              hitSlop={8}
-              style={({ pressed }) => [styles.zoneToggle, pressed && styles.zoneTogglePressed]}
-              accessibilityRole="button"
-              accessibilityLabel={zone === 'outline' ? '切换到叙事线' : '切换到大纲'}>
-              <OutlineIcon
-                color={zone === 'outline' ? colors.accent : colors.textMuted}
-                size={20}
-                focused={zone === 'outline'}
-              />
-              <NarrativeIcon
-                color={zone === 'narrative' ? colors.accent : colors.textMuted}
-                size={20}
-                focused={zone === 'narrative'}
-              />
-            </Pressable>
-            {categories.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.tabScroll}
-                contentContainerStyle={styles.tabRow}>
-                {categories.map(category => {
-                  const active = category.id === activeCategoryId;
-                  return (
-                    <Pressable
-                      key={category.id}
-                      onPress={() => switchCategory(category.id)}
-                      style={[styles.tabPill, active && styles.tabPillActive]}>
-                      <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                        {category.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
+            <View style={styles.zoneToggle}>
+              <Pressable
+                onPress={() => switchZone('outline')}
+                hitSlop={8}
+                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
+                accessibilityRole="button"
+                accessibilityLabel="大纲">
+                <OutlineIcon
+                  color={zone === 'outline' ? colors.accent : colors.textMuted}
+                  size={20}
+                  focused={zone === 'outline'}
+                />
+              </Pressable>
+              <Pressable
+                onPress={() => switchZone('narrative')}
+                hitSlop={8}
+                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
+                accessibilityRole="button"
+                accessibilityLabel="叙事线">
+                <NarrativeIcon
+                  color={zone === 'narrative' ? colors.accent : colors.textMuted}
+                  size={20}
+                  focused={zone === 'narrative'}
+                />
+              </Pressable>
+              <Pressable
+                onPress={() => switchZone('event')}
+                hitSlop={8}
+                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
+                accessibilityRole="button"
+                accessibilityLabel="事件">
+                <EventIcon
+                  color={zone === 'event' ? colors.accent : colors.textMuted}
+                  size={20}
+                  focused={zone === 'event'}
+                />
+              </Pressable>
+            </View>
             <View style={styles.actionsRight}>
-              {isDocument ? (
+              {searchable ? (
+                <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
+                  <SearchIcon color={colors.textMuted} />
+                </Pressable>
+              ) : null}
+              {zone === 'narrative' ? (
                 <Pressable
-                  onPress={() =>
-                    activeCategoryId &&
-                    navigation.navigate('ItemEdit', { categoryId: activeCategoryId })
-                  }
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="编辑内容"
-                  style={styles.iconButton}>
-                  <EditIcon color={colors.text} size={20} />
+                  ref={addRef}
+                  onPress={openNarrativeAdd}
+                  hitSlop={10}
+                  style={styles.addButton}>
+                  <Text style={styles.addButtonText}>＋</Text>
                 </Pressable>
               ) : (
-                <>
-                  <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
-                    <SearchIcon color={colors.textMuted} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      handleAdd().catch(error =>
-                        console.log('[Moxia] add outline item failed', error),
-                      );
-                    }}
-                    hitSlop={10}
-                    style={styles.addButton}>
-                    <Text style={styles.addButtonText}>＋</Text>
-                  </Pressable>
-                </>
+                <Pressable
+                  onPress={() =>
+                    addCategoryId &&
+                    handleAddTo(addCategoryId).catch(error =>
+                      console.log('[Moxia] add outline item failed', error),
+                    )
+                  }
+                  hitSlop={10}
+                  style={styles.addButton}>
+                  <Text style={styles.addButtonText}>＋</Text>
+                </Pressable>
               )}
             </View>
           </>
         )}
       </View>
 
-      {categories.length === 0 ? (
+      {visible.length === 0 ? (
         <EmptyState
-          title={zone === 'outline' ? '还没有大纲' : '还没有叙事线'}
-          body={
-            zone === 'outline'
-              ? '这本书没有大纲分类，可在设定页新建分类并设为大纲。'
-              : '这本书没有叙事线分类。'
-          }
-        />
-      ) : isDocument ? (
-        <DocumentPreview key={activeCategoryId} categoryId={activeCategoryId ?? ''} />
-      ) : visible.length === 0 ? (
-        <EmptyState
-          title={
-            items.length === 0 ? `还没有${activeCategory?.name ?? '大纲'}卡片` : '没有匹配的卡片'
-          }
-          body={items.length === 0 ? '点击右侧 ＋ 新建一张卡片。' : '换个关键词试试。'}
+          title={query.trim() ? '没有匹配的卡片' : emptyTitle}
+          body={query.trim() ? '换个关键词试试。' : emptyBody}
         />
       ) : (
         <FlatList
           data={visible}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
+          keyExtractor={cell => cell.item.id}
+          renderItem={renderCell}
+          numColumns={2}
+          columnWrapperStyle={styles.row}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: insets.bottom + spacing.xl },
+          ]}
           showsVerticalScrollIndicator={false}
         />
       )}
 
+      <Popover
+        visible={addAnchor !== null}
+        items={addItems}
+        onClose={() => setAddAnchor(null)}
+        top={addAnchor ? addAnchor.y + addAnchor.h + 6 : 0}
+        right={
+          addAnchor
+            ? Math.max(spacing.lg, width - (addAnchor.x + addAnchor.w))
+            : spacing.lg
+        }
+      />
+
       <ActionSheet
         visible={menuItem !== null}
-        title={menuItem?.title}
         items={menuItems}
         onClose={() => setMenuItem(null)}
       />
@@ -403,6 +437,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
+    minHeight: 36 + spacing.md * 2,
   },
   actionsRight: {
     flexDirection: 'row',
@@ -413,52 +448,22 @@ const styles = StyleSheet.create({
   zoneToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
+    gap: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
     borderRadius: radius.sm,
     backgroundColor: colors.surface,
+  },
+  zoneButton: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
   },
   zoneTogglePressed: {
     opacity: 0.7,
   },
   headerSearch: {
     flex: 1,
-  },
-  iconButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabScroll: {
-    flexShrink: 1,
-    flexGrow: 0,
-  },
-  tabRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  tabPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    backgroundColor: colors.surface,
-  },
-  tabPillActive: {
-    backgroundColor: colors.accent,
-  },
-  tabText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  tabTextActive: {
-    color: colors.onAccent,
   },
   addButton: {
     width: 36,
@@ -476,25 +481,10 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    gap: spacing.sm,
   },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  cardPressed: {
-    opacity: 0.85,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  cardPreview: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    lineHeight: 20,
-    marginTop: spacing.xs,
+  row: {
+    gap: spacing.sm,
   },
 });

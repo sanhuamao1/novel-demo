@@ -235,12 +235,24 @@ describe('sanitizeCardMarkdown', () => {
     });
   });
 
-  it('cuts a leaked generation guide and drops html comments', () => {
+  it('cuts a leaked generation guide block and drops html comments', () => {
     const md =
       '## 一、基础标识\n- 类型/题材：玄幻\n' +
       '<!-- 以下为生成指引 -->\n' +
-      '【生成指引】（仅用于生成判断）\n一、主驱动判断：目标驱动';
-    expect(sanitizeCardMarkdown(md)).toBe('## 一、基础标识\n- 类型/题材：玄幻');
+      '```guide\n【标题】写书名\n- 框架说明……\n```\n' +
+      '- 基调：沉郁黑暗';
+    expect(sanitizeCardMarkdown(md)).toBe(
+      '## 一、基础标识\n- 类型/题材：玄幻\n- 基调：沉郁黑暗',
+    );
+  });
+
+  it('strips single/multi-select hints from field labels', () => {
+    const md =
+      '- 篇幅/预计字数（单选：短篇 / 中篇 / 长篇 / 超长篇）：长篇\n' +
+      '- 基调（多选，最多 3 项：沉郁黑暗 / 轻松幽默 / 悬疑紧张）：沉郁黑暗、悬疑紧张';
+    expect(sanitizeCardMarkdown(md)).toBe(
+      '- 篇幅/预计字数：长篇\n- 基调：沉郁黑暗、悬疑紧张',
+    );
   });
 });
 

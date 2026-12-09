@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomSheet } from '../../components/BottomSheet';
 import { runPolish } from '../../ai/polishRuntime';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -39,7 +37,6 @@ export function PolishPopover({
   onClose,
   onAdopt,
 }: Props) {
-  const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
   const [result, setResult] = useState('');
@@ -151,11 +148,8 @@ export function PolishPopover({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
-      <View style={styles.backdrop}>
-        <KeyboardAvoidingView behavior="padding" style={styles.sheetWrap}>
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
-            <View style={styles.header}>
+    <BottomSheet visible={visible} onClose={handleClose} keyboardAvoiding style={styles.sheet}>
+      <View style={styles.header}>
               <Text style={styles.headerTitle}>润色</Text>
               <Pressable onPress={handleClose} hitSlop={10} style={styles.closeButton}>
                 <Text style={styles.closeText}>✕</Text>
@@ -227,27 +221,12 @@ export function PolishPopover({
                 </Text>
               </Pressable>
             </View>
-          </View>
-        </KeyboardAvoidingView>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
-  sheetWrap: {
-    width: '100%',
-  },
   sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     gap: spacing.sm,
   },

@@ -203,14 +203,12 @@ export function VersionListScreen() {
 
       <ActionSheet
         visible={menuVersion !== null}
-        title={menuVersion ? versionSummary(menuVersion) : undefined}
         items={menuItems}
         onClose={() => setMenuVersion(null)}
       />
 
       <ActionSheet
         visible={compareSource !== null}
-        title="选择对比版本"
         items={compareItems}
         onClose={() => setCompareSource(null)}
       />

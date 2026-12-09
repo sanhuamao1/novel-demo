@@ -1,22 +1,24 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { createBookWithPresets } from '../db/createBook';
-import { setBookId } from '../db/repos/aiSessions';
+import { setBookId, updateSessionConfig } from '../db/repos/aiSessions';
+import { updateMessageMeta } from '../db/repos/aiMessages';
 import { listCategories } from '../db/repos/categories';
-import { queryAll, run } from '../db/sql';
+import { queryAll } from '../db/sql';
 import type { ParsedCard } from './cards';
 import { adoptCards } from './adoptCards';
+import { mergeContentRefs, type ContentRef } from './contentRefs';
 import { CAPABILITY, CATEGORY } from './keys';
 
 /**
  * 「导向」分阶段创作流。
  *
  * 每个环节都绑定一个能力（= 一套系统提示词），环节之间天然是不同会话，从而
- * 「重置上下文」。本轮只接通第一阶段（作品卡 + 主角），其余 `capabilityKey`
+ * 「重置上下文」。本轮只接通①作品定位与②核心人物设计，③–⑥ `capabilityKey`
  * 为 null 表示尚未接线（UI 置灰 / 未接通）。
  *
- * 进度不额外存状态：直接由书内数据推导（作品/总纲文档有正文、篇纲/章纲有卡片）。
+ * 进度不额外存状态：直接由书内数据推导（作品/总纲文档有正文、人物/篇纲有卡片等）。
  */
-export type StageKey = 'work' | 'overall' | 'volume' | 'chapter';
+export type StageKey = 'work' | 'character' | 'world' | 'event' | 'overall' | 'volume';
 
 export type StageDef = {
   key: StageKey;
@@ -27,43 +29,46 @@ export type StageDef = {
   /** 该环节绑定的能力；null = 尚未接通。 */
   capabilityKey: string | null;
   /**
-   * 空会话时自动发送的首句（仅「导向」阶段用）。缺省 = 不自动执行
-   * （阶段①靠用户输入/灵感，其余阶段进入即自动生成）。
+   * 空会话时自动填入的首句（仅「导向」阶段用）。缺省 = 不预填
+   * （阶段①靠用户输入/灵感，其余阶段进入即预填生成指令）。
    */
   kickoff?: string;
 };
 
 export const STAGES: StageDef[] = [
-  { key: 'work', label: '作品卡', title: '生成作品卡和核心角色', capabilityKey: CAPABILITY.map_work },
   {
-    key: 'overall',
-    label: '总纲',
-    title: '生成总纲',
-    capabilityKey: CAPABILITY.map_outline,
-    kickoff: '请根据作品卡与人物卡生成总纲。',
+    key: 'work',
+    label: '作品',
+    title: '作品定位',
+    capabilityKey: CAPABILITY.map_work,
   },
   {
-    key: 'volume',
-    label: '篇纲',
-    title: '生成篇纲',
-    capabilityKey: null,
-    kickoff: '请根据总纲生成篇纲。',
+    key: 'character',
+    label: '人物',
+    title: '核心人物设计',
+    capabilityKey: CAPABILITY.map_character,
+    kickoff: '请根据作品卡设计并生成核心人物卡。',
   },
-  {
-    key: 'chapter',
-    label: '章纲',
-    title: '生成章纲',
-    capabilityKey: null,
-    kickoff: '请根据篇纲生成章纲。',
-  },
+  { key: 'world', label: '世界', title: '故事基础建设', capabilityKey: null },
+  { key: 'event', label: '素材', title: '故事要素准备', capabilityKey: null },
+  { key: 'overall', label: '总纲', title: '全书规划', capabilityKey: null },
+  { key: 'volume', label: '篇纲', title: '分篇规划', capabilityKey: null },
 ];
 
 /**
  * Capabilities that back 导向 stages. Sessions bound to these are 导向
  * conversations and must never surface in 常规 chat history / initial pick.
+ *
+ * `map_outline` is kept here even though 总纲 is not wired to a stage in this
+ * cut, so conversations generated before the stage was retired stay hidden.
  */
-export const STAGE_CAPABILITY_KEYS: string[] = STAGES.map(stage => stage.capabilityKey).filter(
-  (key): key is string => !!key,
+export const STAGE_CAPABILITY_KEYS: string[] = Array.from(
+  new Set([
+    ...STAGES.map(stage => stage.capabilityKey).filter(
+      (key): key is string => !!key,
+    ),
+    CAPABILITY.map_outline,
+  ]),
 );
 
 /** A stage's upstream cards: changing them can stale a downstream conversation. */
@@ -72,12 +77,20 @@ export type StageDep = { categoryKey: string; filter?: (contentMd: string) => bo
 /** Which cards feed each stage (mirrors the stage capability's sources). */
 export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
   work: [],
+  character: [{ categoryKey: CATEGORY.work }],
+  world: [{ categoryKey: CATEGORY.work }, { categoryKey: CATEGORY.character }],
+  event: [
+    { categoryKey: CATEGORY.work },
+    { categoryKey: CATEGORY.character },
+    { categoryKey: CATEGORY.world },
+  ],
   overall: [
     { categoryKey: CATEGORY.work },
     { categoryKey: CATEGORY.character },
+    { categoryKey: CATEGORY.world },
+    { categoryKey: CATEGORY.event },
   ],
-  volume: [{ categoryKey: CATEGORY.outline_overall }],
-  chapter: [{ categoryKey: CATEGORY.outline_volume }],
+  volume: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.event }],
 };
 
 export type StageStatus = StageDef & { done: boolean; enabled: boolean };
@@ -145,11 +158,24 @@ export async function stageDepsChanged(
 }
 
 async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, boolean>> {
+  const narrativeKeys = [
+    CATEGORY.narrative_goal,
+    CATEGORY.narrative_relation,
+    CATEGORY.narrative_growth,
+    CATEGORY.narrative_suspense,
+    CATEGORY.narrative_world,
+    CATEGORY.narrative_theme,
+  ];
   const doneKeys = [
     CATEGORY.work,
+    CATEGORY.character,
+    CATEGORY.world,
+    CATEGORY.org,
+    CATEGORY.place,
+    CATEGORY.event,
     CATEGORY.outline_overall,
     CATEGORY.outline_volume,
-    CATEGORY.outline_chapter,
+    ...narrativeKeys,
   ];
   const rows = await queryAll<{ key: string; content_md: string | null }>(
     db,
@@ -160,27 +186,21 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
         AND c.key IN (${doneKeys.map(() => '?').join(', ')})`,
     [bookId, ...doneKeys],
   );
-  const done: Record<StageKey, boolean> = {
-    work: false,
-    overall: false,
-    volume: false,
-    chapter: false,
-  };
+  const filled = new Set<string>();
   for (const row of rows) {
-    if ((row.content_md ?? '').trim().length === 0) {
-      continue;
-    }
-    if (row.key === CATEGORY.work) {
-      done.work = true;
-    } else if (row.key === CATEGORY.outline_overall) {
-      done.overall = true;
-    } else if (row.key === CATEGORY.outline_volume) {
-      done.volume = true;
-    } else if (row.key === CATEGORY.outline_chapter) {
-      done.chapter = true;
+    if ((row.content_md ?? '').trim().length > 0) {
+      filled.add(row.key);
     }
   }
-  return done;
+  return {
+    work: filled.has(CATEGORY.work),
+    character: filled.has(CATEGORY.character),
+    world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
+    event:
+      filled.has(CATEGORY.event) || narrativeKeys.some(key => filled.has(key)),
+    overall: filled.has(CATEGORY.outline_overall),
+    volume: filled.has(CATEGORY.outline_volume),
+  };
 }
 
 /** Derive per-stage completion + the current (first unfinished) stage for a book. */
@@ -262,24 +282,12 @@ export async function markCardAdopted(
   index: number,
   card: ParsedCard,
 ): Promise<void> {
-  const row = await queryAll<{ meta_json: string }>(
-    db,
-    'SELECT meta_json FROM ai_messages WHERE id = ?',
-    [messageId],
-  );
-  if (row.length === 0) {
-    return;
-  }
-  const meta = parseMeta(row[0].meta_json);
-  const entries = readAdoptedEntries(row[0].meta_json).filter(entry => entry.index !== index);
-  entries.push({ index, card });
-  const indices = Array.from(new Set(entries.map(entry => entry.index))).sort((a, b) => a - b);
-  meta.adoptedEntries = entries;
-  meta.adoptedIndices = indices;
-  await run(db, 'UPDATE ai_messages SET meta_json = ? WHERE id = ?', [
-    JSON.stringify(meta),
-    messageId,
-  ]);
+  await updateMessageMeta(db, messageId, meta => {
+    const entries = readAdoptedEntries(JSON.stringify(meta)).filter(entry => entry.index !== index);
+    entries.push({ index, card });
+    const indices = Array.from(new Set(entries.map(entry => entry.index))).sort((a, b) => a - b);
+    return { ...meta, adoptedEntries: entries, adoptedIndices: indices };
+  });
 }
 
 /**
@@ -353,9 +361,9 @@ export async function adoptDraftIntoBook(
   db: DB,
   bookId: string,
   cards: ParsedCard[],
-): Promise<void> {
+): Promise<ContentRef[]> {
   if (cards.length === 0) {
-    return;
+    return [];
   }
   const bookRow = await queryAll<{ title: string }>(
     db,
@@ -375,6 +383,44 @@ export async function adoptDraftIntoBook(
     // back to create inside `adoptCards`.
     return [{ categoryId, title, contentMd: card.contentMd, id: card.id }];
   });
-  await adoptCards(db, { bookId, items });
+  const result = await adoptCards(db, { bookId, items });
+  return result.items.map(item => ({ kind: 'card', id: item.id }));
+}
+
+/** Merge adopted card refs into the session's persisted association list. */
+export async function appendSessionAdoptedRefs(
+  db: DB,
+  sessionId: string,
+  refs: ContentRef[],
+): Promise<void> {
+  if (refs.length === 0) {
+    return;
+  }
+  await updateSessionConfig(db, sessionId, config => ({
+    ...config,
+    adoptedRefs: mergeContentRefs(config.adoptedRefs ?? [], refs),
+  }));
+}
+
+/**
+ * Adopt one draft card end to end: write it into the book, remember it as a
+ * session association, and mark the reply's card as adopted.
+ */
+export async function adoptCardFromDraft(
+  db: DB,
+  input: {
+    bookId: string;
+    sessionId?: string | null;
+    messageId: string;
+    index: number;
+    card: ParsedCard;
+  },
+): Promise<ContentRef[]> {
+  const refs = await adoptDraftIntoBook(db, input.bookId, [input.card]);
+  if (input.sessionId) {
+    await appendSessionAdoptedRefs(db, input.sessionId, refs);
+  }
+  await markCardAdopted(db, input.messageId, input.index, input.card);
+  return refs;
 }
 

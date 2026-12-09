@@ -1,11 +1,8 @@
-import { listConfigs } from '../db/repos/aiConfigs';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
-import { getLastUsedModel } from '../db/repos/settings';
 import { getDb } from '../db/db';
 import { chatOnce } from '../lib/sse';
-import { chooseModel } from '../lib/sceneModel';
 import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
-import { applySceneModelOverrides } from './conversationStore';
+import { resolveProvider } from './provider';
 import { buildSystem, protocolForOutput } from './contextBuilder';
 import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './summaryMessages';
 
@@ -30,20 +27,9 @@ export async function generateSummary(input: {
     ? applyCapabilityOverride(base, await getCapabilityOverride(db, base.key))
     : null;
 
-  const configs = await listConfigs(db);
-  const lastUsed = await getLastUsedModel(db);
-  const choice = chooseModel({
-    configs,
+  const { requestConfig } = await resolveProvider(db, {
     sceneModel: capability?.model,
-    session: null,
-    lastUsed,
   });
-  const config = choice.configId
-    ? configs.find(row => row.id === choice.configId) ?? null
-    : null;
-  if (!config || !choice.model) {
-    throw new Error('请先在设置 · AI 配置里添加模型');
-  }
 
   const system = capability
     ? await buildSystem(db, {
@@ -58,10 +44,6 @@ export async function generateSummary(input: {
     : SUMMARY_SYSTEM_PROMPT;
 
   const messages = buildSummaryMessages(system);
-  const requestConfig = {
-    ...applySceneModelOverrides(config, capability?.model ?? {}, choice.model),
-    model: choice.model,
-  };
   const text = await chatOnce(requestConfig, messages);
   return text.trim();
 }

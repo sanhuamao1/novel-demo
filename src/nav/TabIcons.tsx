@@ -112,6 +112,21 @@ export function NarrativeIcon({ color, size = 24, focused }: IconProps) {
   );
 }
 
+/** 事件 (events): a milestone / lightning mark. */
+export function EventIcon({ color, size = 24, focused }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        {...BASE}
+        d="M13 2 4 14h6l-1 8 9-12h-6z"
+        stroke={color}
+        fill={color}
+        fillOpacity={fillFor(focused)}
+      />
+    </Svg>
+  );
+}
+
 export function AiIcon({ color, size = 24, focused }: IconProps) {  return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
       <Path

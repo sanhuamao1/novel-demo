@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -21,13 +21,15 @@ import { BackButton } from '../../components/BackButton';
 import { GeneratingIndicator } from '../../components/GeneratingIndicator';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { MessageBubble } from '../../components/MessageBubble';
+import { ModelPicker } from '../../components/ModelPicker';
 import { SendIcon } from '../../components/SendIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
-import { isAiConfigured } from '../../db/repos/aiConfigs';
+import { isAiConfigured, listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
-import { getSession } from '../../db/repos/aiSessions';
-import type { AiMessageRow, AiSessionRow } from '../../db/types';
+import { getSession, setModel } from '../../db/repos/aiSessions';
+import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
+import type { AiConfigRow, AiMessageRow, AiSessionRow } from '../../db/types';
 import { SessionSwitcherSheet } from '../ai/SessionSwitcherSheet';
 import {
   abort,
@@ -38,6 +40,7 @@ import {
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { setMode } from '../../ai/aiTabModeStore';
+import { chooseModel } from '../../lib/sceneModel';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { ParsedCard } from '../../lib/cards';
 import { CAPABILITY } from '../../lib/keys';
@@ -80,6 +83,8 @@ export function BookIdeaScreen() {
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
   const [configured, setConfigured] = useState(true);
+  const [configs, setConfigs] = useState<AiConfigRow[]>([]);
+  const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
   const [seeds, setSeeds] = useState<string[]>([]);
   const [seedsLoading, setSeedsLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -93,7 +98,14 @@ export function BookIdeaScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     const db = await getDb();
-    setConfigured(await isAiConfigured(db));
+    const [aiConfigured, nextConfigs, last] = await Promise.all([
+      isAiConfigured(db),
+      listConfigs(db),
+      getLastUsedModel(db),
+    ]);
+    setConfigured(aiConfigured);
+    setConfigs(nextConfigs);
+    setLastUsed(last);
     let target = sessionIdParam ? await getSession(db, sessionIdParam) : null;
     if (!target && resolvedSessionIdRef.current) {
       target = await getSession(db, resolvedSessionIdRef.current);
@@ -125,6 +137,18 @@ export function BookIdeaScreen() {
   );
 
   const sessionId = session?.id ?? null;
+
+  const modelChoice = useMemo(
+    () =>
+      chooseModel({
+        configs,
+        session: session
+          ? { ai_config_id: session.ai_config_id, model: session.model }
+          : null,
+        lastUsed,
+      }),
+    [configs, session, lastUsed],
+  );
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -178,19 +202,27 @@ export function BookIdeaScreen() {
     return () => unsubscribe();
   }, [sessionId]);
 
-  const refreshSeeds = useCallback(async () => {
-    if (seedsLoading) {
-      return;
-    }
-    setSeedsLoading(true);
-    try {
-      setSeeds(await generateIdeaSeeds(4));
-    } catch (error) {
-      console.log('[Moxia] idea seeds failed', error);
-    } finally {
-      setSeedsLoading(false);
-    }
-  }, [seedsLoading]);
+  const refreshSeeds = useCallback(
+    async (model?: { configId: string; model: string } | null) => {
+      if (seedsLoading) {
+        return;
+      }
+      setSeedsLoading(true);
+      try {
+        const choice =
+          model ??
+          (modelChoice.configId
+            ? { configId: modelChoice.configId, model: modelChoice.model }
+            : null);
+        setSeeds(await generateIdeaSeeds(4, choice));
+      } catch (error) {
+        console.log('[Moxia] idea seeds failed', error);
+      } finally {
+        setSeedsLoading(false);
+      }
+    },
+    [seedsLoading, modelChoice],
+  );
 
   // Generate one-line story suggestions for an empty conversation (once).
   useEffect(() => {
@@ -245,6 +277,30 @@ export function BookIdeaScreen() {
       abort(session.id);
     }
   }, [session]);
+
+  const handleModelSelect = useCallback(
+    async (configId: string, model: string) => {
+      if (!session) {
+        return;
+      }
+      try {
+        const db = await getDb();
+        await setModel(db, session.id, configId, model);
+        await setLastUsedModel(db, { configId, model });
+        setSession({ ...session, ai_config_id: configId, model });
+        setLastUsed({ configId, model });
+        // Refresh the idea suggestions with the newly chosen model while empty.
+        if (messages.length === 0) {
+          refreshSeeds({ configId, model }).catch(error =>
+            console.log('[Moxia] idea seeds failed', error),
+          );
+        }
+      } catch (error) {
+        console.log('[Moxia] set model failed', error);
+      }
+    },
+    [session, messages.length, refreshSeeds],
+  );
 
   const handleAnswer = useCallback(
     (question: ReplyQuestion, payload: Parameters<typeof formatAnswer>[1]) => {
@@ -449,6 +505,23 @@ export function BookIdeaScreen() {
           </View>
         ) : null}
 
+        {configured ? (
+          <View style={styles.chips}>
+            <ModelPicker
+              configs={configs}
+              configId={modelChoice.configId}
+              model={modelChoice.model}
+              open="down"
+              onSelect={(configId, model) => {
+                handleModelSelect(configId, model).catch(error =>
+                  console.log('[Moxia] model select failed', error),
+                );
+              }}
+              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+            />
+          </View>
+        ) : null}
+
         <View style={styles.inputBar}>
           <TextInput
             ref={inputRef}
@@ -546,6 +619,15 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: fontSize.sm,
     fontWeight: '700',
+  },
+  chips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
   },
   content: {
     flex: 1,

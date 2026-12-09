@@ -1,5 +1,4 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import { listConfigs } from '../db/repos/aiConfigs';
 import {
   createMessage,
   listMessages,
@@ -21,15 +20,10 @@ import {
 import { getPreset } from '../db/repos/presets';
 import { getCategory } from '../db/repos/categories';
 import { getDocumentItem } from '../db/repos/items';
+import { getTemplate } from '../db/repos/templates';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
-import { getLastUsedModel } from '../db/repos/settings';
-import type { AiConfigRow, AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
+import type { AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
 import { getDb } from '../db/db';
-import {
-  parseExtra,
-  serializeExtra,
-  type ExtraBody,
-} from '../lib/aiProviders';
 import {
   applyCapabilityOverride,
   buildCardInstruction,
@@ -38,6 +32,7 @@ import {
 } from '../lib/capabilities';
 import { CAPABILITY, CATEGORY } from '../lib/keys';
 import {
+  mergeContentRefs,
   parseContentRefs,
   resolveContentRefs,
   resolveSources,
@@ -48,8 +43,7 @@ import {
   serializeSessionConfig,
   type SessionConfig,
 } from '../lib/sessionConfig';
-import { chooseModel, parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
-import { modelMaxOutputTokens } from '../lib/modelLimits';
+import { parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
 import { isBrokenReply, parseReply } from '../lib/reply';
 import {
   chatOnce,
@@ -58,6 +52,7 @@ import {
   type ChatMessage,
 } from '../lib/sse';
 import { buildSystem, protocolForOutput, renderRelated } from './contextBuilder';
+import { resolveProvider } from './provider';
 import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
 
@@ -82,6 +77,8 @@ type Listener = (delta: ConversationDelta) => void;
 
 const runtimes = new Map<string, Runtime>();
 const listeners = new Map<string, Set<Listener>>();
+/** Sessions with a send that has not yet installed its runtime (pre-await race guard). */
+const pendingSessions = new Set<string>();
 let activeSessionId: string | null = null;
 
 function notify(sessionId: string, delta: ConversationDelta): void {
@@ -96,66 +93,6 @@ function notify(sessionId: string, delta: ConversationDelta): void {
       console.log('[Moxia] AI listener failed', error);
     }
   }
-}
-
-/**
- * Resolve which provider + model a session should use (see `chooseModel`):
- *   session binding → model override → last used → first provider.
- */
-export async function resolveModelChoice(
-  db: DB,
-  session: AiSessionRow,
-  modelOverride?: SceneModelJson,
-): Promise<{ config: AiConfigRow | null; model: string }> {
-  const configs = await listConfigs(db);
-  const last = await getLastUsedModel(db);
-  const choice = chooseModel({ configs, sceneModel: modelOverride, session, lastUsed: last });
-  const config = choice.configId
-    ? configs.find(row => row.id === choice.configId) ?? null
-    : null;
-  return { config, model: choice.model };
-}
-
-/**
- * Overlay a model override on the provider defaults. `model` is the actually
- * selected model, used to look up its built-in output ceiling, which is
- * authoritative over any configured `max_tokens`.
- */
-export function applySceneModelOverrides(
-  config: AiConfigRow,
-  sceneModel: SceneModelJson,
-  model?: string,
-): AiConfigRow {
-  const builtinMax = modelMaxOutputTokens(model ?? config.model);
-  if (Object.keys(sceneModel).length === 0 && builtinMax === undefined) {
-    return config;
-  }
-  const extra = parseExtra(config.extra_json);
-  const body: ExtraBody = { ...(extra.body ?? {}) };
-  if (sceneModel.top_p !== undefined) {
-    body.top_p = sceneModel.top_p;
-  }
-  if (sceneModel.thinking) {
-    body.thinking = sceneModel.thinking;
-    if (sceneModel.thinking.type === 'disabled') {
-      delete body.reasoning_effort;
-    }
-  }
-  if (sceneModel.reasoning_effort) {
-    body.reasoning_effort = sceneModel.reasoning_effort;
-  }
-  const nextExtra = { ...extra };
-  if (Object.keys(body).length > 0) {
-    nextExtra.body = body;
-  } else {
-    delete nextExtra.body;
-  }
-  return {
-    ...config,
-    temperature: sceneModel.temperature ?? config.temperature,
-    max_tokens: builtinMax ?? sceneModel.max_tokens ?? config.max_tokens,
-    extra_json: serializeExtra(nextExtra),
-  };
 }
 
 function mergeModelOverride(
@@ -211,11 +148,17 @@ async function buildSetup(
       const attachments: ContentRef[] = [];
 
       if (isDocument) {
-        // 单文档恒为「更新」：内容为空时给模板结构，非空时给自身正文（互斥）。
+        // 单文档恒为「更新」：作者尚未改写时给模板结构，已改写时给自身正文。
+        // 「未写」= 正文为空，或正文仍是绑定模板的原文（建书/补建时的预填）。
         // 互斥地附加 work/world：作品不带 work、世界观不带 world，其余两者都带。
         const doc = await getDocumentItem(db, category.id);
-        const hasContent = !!doc && doc.content_md.trim().length > 0;
-        if (hasContent && doc) {
+        const content = doc?.content_md.trim() ?? '';
+        const tpl = category.card_template_id
+          ? await getTemplate(db, category.card_template_id)
+          : null;
+        const templateBody = tpl?.content.trim() ?? '';
+        const authored = content.length > 0 && (templateBody === '' || content !== templateBody);
+        if (authored && doc) {
           attachments.push({ kind: 'card', id: doc.id });
         } else if (category.card_template_id) {
           attachments.push({ kind: 'template', id: category.card_template_id });
@@ -407,10 +350,22 @@ export async function send(
   if (!text) {
     return;
   }
-  if (runtimes.get(session.id)?.streaming) {
+  if (runtimes.get(session.id)?.streaming || pendingSessions.has(session.id)) {
     return;
   }
+  pendingSessions.add(session.id);
+  try {
+    await sendLocked(session, text, refs);
+  } finally {
+    pendingSessions.delete(session.id);
+  }
+}
 
+async function sendLocked(
+  session: AiSessionRow,
+  text: string,
+  refs?: ContentRef[],
+): Promise<void> {
   const db = await getDb();
   const current = (await getSession(db, session.id)) ?? session;
   const capability: Capability =
@@ -420,10 +375,10 @@ export async function send(
     );
   const config = parseSessionConfig(current.config_json);
   const modelOverride = mergeModelOverride(capability.model, config.model);
-  const { config: provider, model } = await resolveModelChoice(db, current, modelOverride);
-  if (!provider) {
-    throw new Error('请先在设置 · AI 配置里添加模型');
-  }
+  const { model, requestConfig } = await resolveProvider(db, {
+    sceneModel: modelOverride,
+    session: current,
+  });
 
   // Freeze on the first turn: assemble once, then reuse the snapshot verbatim.
   let system: string | null;
@@ -446,10 +401,13 @@ export async function send(
     await setTitle(db, current.id, makeTitle(text));
   }
 
-  // This turn's tags: explicit refs, or (legacy callers) the session's initial
-  // associations on the first turn only — later turns rely on history.
-  const turnRefs =
+  // This turn's tags: explicit refs (or, for legacy callers on the first turn,
+  // the session's initial associations) plus the cards adopted earlier in this
+  // conversation. Adopted refs ride every turn so the model always has their
+  // ids and current bodies, even without an explicit `@`.
+  const explicitRefs =
     refs ?? (current.turn_count === 0 ? config.attachments : []);
+  const turnRefs = mergeContentRefs(explicitRefs, config.adoptedRefs ?? []);
   const turnBlocks = turnRefs.length
     ? await resolveContentRefs(db, current.book_id, turnRefs, {})
     : [];
@@ -580,11 +538,6 @@ export async function send(
     finalize(status, errorMessage).catch(error =>
       console.log('[Moxia] finalize AI message failed', error),
     );
-  };
-
-  const requestConfig = {
-    ...applySceneModelOverrides(provider, modelOverride ?? {}, model),
-    model,
   };
 
   const startFallback = () => {

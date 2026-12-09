@@ -8,6 +8,8 @@
  * It is intentionally approximate and never used for request logic.
  */
 
+import { parseTurnContext } from './turnContext';
+
 const CJK =
   /[\u2e80-\u2eff\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/g;
 
@@ -18,4 +20,35 @@ export function estimateTokens(text: string | null | undefined): number {
   const cjkCount = (text.match(CJK) ?? []).length;
   const rest = text.length - cjkCount;
   return cjkCount + Math.ceil(rest / 4);
+}
+
+type EstimateMessage = {
+  role: string;
+  content: string;
+  context_json?: string | null;
+};
+
+/**
+ * Estimate the whole request (system + history), re-attaching each user turn's
+ * frozen `@` render exactly as `conversationStore.send` does.
+ */
+export function estimateRequestTokens(
+  system: string | null,
+  messages: EstimateMessage[],
+): number {
+  let used = estimateTokens(system);
+  for (const message of messages) {
+    if (!message.content) {
+      continue;
+    }
+    let text = message.content;
+    if (message.role === 'user') {
+      const render = parseTurnContext(message.context_json ?? null).render;
+      if (render) {
+        text = `${text}\n\n${render}`;
+      }
+    }
+    used += estimateTokens(text) + 4;
+  }
+  return used;
 }

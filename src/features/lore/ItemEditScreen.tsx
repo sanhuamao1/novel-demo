@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
-  type AppStateStatus,
 } from 'react-native';
-import type { TextInputInstance, TextInputSelectionChangeEvent } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -29,14 +27,9 @@ import {
   saveItem,
 } from '../../db/repos/items';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
-import { insertRef, type Sel } from '../../lib/refs';
-import {
-  applyListContinuation,
-  toggleHeading,
-  toggleOrdered,
-  toggleUnordered,
-  type Result,
-} from '../../lib/mdInsert';
+import type { Sel } from '../../lib/refs';
+import { useAutosave } from '../../hooks/useAutosave';
+import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import type { ItemEditParams, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -61,14 +54,12 @@ export function ItemEditScreen() {
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
   const [loading, setLoading] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const itemRef = useRef<LoreItemRow | null>(null);
   const categoryRef = useRef<CategoryRow | null>(null);
   const titleRef = useRef('');
-  const contentRef = useRef('');
   /** Last persisted { title, content } — the baseline for "dirty" checks. */
   const savedRef = useRef({ title: '', content: '' });
   /**
@@ -81,65 +72,60 @@ export function ItemEditScreen() {
   const loadedRef = useRef(false);
   const allowLeaveRef = useRef(false);
   const leavingRef = useRef(false);
-  const inputRef = useRef<TextInputInstance | null>(null);
   const titleInputRef = useRef<TextInputInstance | null>(null);
-  const selectionRef = useRef<Sel>({ start: 0, end: 0 });
   const pendingSelRef = useRef<Sel>({ start: 0, end: 0 });
-  const pendingCursorRef = useRef<Sel | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Serialises writes so a leave-flush always runs after in-flight saves. */
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
-  const clearTimer = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+  const {
+    content,
+    contentRef,
+    selectionRef,
+    inputRef,
+    setContent,
+    handleChangeText,
+    handleSelectionChange,
+    heading,
+    unordered,
+    ordered,
+    insertRefAt,
+  } = useMarkdownEditor();
+
+  const save = useCallback(async () => {
+    const item = itemRef.current;
+    if (!loadedRef.current || !item) {
+      return;
     }
-  }, []);
-
-  const currentTitle = useCallback(() => titleRef.current.trim() || '未命名', []);
-
-  const enqueueSave = useCallback(() => {
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
-      const item = itemRef.current;
-      if (!loadedRef.current || !item) {
-        return;
-      }
-      const nextTitle = currentTitle();
-      if (nextTitle === savedRef.current.title && contentRef.current === savedRef.current.content) {
-        return;
-      }
-      try {
-        const db = await getDb();
-        await saveItem(db, { id: item.id, title: nextTitle, contentMd: contentRef.current });
-        savedRef.current = { title: nextTitle, content: contentRef.current };
-      } catch (error) {
-        console.log('[Moxia] autosave item failed', error);
-      }
-    });
-    return saveQueueRef.current;
-  }, [currentTitle]);
-
-  const scheduleAutosave = useCallback(() => {
-    clearTimer();
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      enqueueSave().catch(error => console.log('[Moxia] autosave failed', error));
-    }, AUTOSAVE_DELAY);
-  }, [clearTimer, enqueueSave]);
-
-  const applyItem = useCallback((item: LoreItemRow) => {
-    itemRef.current = item;
-    titleRef.current = item.title;
-    contentRef.current = item.content_md;
-    savedRef.current = { title: item.title, content: item.content_md };
-    selectionRef.current = { start: item.content_md.length, end: item.content_md.length };
-    setTitle(item.title);
-    setContent(item.content_md);
-    if (createdRef.current && !createdBaselineRef.current) {
-      createdBaselineRef.current = { title: item.title, content: item.content_md };
+    const nextTitle = titleRef.current.trim() || '未命名';
+    const body = contentRef.current;
+    if (nextTitle === savedRef.current.title && body === savedRef.current.content) {
+      return;
     }
-  }, []);
+    try {
+      const db = await getDb();
+      await saveItem(db, { id: item.id, title: nextTitle, contentMd: body });
+      savedRef.current = { title: nextTitle, content: body };
+    } catch (error) {
+      console.log('[Moxia] autosave item failed', error);
+    }
+  }, [contentRef]);
+
+  const autosave = useAutosave({ save, delay: AUTOSAVE_DELAY });
+
+  const applyItem = useCallback(
+    (item: LoreItemRow) => {
+      itemRef.current = item;
+      titleRef.current = item.title;
+      savedRef.current = { title: item.title, content: item.content_md };
+      setTitle(item.title);
+      setContent(item.content_md, {
+        start: item.content_md.length,
+        end: item.content_md.length,
+      });
+      if (createdRef.current && !createdBaselineRef.current) {
+        createdBaselineRef.current = { title: item.title, content: item.content_md };
+      }
+    },
+    [setContent],
+  );
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -225,8 +211,8 @@ export function ItemEditScreen() {
    * does not linger in the list.
    */
   const handleLeave = useCallback(async () => {
-    clearTimer();
-    await saveQueueRef.current;
+    autosave.cancel();
+    await autosave.flush();
     const item = itemRef.current;
     if (!item) {
       return;
@@ -238,47 +224,41 @@ export function ItemEditScreen() {
       } catch (error) {
         console.log('[Moxia] discard empty item failed', error);
       }
-      return;
     }
-    await enqueueSave();
-  }, [clearTimer, enqueueSave, isUntouchedNewCard]);
+  }, [autosave.cancel, autosave.flush, isUntouchedNewCard]);
 
   /** Explicit save from the header: persist immediately, then leave. */
   const handleSaveAndExit = useCallback(() => {
-    clearTimer();
+    autosave.cancel();
     // An explicit save always keeps the card, even if untouched (no line typed).
     createdRef.current = false;
-    enqueueSave()
-      .catch(error => console.log('[Moxia] save and exit failed', error))
-      .finally(() => {
-        navigation.goBack();
-      });
-  }, [clearTimer, enqueueSave, navigation]);
+    autosave.flush().finally(() => {
+      navigation.goBack();
+    });
+  }, [autosave.cancel, autosave.flush, navigation]);
 
   /** Jump to the AI Tab. Single-document self is handled in buildSetup, so only
    * card-list edits pass their itemId (as the current @ association). */
   const handleOpenAi = useCallback(() => {
-    clearTimer();
-    enqueueSave()
-      .catch(error => console.log('[Moxia] save before AI failed', error))
-      .finally(() => {
-        const cat = categoryRef.current;
-        if (!cat?.id || !cat.card_template_id) {
-          navigation
-            .getParent<BottomTabNavigationProp<TabParamList>>()
-            ?.navigate('Ai', {});
-          return;
-        }
-        const target = {
-          categoryId: cat.id,
-          mode: 'edit' as const,
-          ...(cat.view === 'document' ? {} : { itemId: itemRef.current?.id }),
-        };
+    autosave.cancel();
+    autosave.flush().finally(() => {
+      const cat = categoryRef.current;
+      if (!cat?.id || !cat.card_template_id) {
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', target);
-      });
-  }, [clearTimer, enqueueSave, navigation]);
+          ?.navigate('Ai', {});
+        return;
+      }
+      const target = {
+        categoryId: cat.id,
+        mode: 'edit' as const,
+        ...(cat.view === 'document' ? {} : { itemId: itemRef.current?.id }),
+      };
+      navigation
+        .getParent<BottomTabNavigationProp<TabParamList>>()
+        ?.navigate('Ai', target);
+    });
+  }, [autosave.cancel, autosave.flush, navigation]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -300,95 +280,52 @@ export function ItemEditScreen() {
     return sub;
   }, [navigation, handleLeave]);
 
-  // Flush pending edits when the app goes to the background.
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (state !== 'active') {
-        clearTimer();
-        enqueueSave().catch(error => console.log('[Moxia] background save failed', error));
-      }
-    });
-    return () => sub.remove();
-  }, [clearTimer, enqueueSave]);
-
   const handleChangeTitle = useCallback(
     (value: string) => {
       titleRef.current = value;
       setTitle(value);
-      scheduleAutosave();
+      autosave.schedule();
     },
-    [scheduleAutosave],
+    [autosave.schedule],
   );
 
   const handleChangeContent = useCallback(
     (value: string) => {
-      const continued = applyListContinuation(contentRef.current, value);
-      const next = continued ? continued.text : value;
-      contentRef.current = next;
-      if (continued) {
-        pendingCursorRef.current = continued.selection;
-      }
-      setContent(next);
-      scheduleAutosave();
+      handleChangeText(value);
+      autosave.schedule();
     },
-    [scheduleAutosave],
+    [handleChangeText, autosave.schedule],
   );
-
-  const handleSelectionChange = useCallback(
-    (event: TextInputSelectionChangeEvent) => {
-      selectionRef.current = event.nativeEvent.selection;
-    },
-    [],
-  );
-
-  const applyResult = useCallback(
-    (result: Result) => {
-      contentRef.current = result.text;
-      selectionRef.current = result.selection;
-      pendingCursorRef.current = result.selection;
-      setContent(result.text);
-      scheduleAutosave();
-    },
-    [scheduleAutosave],
-  );
-
-  useEffect(() => {
-    const pending = pendingCursorRef.current;
-    if (!pending) {
-      return;
-    }
-    pendingCursorRef.current = null;
-    const raf = requestAnimationFrame(() => {
-      inputRef.current?.setSelection(pending.start, pending.end);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [content]);
 
   const handleHeading = useCallback(
     (level: 2 | 3) => {
-      applyResult(toggleHeading(contentRef.current, selectionRef.current, level));
+      heading(level);
+      autosave.schedule();
     },
-    [applyResult],
+    [heading, autosave.schedule],
   );
 
   const handleUnordered = useCallback(() => {
-    applyResult(toggleUnordered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
+    unordered();
+    autosave.schedule();
+  }, [unordered, autosave.schedule]);
 
   const handleOrdered = useCallback(() => {
-    applyResult(toggleOrdered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
+    ordered();
+    autosave.schedule();
+  }, [ordered, autosave.schedule]);
 
   const handleOpenPicker = useCallback(() => {
     pendingSelRef.current = selectionRef.current;
     setPickerOpen(true);
-  }, []);
+  }, [selectionRef]);
 
   const handleSelectRef = useCallback(
     (selected: { id: string; title: string }) => {
-      applyResult(insertRef(contentRef.current, pendingSelRef.current, selected.id, selected.title));
+      insertRefAt(pendingSelRef.current, selected.id, selected.title);
+      autosave.schedule();
     },
-    [applyResult],
+    [insertRefAt, autosave.schedule],
   );
 
   if (loading) {
@@ -452,7 +389,7 @@ export function ItemEditScreen() {
           value={content}
           onChangeText={handleChangeContent}
           onSelectionChange={handleSelectionChange}
-          onBlur={() => enqueueSave().catch(error => console.log('[Moxia] save failed', error))}
+          onBlur={() => void autosave.flush()}
           placeholder="写下这张卡片的内容…"
           placeholderTextColor={colors.textMuted}
           selectionColor={colors.accent}

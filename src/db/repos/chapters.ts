@@ -1,24 +1,13 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { countWords } from '../../lib/wordcount';
-import { nextSort, now, queryAll, queryOne, run } from '../sql';
+import { escapeLike, nextSort, now, queryAll, queryOne, run } from '../sql';
 import type { ChapterRow, ChapterStatus } from '../types';
-
-const STATUS_VALUES: ChapterStatus[] = ['draft', 'done', 'revise'];
-
-export function isChapterStatus(value: string): value is ChapterStatus {
-  return (STATUS_VALUES as string[]).includes(value);
-}
 
 export type ChapterFilter = {
   status?: ChapterStatus | 'all';
   query?: string;
 };
-
-/** Escape LIKE wildcards so user input is matched literally. */
-function escapeLike(input: string): string {
-  return input.replace(/[%_\\]/g, ch => `\\${ch}`);
-}
 
 export async function listChapters(db: DB, bookId: string): Promise<ChapterRow[]> {
   return queryAll<ChapterRow>(
@@ -61,7 +50,14 @@ export async function getChapter(db: DB, id: string): Promise<ChapterRow | null>
 
 export async function createChapter(
   db: DB,
-  input: { bookId: string; title?: string; content?: string; volumeId?: string | null },
+  input: {
+    bookId: string;
+    title?: string;
+    content?: string;
+    outline?: string;
+    status?: ChapterStatus;
+    volumeId?: string | null;
+  },
 ): Promise<ChapterRow> {
   const id = makeId();
   const ts = now();
@@ -84,22 +80,26 @@ export async function createChapter(
     title = `第${maxIndex + 1}章`;
   }
   const content = input.content ?? '';
+  const outline = input.outline ?? '';
+  const status: ChapterStatus = input.status ?? 'draft';
   const volumeId = input.volumeId ?? null;
+  const wordCount = countWords(content);
   await run(
     db,
     `INSERT INTO chapters
-       (id, book_id, title, content, status, word_count, summary, summary_at,
+       (id, book_id, title, content, outline, status, word_count, summary, summary_at,
         volume_id, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'draft', ?, NULL, NULL, ?, ?, ?, ?)`,
-    [id, input.bookId, title, content, countWords(content), volumeId, sort, ts, ts],
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+    [id, input.bookId, title, content, outline, status, wordCount, volumeId, sort, ts, ts],
   );
   return {
     id,
     book_id: input.bookId,
     title,
     content,
-    status: 'draft',
-    word_count: countWords(content),
+    outline,
+    status,
+    word_count: wordCount,
     summary: null,
     summary_at: null,
     volume_id: volumeId,
@@ -125,6 +125,18 @@ export async function updateChapterContent(
 export async function updateChapterTitle(db: DB, id: string, title: string): Promise<void> {
   await run(db, 'UPDATE chapters SET title = ?, updated_at = ? WHERE id = ?', [
     title.trim() || '未命名章节',
+    now(),
+    id,
+  ]);
+}
+
+export async function updateChapterOutline(
+  db: DB,
+  id: string,
+  outline: string,
+): Promise<void> {
+  await run(db, 'UPDATE chapters SET outline = ?, updated_at = ? WHERE id = ?', [
+    outline,
     now(),
     id,
   ]);
@@ -164,6 +176,8 @@ export async function duplicateChapter(db: DB, id: string): Promise<ChapterRow |
     bookId: source.book_id,
     title: `${source.title} 副本`,
     content: source.content,
+    outline: source.outline,
+    status: source.status,
   });
 }
 

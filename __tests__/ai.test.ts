@@ -5,7 +5,6 @@
 import { assembleSystem, protocolForOutput } from '../src/ai/contextBuilder';
 import { makeTitle } from '../src/ai/sessionUtils';
 import {
-  firstModel,
   inferProviderByBaseUrl,
   mergeExtra,
   parseExtra,
@@ -93,6 +92,7 @@ describe('assembleSystem', () => {
     expect(auto).toContain('卡片格式');
     expect(auto).toContain('按用户需求选择输出形态');
     expect(auto).toContain('先用 question 追问');
+    expect(auto).toContain('分类必须与 item.categoryName 一致');
     // cards → schema + card rules + forced cards instruction.
     const cards = protocolForOutput('cards') ?? '';
     expect(cards).toContain('卡片格式');
@@ -260,11 +260,5 @@ describe('model list helpers', () => {
 
   it('serializes a trimmed, de-duplicated list', () => {
     expect(serializeModels([' a ', 'a', 'b', ''])).toBe('["a","b"]');
-  });
-
-  it('resolves the primary model (first listed, else legacy model)', () => {
-    expect(firstModel({ model: 'b', models_json: '["a","b"]' })).toBe('a');
-    expect(firstModel({ model: 'b', models_json: '[]' })).toBe('b');
-    expect(firstModel({ model: '', models_json: '[]' })).toBe('');
   });
 });

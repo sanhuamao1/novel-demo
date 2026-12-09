@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { NavigationAction, RouteProp } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
@@ -27,6 +27,7 @@ import {
   updateConfig,
 } from '../../db/repos/aiConfigs';
 import type { AiConfigRow } from '../../db/types';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   PROVIDERS,
   REASONING_EFFORTS,
@@ -139,7 +140,6 @@ export function AiConfigEditScreen() {
   const [config, setConfig] = useState<AiConfigRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
   const [usedProviders, setUsedProviders] = useState<Set<ProviderKey>>(new Set());
   const [showKey, setShowKey] = useState(false);
@@ -153,7 +153,6 @@ export function AiConfigEditScreen() {
   const formRef = useRef<Form>(EMPTY_FORM);
   const originalRef = useRef<Form>(EMPTY_FORM);
   const baseExtraRef = useRef<ExtraJson>({});
-  const allowLeaveRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,42 +235,56 @@ export function AiConfigEditScreen() {
   const canSave =
     form.baseUrl.trim().length > 0 && validModels.length > 0;
 
-  const persist = useCallback(async () => {
-    const current = formRef.current;
-    const models = nonEmptyModels(current.models);
-    if (!current.baseUrl.trim() || models.length === 0) {
-      throw new Error('请填写 Base URL 并至少添加一个模型');
-    }
+  const buildInput = useCallback((current: Form) => {
     const provider = getProvider(current.provider);
-    const db = await getDb();
+    const models = nonEmptyModels(current.models);
     const extra = mergeExtra(baseExtraRef.current, {
       provider: current.provider,
       topP: current.topP,
       thinkingEnabled: current.thinkingEnabled,
       reasoningEffort: current.reasoningEffort,
     });
-    const input = {
-      name: current.name.trim() || provider.name,
-      base_url: normalizeBaseUrl(current.baseUrl),
-      api_key: current.apiKey.trim(),
-      models,
-      provider: current.provider,
-      temperature: parseTemperature(current.temperature),
-      // Not user-editable: derive from the model's built-in ceiling, falling
-      // back to the stored value for unknown / custom models.
-      max_tokens: modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens),
-      extra_json: serializeExtra(extra),
+    return {
+      extra,
+      input: {
+        name: current.name.trim() || provider.name,
+        base_url: normalizeBaseUrl(current.baseUrl),
+        api_key: current.apiKey.trim(),
+        models,
+        provider: current.provider,
+        temperature: parseTemperature(current.temperature),
+        // Not user-editable: derive from the model's built-in ceiling, falling
+        // back to the stored value for unknown / custom models.
+        max_tokens: modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens),
+        extra_json: serializeExtra(extra),
+      },
     };
+  }, []);
+
+  const persist = useCallback(async () => {
+    const current = formRef.current;
+    const { input, extra } = buildInput(current);
+    if (!input.base_url || input.models.length === 0) {
+      throw new Error('请填写 Base URL 并至少添加一个模型');
+    }
+    const db = await getDb();
     if (isNew) {
       await createConfig(db, input);
     } else if (config) {
       await updateConfig(db, config.id, input);
     }
     baseExtraRef.current = extra;
-    const saved: Form = { ...current, models };
+    const saved: Form = { ...current, models: input.models };
     originalRef.current = saved;
     formRef.current = saved;
-  }, [config, isNew]);
+  }, [buildInput, config, isNew]);
+
+  const guard = useUnsavedChangesGuard({
+    isDirty,
+    save: persist,
+    onSaveError: error =>
+      toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。'),
+  });
 
   const save = useCallback(async () => {
     if (saving) {
@@ -280,64 +293,25 @@ export function AiConfigEditScreen() {
     setSaving(true);
     try {
       await persist();
-      allowLeaveRef.current = true;
+      guard.allowLeave();
       navigation.goBack();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '请稍后重试。');
       setSaving(false);
     }
-  }, [saving, persist, navigation, toast]);
-
-  useEffect(() => {
-    const sub = navigation.addListener('beforeRemove', event => {
-      if (allowLeaveRef.current || !isDirty()) {
-        return;
-      }
-      event.preventDefault();
-      setPendingLeave(event.data.action);
-    });
-    return sub;
-  }, [navigation, isDirty]);
-
-  const leave = useCallback(
-    async (saveFirst: boolean) => {
-      const action = pendingLeave;
-      setPendingLeave(null);
-      if (!action) {
-        return;
-      }
-      if (saveFirst) {
-        try {
-          await persist();
-        } catch (error) {
-          toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。');
-          return;
-        }
-      }
-      allowLeaveRef.current = true;
-      navigation.dispatch(action);
-    },
-    [pendingLeave, persist, navigation, toast],
-  );
+  }, [saving, persist, guard, navigation, toast]);
 
   const requestConfig = useCallback(() => {
-    const current = formRef.current;
-    const extra = mergeExtra(baseExtraRef.current, {
-      provider: current.provider,
-      topP: current.topP,
-      thinkingEnabled: current.thinkingEnabled,
-      reasoningEffort: current.reasoningEffort,
-    });
-    const models = nonEmptyModels(current.models);
+    const { input } = buildInput(formRef.current);
     return {
-      base_url: normalizeBaseUrl(current.baseUrl),
-      api_key: current.apiKey.trim(),
-      model: models[0] ?? '',
-      temperature: parseTemperature(current.temperature),
-      max_tokens: modelMaxOutputTokens(models[0]) ?? parseMaxTokens(current.maxTokens),
-      extra_json: serializeExtra(extra),
+      base_url: input.base_url,
+      api_key: input.api_key,
+      model: input.models[0] ?? '',
+      temperature: input.temperature,
+      max_tokens: input.max_tokens,
+      extra_json: input.extra_json,
     };
-  }, []);
+  }, [buildInput]);
 
   const handleTest = useCallback(async () => {
     const current = formRef.current;
@@ -671,23 +645,22 @@ export function AiConfigEditScreen() {
 
       <ActionSheet
         visible={providerSheet}
-        title="选择厂商"
         items={providerItems}
         onClose={() => setProviderSheet(false)}
       />
 
       <ChoiceDialog
-        visible={pendingLeave !== null}
+        visible={guard.pendingLeave}
         title="尚未保存"
         message="当前有未保存的更改。"
-        onCancel={() => setPendingLeave(null)}
+        onCancel={guard.cancelLeave}
         actions={[
-          { label: '取消', onPress: () => setPendingLeave(null) },
+          { label: '取消', onPress: guard.cancelLeave },
           {
             label: '直接返回',
             variant: 'danger',
             onPress: () => {
-              leave(false).catch(error =>
+              guard.leave(false).catch(error =>
                 console.log('[Moxia] leave AI config failed', error),
               );
             },
@@ -696,7 +669,7 @@ export function AiConfigEditScreen() {
             label: '保存并返回',
             variant: 'primary',
             onPress: () => {
-              leave(true).catch(error =>
+              guard.leave(true).catch(error =>
                 console.log('[Moxia] leave AI config failed', error),
               );
             },

@@ -22,7 +22,6 @@ import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
-import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { getVolumeCategory } from '../../db/repos/categories';
 import {
@@ -35,13 +34,9 @@ import {
   updateChapterTitle,
   type ChapterFilter,
 } from '../../db/repos/chapters';
-import {
-  createItem,
-  deleteItemCascade,
-  listByCategory,
-  renameItemCascade,
-} from '../../db/repos/items';
+import { createItem, listByCategory } from '../../db/repos/items';
 import type { CategoryRow, ChapterRow, ChapterStatus, LoreItemRow } from '../../db/types';
+import { useCardActions } from '../../hooks/useCardActions';
 import {
   CHAPTER_STATUS_COLOR,
   CHAPTER_STATUS_LABEL,
@@ -58,10 +53,16 @@ type Anchor = { x: number; y: number; w: number; h: number };
 
 const FILTERS: { key: ChapterFilter['status']; label: string }[] = [
   { key: 'all', label: '全部' },
+  { key: 'pending', label: '待写' },
   { key: 'draft', label: '草稿' },
   { key: 'done', label: '完成' },
-  { key: 'revise', label: '待改' },
 ];
+
+/** Default scaffold written into `outline` when creating a bare 章纲. */
+const OUTLINE_TEMPLATE = '- 目标：\n- 看点：';
+
+/** Which field the list is showing: chapter 正文 vs 章纲. */
+type ListView = 'body' | 'outline';
 
 /** Flattened list model: folder headers (non-draggable) + chapter rows. */
 type Entry =
@@ -70,16 +71,18 @@ type Entry =
 
 type RowProps = {
   chapter: ChapterRow;
+  view: ListView;
   onOpen: () => void;
   onMenu: () => void;
   onStatus: (anchor: Anchor) => void;
   onBeforeDrag: () => void;
 };
 
-function ChapterRowView({ chapter, onOpen, onMenu, onStatus, onBeforeDrag }: RowProps) {
+function ChapterRowView({ chapter, view, onOpen, onMenu, onStatus, onBeforeDrag }: RowProps) {
   const drag = useReorderableDrag();
   const dotRef = useRef<ComponentRef<typeof View>>(null);
-  const summary = chapter.summary?.split('\n')[0];
+  const isOutline = view === 'outline';
+  const previewLine = isOutline ? chapter.outline?.split('\n')[0] : chapter.summary?.split('\n')[0];
 
   const openStatus = () => {
     dotRef.current?.measureInWindow((x, y, w, h) => onStatus({ x, y, w, h }));
@@ -107,11 +110,13 @@ function ChapterRowView({ chapter, onOpen, onMenu, onStatus, onBeforeDrag }: Row
           <Text style={styles.rowTitle} numberOfLines={1}>
             {chapter.title}
           </Text>
-          <Text style={styles.metaText}>{formatWordCount(chapter.word_count)} 字</Text>
+          {isOutline ? null : (
+            <Text style={styles.metaText}>{formatWordCount(chapter.word_count)} 字</Text>
+          )}
         </View>
-        {summary ? (
+        {previewLine ? (
           <Text style={styles.rowSummary} numberOfLines={1}>
-            {summary}
+            {previewLine}
           </Text>
         ) : null}
       </Pressable>
@@ -134,7 +139,6 @@ export function ChapterListScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
-  const toast = useToast();
 
   const [chapters, setChapters] = useState<ChapterRow[]>([]);
   const [volumes, setVolumes] = useState<LoreItemRow[]>([]);
@@ -142,6 +146,7 @@ export function ChapterListScreen() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const [statusFilter, setStatusFilter] = useState<ChapterFilter['status']>('all');
+  const [listView, setListView] = useState<ListView>('body');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -173,6 +178,8 @@ export function ChapterListScreen() {
     setVolumes(volumeRows);
   }, [bookId]);
 
+  const cardActions = useCardActions(load);
+
   useFocusEffect(
     useCallback(() => {
       load().catch(error => console.log('[Moxia] load chapters failed', error));
@@ -188,7 +195,8 @@ export function ChapterListScreen() {
       if (term) {
         return (
           chapter.title.toLowerCase().includes(term) ||
-          chapter.content.toLowerCase().includes(term)
+          chapter.content.toLowerCase().includes(term) ||
+          chapter.outline.toLowerCase().includes(term)
         );
       }
       return true;
@@ -230,10 +238,38 @@ export function ChapterListScreen() {
         return;
       }
       const db = await getDb();
-      const chapter = await createChapter(db, { bookId, volumeId });
-      navigation.navigate('ChapterEditor', { chapterId: chapter.id });
+      const chapter = await createChapter(db, { bookId, volumeId, status: 'draft' });
+      navigation.navigate('ChapterEditor', { chapterId: chapter.id, view: 'body' });
     },
     [bookId, navigation],
+  );
+
+  const handleAddOutline = useCallback(
+    async (volumeId: string | null) => {
+      if (!bookId) {
+        return;
+      }
+      const db = await getDb();
+      const chapter = await createChapter(db, {
+        bookId,
+        volumeId,
+        status: 'pending',
+        outline: OUTLINE_TEMPLATE,
+      });
+      navigation.navigate('ChapterEditor', { chapterId: chapter.id, view: 'outline' });
+    },
+    [bookId, navigation],
+  );
+
+  /** Folder-header ＋ and the empty-state CTA follow the current list view. */
+  const handleAddInView = useCallback(
+    (volumeId: string | null) => {
+      if (listView === 'outline') {
+        return handleAddOutline(volumeId);
+      }
+      return handleAddChapter(volumeId);
+    },
+    [listView, handleAddChapter, handleAddOutline],
   );
 
   const handleAddVolume = useCallback(async () => {
@@ -329,42 +365,28 @@ export function ChapterListScreen() {
 
   const handleRenameVolume = useCallback(
     async (title: string) => {
-      if (!renamingVolume) {
+      const target = renamingVolume;
+      if (!target) {
         return;
       }
-      const db = await getDb();
-      const result = await renameItemCascade(db, {
-        id: renamingVolume.id,
-        bookId: renamingVolume.book_id,
-        oldTitle: renamingVolume.title,
-        newTitle: title,
-      });
       setRenamingVolume(null);
-      await load();
-      if (result.refCount > 0 || result.relationCount > 0) {
-        toast.success(
-          `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
-        );
-      }
+      await cardActions.rename(target, title);
     },
-    [renamingVolume, load, toast],
+    [renamingVolume, cardActions],
   );
 
   const handleDeleteVolume = useCallback(async () => {
-    if (!deletingVolume) {
+    const target = deletingVolume;
+    if (!target) {
       return;
     }
-    const db = await getDb();
-    await deleteItemCascade(db, {
-      id: deletingVolume.id,
-      bookId: deletingVolume.book_id,
-    });
     setDeletingVolume(null);
-    await load();
-  }, [deletingVolume, load]);
+    await cardActions.remove(target);
+  }, [deletingVolume, cardActions]);
 
   const addMenuItems: ActionSheetItem[] = [
     { label: '新建章', onPress: () => handleAddChapter(null) },
+    { label: '新建章纲', onPress: () => handleAddOutline(null) },
     { label: '新建篇', onPress: () => handleAddVolume() },
   ];
 
@@ -446,7 +468,7 @@ export function ChapterListScreen() {
           </Pressable>
           <Pressable
             onPress={() => {
-              handleAddChapter(volume.id).catch(error =>
+              handleAddInView(volume.id).catch(error =>
                 console.log('[Moxia] add chapter to volume failed', error),
               );
             }}
@@ -466,7 +488,13 @@ export function ChapterListScreen() {
       <View style={item.indented ? styles.indentedRow : undefined}>
         <ChapterRowView
           chapter={chapter}
-          onOpen={() => navigation.navigate('ChapterEditor', { chapterId: chapter.id })}
+          view={listView}
+          onOpen={() =>
+            navigation.navigate('ChapterEditor', {
+              chapterId: chapter.id,
+              view: listView === 'outline' ? 'outline' : 'body',
+            })
+          }
           onMenu={() => setMenuChapter(chapter)}
           onStatus={anchor => {
             setStatusChapter(chapter);
@@ -503,16 +531,16 @@ export function ChapterListScreen() {
           </>
         ) : (
           <>
-            <View style={styles.filterPills}>
-              {FILTERS.map(filter => {
-                const active = filter.key === statusFilter;
+            <View style={styles.viewToggle}>
+              {(['body', 'outline'] as ListView[]).map(v => {
+                const active = v === listView;
                 return (
                   <Pressable
-                    key={filter.key}
-                    onPress={() => setStatusFilter(filter.key)}
-                    style={[styles.filterPill, active && styles.filterPillActive]}>
-                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                      {filter.label}
+                    key={v}
+                    onPress={() => setListView(v)}
+                    style={[styles.viewToggleBtn, active && styles.viewToggleBtnActive]}>
+                    <Text style={[styles.viewToggleText, active && styles.viewToggleTextActive]}>
+                      {v === 'body' ? '章节' : '章纲'}
                     </Text>
                   </Pressable>
                 );
@@ -533,6 +561,24 @@ export function ChapterListScreen() {
         )}
       </View>
 
+      {searchOpen ? null : (
+        <View style={styles.filterRow}>
+          {FILTERS.map(filter => {
+            const active = filter.key === statusFilter;
+            return (
+              <Pressable
+                key={filter.key}
+                onPress={() => setStatusFilter(filter.key)}
+                style={[styles.filterPill, active && styles.filterPillActive]}>
+                <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                  {filter.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
       {empty ? (
         <EmptyState
           title={
@@ -540,7 +586,7 @@ export function ChapterListScreen() {
           }
           body={
             chapters.length === 0 && volumes.length === 0
-              ? '点击右侧 ＋ 写下第一章或新建一篇。'
+              ? '点击右侧 ＋ 新建章、章纲或篇。'
               : '换个筛选或关键词试试。'
           }
         />
@@ -562,28 +608,24 @@ export function ChapterListScreen() {
 
       <ActionSheet
         visible={addMenuOpen}
-        title="新建"
         items={addMenuItems}
         onClose={() => setAddMenuOpen(false)}
       />
 
       <ActionSheet
         visible={menuChapter !== null}
-        title={menuChapter?.title}
         items={chapterMenuItems}
         onClose={() => setMenuChapter(null)}
       />
 
       <ActionSheet
         visible={movingChapter !== null}
-        title={movingChapter ? `移动《${movingChapter.title}》` : undefined}
         items={moveItems}
         onClose={() => setMovingChapter(null)}
       />
 
       <ActionSheet
         visible={menuVolume !== null}
-        title={menuVolume?.title}
         items={volumeMenuItems}
         onClose={() => setMenuVolume(null)}
       />
@@ -657,6 +699,38 @@ const styles = StyleSheet.create({
   },
   headerSearch: {
     flex: 1,
+  },
+  viewToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  viewToggleBtn: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  viewToggleBtnActive: {
+    backgroundColor: colors.accent,
+  },
+  viewToggleText: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  viewToggleTextActive: {
+    color: colors.onAccent,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
   },
   filterPills: {
     flexDirection: 'row',

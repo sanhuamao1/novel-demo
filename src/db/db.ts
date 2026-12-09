@@ -153,10 +153,6 @@ export function getDb(): Promise<DB> {
   return dbPromise;
 }
 
-export function getDbSync(): DB | null {
-  return db;
-}
-
 /**
  * Drop the current connection and delete the database file (BootGate "clear
  * data" action). The next `getDb()` rebuilds schema + seed from scratch.

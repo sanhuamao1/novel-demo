@@ -1,7 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { CATEGORY } from '../../lib/keys';
-import { nextSort, now, queryAll, queryOne, run, type Scalar } from '../sql';
+import { nextSort, now, queryAll, queryOne, run, updateById, type Executor } from '../sql';
 import type { CategoryRow, CategoryView } from '../types';
 
 export type CategoryPatch = Partial<{
@@ -16,18 +16,6 @@ export type CategoryPatch = Partial<{
   card_template_id: string | null;
 }>;
 
-const PATCH_COLUMNS: Record<keyof CategoryPatch, string> = {
-  name: 'name',
-  icon: 'icon',
-  view: 'view',
-  enable_relation: 'enable_relation',
-  rel_forward: 'rel_forward',
-  rel_both: 'rel_both',
-  rel_own: 'rel_own',
-  rel_desc: 'rel_desc',
-  card_template_id: 'card_template_id',
-};
-
 /** Settings-grid categories only (`placement='lore'`), fixed sort order. */
 export async function listLoreCategories(db: DB, bookId: string): Promise<CategoryRow[]> {
   return queryAll<CategoryRow>(
@@ -37,8 +25,72 @@ export async function listLoreCategories(db: DB, bookId: string): Promise<Catego
   );
 }
 
+/** One entry per lore single-document category, with its backing card (if any). */
+export type LoreDocumentEntry = {
+  categoryId: string;
+  categoryName: string;
+  icon: string;
+  key: string | null;
+  cardTemplateId: string | null;
+  /** The category's single card id; null only for legacy rows (backfill on open). */
+  itemId: string | null;
+  title: string;
+  contentMd: string;
+};
+
+/**
+ * The book's lore document categories (作品 / 世界观 / 自定义文档) each paired
+ * with their single card. LEFT JOIN keeps a document category visible even if its
+ * card row is somehow missing; the caller backfills on open. The first card per
+ * category wins (document categories should only ever hold one).
+ */
+export async function listLoreDocuments(
+  db: DB,
+  bookId: string,
+): Promise<LoreDocumentEntry[]> {
+  const rows = await queryAll<{
+    categoryId: string;
+    categoryName: string;
+    icon: string;
+    key: string | null;
+    cardTemplateId: string | null;
+    itemId: string | null;
+    title: string | null;
+    contentMd: string | null;
+  }>(
+    db,
+    `SELECT c.id AS categoryId, c.name AS categoryName, c.icon AS icon, c.key AS key,
+            c.card_template_id AS cardTemplateId,
+            i.id AS itemId, i.title AS title, i.content_md AS contentMd
+       FROM lore_categories c
+       LEFT JOIN lore_items i ON i.category_id = c.id
+      WHERE c.book_id = ? AND c.placement = 'lore' AND c.view = 'document'
+      ORDER BY c.sort ASC, c.created_at ASC, i.sort ASC, i.created_at ASC`,
+    [bookId],
+  );
+  const seen = new Set<string>();
+  const out: LoreDocumentEntry[] = [];
+  for (const row of rows) {
+    if (seen.has(row.categoryId)) {
+      continue;
+    }
+    seen.add(row.categoryId);
+    out.push({
+      categoryId: row.categoryId,
+      categoryName: row.categoryName,
+      icon: row.icon,
+      key: row.key,
+      cardTemplateId: row.cardTemplateId,
+      itemId: row.itemId,
+      title: row.title ?? row.categoryName,
+      contentMd: row.contentMd ?? '',
+    });
+  }
+  return out;
+}
+
 /** Every category of a book (outline/event included) — reused by the outline tab. */
-export async function listCategories(db: DB, bookId: string): Promise<CategoryRow[]> {
+export async function listCategories(db: Executor, bookId: string): Promise<CategoryRow[]> {
   return queryAll<CategoryRow>(
     db,
     'SELECT * FROM lore_categories WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
@@ -109,14 +161,6 @@ export async function createCategory(
   const templateId = input.templateId ?? null;
   const sort = await nextSort(db, 'lore_categories', 'book_id = ?', [input.bookId]);
 
-  const initialContent = templateId
-    ? ((await queryOne<{ content: string }>(
-        db,
-        "SELECT content FROM md_templates WHERE id = ? AND kind = 'skeleton'",
-        [templateId],
-      ))?.content.trim() ?? '')
-    : '';
-
   await db.transaction(async tx => {
     await tx.execute(
       `INSERT INTO lore_categories
@@ -138,11 +182,12 @@ export async function createCategory(
       ],
     );
     if (input.view === 'document') {
+      // No skeleton body is prefilled — the template is only an AI reference.
       await tx.execute(
         `INSERT INTO lore_items
            (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-        [makeId(), input.bookId, id, name, initialContent, ts, ts],
+         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
+        [makeId(), input.bookId, id, name, ts, ts],
       );
     }
   });
@@ -174,22 +219,7 @@ export async function updateCategory(
   id: string,
   patch: CategoryPatch,
 ): Promise<void> {
-  const sets: string[] = [];
-  const params: Scalar[] = [];
-  for (const key of Object.keys(patch) as (keyof CategoryPatch)[]) {
-    const value = patch[key];
-    if (value === undefined) {
-      continue;
-    }
-    sets.push(`${PATCH_COLUMNS[key]} = ?`);
-    params.push(value);
-  }
-  if (sets.length === 0) {
-    return;
-  }
-  sets.push('updated_at = ?');
-  params.push(now(), id);
-  await run(db, `UPDATE lore_categories SET ${sets.join(', ')} WHERE id = ?`, params);
+  await updateById(db, 'lore_categories', id, patch);
 }
 
 /** Delete a custom category; its cards cascade (`ON DELETE CASCADE`). */

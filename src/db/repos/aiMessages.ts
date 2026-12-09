@@ -80,27 +80,51 @@ export async function deleteMessage(db: DB, id: string): Promise<void> {
   await run(db, 'DELETE FROM ai_messages WHERE id = ?', [id]);
 }
 
+function parseMeta(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Read-modify-write a message's `meta_json` inside one transaction, so
+ * concurrent merges (e.g. adopting two cards) don't lose updates.
+ */
+export async function updateMessageMeta(
+  db: DB,
+  id: string,
+  update: (meta: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  await db.transaction(async tx => {
+    const row = await queryOne<{ meta_json: string }>(
+      tx,
+      'SELECT meta_json FROM ai_messages WHERE id = ?',
+      [id],
+    );
+    if (!row) {
+      return;
+    }
+    const next = update(parseMeta(row.meta_json));
+    await run(tx, 'UPDATE ai_messages SET meta_json = ? WHERE id = ?', [
+      JSON.stringify(next),
+      id,
+    ]);
+  });
+}
+
 /** Merge fields into an existing message's `meta_json` (e.g. mark adopted). */
 export async function mergeMessageMeta(
   db: DB,
   id: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  const row = await getMessage(db, id);
-  if (!row) {
-    return;
-  }
-  let meta: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(row.meta_json);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      meta = parsed as Record<string, unknown>;
-    }
-  } catch {
-    meta = {};
-  }
-  await run(db, 'UPDATE ai_messages SET meta_json = ? WHERE id = ?', [
-    JSON.stringify({ ...meta, ...patch }),
-    id,
-  ]);
+  await updateMessageMeta(db, id, meta => ({ ...meta, ...patch }));
 }

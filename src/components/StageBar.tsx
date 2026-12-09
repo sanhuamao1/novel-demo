@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { StageStatus } from '../lib/stages';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -13,13 +13,16 @@ type Props = {
 };
 
 /**
- * 「导向」四段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
+ * 「导向」六段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
  * 接通且已完成/已解锁的段落可点击切换。
  */
 export function StageBar({ stages, currentIndex, activeIndex, onSelect }: Props) {
   const active = activeIndex ?? currentIndex;
   return (
-    <View style={styles.bar}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.bar}>
       {stages.map((stage, index) => {
         const done = stage.done;
         const isActive = index === active;
@@ -63,7 +66,7 @@ export function StageBar({ stages, currentIndex, activeIndex, onSelect }: Props)
           </View>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 

@@ -53,22 +53,17 @@ export function EditIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: 
   );
 }
 
-/** Sidebar/panel toggle icon — collapse or expand the card rail. */
-export function SidebarIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
+
+/** Outline/list icon — switch the chapter editor between 正文 and 章纲. */
+export function OutlineToggleIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        {...BASE}
-        d="M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"
-        stroke={color}
-        strokeWidth={strokeWidth}
-      />
-      <Path
-        {...BASE}
-        d="M9 4v16"
-        stroke={color}
-        strokeWidth={strokeWidth}
-      />
+      <Circle cx="5" cy="7" r="1.2" fill={color} stroke="none" />
+      <Circle cx="5" cy="12" r="1.2" fill={color} stroke="none" />
+      <Circle cx="5" cy="17" r="1.2" fill={color} stroke="none" />
+      <Path {...BASE} d="M9 7h11" stroke={color} strokeWidth={strokeWidth} />
+      <Path {...BASE} d="M9 12h11" stroke={color} strokeWidth={strokeWidth} />
+      <Path {...BASE} d="M9 17h7" stroke={color} strokeWidth={strokeWidth} />
     </Svg>
   );
 }

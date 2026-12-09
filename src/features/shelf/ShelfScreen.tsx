@@ -250,7 +250,6 @@ export function ShelfScreen() {
 
       <ActionSheet
         visible={menuBook !== null}
-        title={menuBook?.title}
         items={menuItems}
         onClose={() => setMenuBook(null)}
       />

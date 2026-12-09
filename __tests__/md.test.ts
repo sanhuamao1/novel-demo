@@ -10,7 +10,6 @@ import {
   insertRef,
   maskRefs,
   removeRef,
-  resolveRefNames,
   rewriteName,
   unescapeName,
 } from '../src/lib/refs';
@@ -217,7 +216,7 @@ describe('demoteRefs', () => {
   });
 });
 
-describe('maskRefs / resolveRefNames', () => {
+describe('maskRefs', () => {
   it('masks refs with placeholders and keeps offsets', () => {
     const md = 'A[[c:abcd1234|苏晚]]B';
     const { masked, map } = maskRefs(md);
@@ -225,14 +224,6 @@ describe('maskRefs / resolveRefNames', () => {
     expect(map).toHaveLength(1);
     expect(map[0]).toMatchObject({ id: 'abcd1234', name: '苏晚', start: 1, end: md.length - 1 });
     expect(masked).toBe(`A${map[0].token}B`);
-  });
-
-  it('resolves display names from the latest title map', () => {
-    const md = '[[c:abcd1234|旧名]]';
-    expect(resolveRefNames(md, new Map([['abcd1234', '新名']]))).toBe(
-      '[[c:abcd1234|新名]]',
-    );
-    expect(resolveRefNames(md, new Map())).toBe(md);
   });
 });
 

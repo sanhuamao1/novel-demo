@@ -1,12 +1,11 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { queryAll, queryOne } from '../db/sql';
+import type { Placement } from '../db/types';
 
 /**
  * Associations ("关联内容") are stored as `ContentRef[]`. Only three kinds exist,
  * one per content table. `chapter` with id `'current'` is the dynamic 本章 ref:
  * its body is supplied by the caller at request time.
- *
- * See docs/REFACTOR_CAPABILITIES.md.
  */
 export type ContentRef =
   | { kind: 'card'; id: string }
@@ -95,6 +94,19 @@ export function serializeContentRefs(refs: ContentRef[]): string {
 
 export function refKey(ref: ContentRef): string {
   return `${ref.kind}:${ref.id}`;
+}
+
+/** Concatenate ref lists in order, dropping duplicates by `refKey`. */
+export function mergeContentRefs(...lists: ContentRef[][]): ContentRef[] {
+  const out: ContentRef[] = [];
+  for (const list of lists) {
+    for (const ref of list) {
+      if (!out.some(existing => refKey(existing) === refKey(ref))) {
+        out.push(ref);
+      }
+    }
+  }
+  return out;
 }
 
 type CardBlockRow = {
@@ -256,7 +268,7 @@ export type CardCandidate = {
   categoryId: string;
   categoryName: string;
   /** `lore` (设定) / `outline` (大纲) / `narrative` (叙事) — drives the picker's top-level tabs. */
-  placement: 'lore' | 'outline' | 'narrative';
+  placement: Placement;
   /** `card` (card list) or `document` (single document). */
   view: 'card' | 'document';
 };

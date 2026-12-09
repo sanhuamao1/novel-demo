@@ -1,5 +1,10 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
+import {
+  parseSessionConfig,
+  serializeSessionConfig,
+  type SessionConfig,
+} from '../../lib/sessionConfig';
 import { now, queryAll, queryOne, run } from '../sql';
 import type { AiSessionRow } from '../types';
 
@@ -155,6 +160,34 @@ export async function setTitle(db: DB, id: string, title: string): Promise<void>
     now(),
     id,
   ]);
+}
+
+/** Replace a session's config JSON (e.g. user-edited associations). */
+export async function setConfigJson(db: DB, id: string, configJson: string): Promise<void> {
+  await run(db, 'UPDATE ai_sessions SET config_json = ?, updated_at = ? WHERE id = ?', [
+    configJson,
+    now(),
+    id,
+  ]);
+}
+
+/**
+ * Read-modify-write a session's config so concurrent patches (tags, adopted
+ * refs) never clobber each other with stale in-memory state.
+ */
+export async function updateSessionConfig(
+  db: DB,
+  id: string,
+  patch: (config: SessionConfig) => SessionConfig,
+): Promise<{ config: SessionConfig; configJson: string } | null> {
+  const session = await getSession(db, id);
+  if (!session) {
+    return null;
+  }
+  const config = patch(parseSessionConfig(session.config_json));
+  const configJson = serializeSessionConfig(config);
+  await setConfigJson(db, id, configJson);
+  return { config, configJson };
 }
 
 /** Update the capability/preset/config binding (only before the first turn). */

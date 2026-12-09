@@ -1,270 +1,149 @@
 # 数据字典（DATA.md）
 
-> **字段的唯一事实源。** `PRODUCT.md` 讲需求与行为、`TECH.md` 讲架构与实现、`WIREFRAMES.md` 讲页面草图，**字段语义一律以本文为准**。
-> 权威 DDL 见 `src/db/migrations.ts`；本文描述当前形态。
-
----
+字段与 JSON 契约的唯一事实源；权威 DDL 见 `src/db/migrations.ts`。
 
 ## 0. 通用约定
 
-- **主键 `id`**：`TEXT`，`lib/id.ts` 生成 12 位随机串。所有表（含内置模板、预设、分类）一律使用随机 `id`。
-- **稳定标识 `key`**：可空 `TEXT`。内置行用 `key` 定位；用户数据 `key` 为 `NULL`。全局表全局唯一，书级表 `(book_id, key)` 唯一。
-- **时间戳**：`created_at` / `updated_at` 为毫秒 `INTEGER`。
-- **排序**：`sort` 为 `REAL`；新行取当前最大值 +1。
-- **布尔**：以 `INTEGER 0/1` 存储。
-- **开发期重置策略**：`db/presets.ts` 的 `PRESET_VERSION` 变化时，`getDb()` 清空全部业务表并重播种，**仅保留 `ai_configs`（API Key）**。不做数据回填；行结构变更应递增该版本。
+- `id`：TEXT 主键，`lib/id.ts` 生成 12 位随机串。
+- `key`：可空的稳定标识。内置行有值，用户数据为 `NULL`；全局表全局唯一，书级表 `(book_id, key)` 唯一。
+- 时间：`created_at` / `updated_at` 为毫秒整数。
+- 排序：`sort` 为 REAL，新行取当前最大值 +1。
+- 布尔：INTEGER `0/1`。
+- 开发期重置：`PRESET_VERSION` 变化时清空全部业务表并重播种，仅保留 `ai_configs`。结构变化不做回填，直接递增版本。
 
----
+## 1. 表与字段
 
-## 1. 表总览
+```text
+books
+  id PK · title · status(writing|done|archived) · sort · created_at · updated_at
 
-| 表 | 用途 | 关键外键 |
-|---|---|---|
-| `books` | 书籍容器 | — |
-| `chapters` | 章节正文与摘要 | `book_id → books`、`volume_id → lore_items` |
-| `chapter_snapshots` | 章节版本快照 | `chapter_id → chapters` |
-| `md_templates` | 骨架模板（内置带 `key`） | — |
-| `ai_configs` | AI 厂商与模型配置 | — |
-| `presets` | 按书保存的会话预设 | `book_id → books` |
-| `lore_categories` | 分类（设定 / 大纲） | `book_id → books`、`card_template_id → md_templates` |
-| `lore_items` | 卡片（标题 + Markdown 正文） | `book_id → books`、`category_id → lore_categories` |
-| `ai_sessions` | AI 会话 | `book_id → books`、`preset_id → presets`、`ai_config_id → ai_configs` |
-| `ai_messages` | 会话消息 | `session_id → ai_sessions` |
-| `app_settings` | 键值设置 | — |
+chapters
+  id PK · book_id FK · title · content（纯文本）· outline（章纲）
+  status(pending|draft|done) · word_count · summary? · summary_at?
+  volume_id? FK(lore_items 篇纲卡；NULL=未分篇) · sort · created_at · updated_at
 
----
+chapter_snapshots
+  id PK · chapter_id FK · content · word_count
+  content_hash（去重）· trigger(manual|rollback|ai_adopt|session|import)
+  note? · locked · created_at
 
-## 2. 字段字典
+md_templates
+  id PK · key?（内置骨架的稳定 key）· name · kind('skeleton')
+  content · sort · created_at · updated_at
 
-> 「可变」列：`写` = 用户/运行时写入；`只读` = 创建后不改；`派生` = 由别处计算/镜像。
+ai_configs
+  id PK · name · base_url · api_key · model（默认模型）
+  models_json（string[]）· temperature · max_tokens · extra_json
+  sort · created_at · updated_at
 
-### books
+presets
+  id PK · book_id FK · name · icon · capability_key（保存时固定 'chat'）
+  instruction · attachments_json（ContentRef[]）· model_json（SceneModelJson）
+  sort · created_at · updated_at
 
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 书籍 id | 只读 |
-| `title` | TEXT | 书名 | 写（书架重命名） |
-| `status` | TEXT | `writing` / `done` / `archived` | 写 |
-| `sort` | REAL | 书架顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
+lore_categories
+  id PK · book_id? FK · name · icon · placement(lore|outline|narrative)
+  view(card|document) · enable_relation
+  rel_forward · rel_both · rel_own · rel_desc
+  relations_text · graph_layout_json · card_template_id? FK · key?
+  sort · created_at · updated_at
 
-### chapters
+lore_items
+  id PK · book_id FK · category_id FK · title · content_md
+  pinned · sort · created_at · updated_at
 
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 章节 id | 只读 |
-| `book_id` | TEXT FK | 所属书 | 只读 |
-| `title` | TEXT | 章节标题 | 写 |
-| `content` | TEXT | 正文（纯文本，不解析 Markdown） | 写 |
-| `status` | TEXT | `draft` / `done` / `revise` | 写 |
-| `word_count` | INTEGER | 去空白字数 | 派生 |
-| `summary` | TEXT? | AI 摘要（单章） | 写 |
-| `summary_at` | INTEGER? | 摘要生成时间 | 写 |
-| `volume_id` | TEXT? FK | 所属篇（`lore_items` 篇纲卡片 id）；空 = 未分篇；删篇置空不删章 | 写 |
-| `sort` | REAL | 章节顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
+ai_sessions
+  id PK · book_id? FK（NULL=全局起书会话）
+  capability_key · preset_id? FK · config_json（SessionConfig）
+  ai_config_id? FK · model? · title · system_snapshot?
+  pinned · unread · draft · turn_count · baseline_at
+  last_message_at? · created_at · updated_at
 
-### chapter_snapshots
+ai_messages
+  id PK · session_id FK · role(user|assistant|system) · content
+  status(streaming|done|error|aborted) · context_json? · meta_json
+  sort · created_at
 
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 快照 id | 只读 |
-| `chapter_id` | TEXT FK | 所属章节 | 只读 |
-| `content` | TEXT | 快照正文 | 只读 |
-| `word_count` | INTEGER | 快照字数 | 只读 |
-| `content_hash` | TEXT | 正文哈希（去重） | 只读 |
-| `trigger` | TEXT | `manual` / `rollback` / `ai_adopt` / `import` | 只读 |
-| `note` | TEXT? | 备注 | 只读 |
-| `locked` | INTEGER | 是否锁定 | 写 |
-| `created_at` | INTEGER | 创建时间 | 只读 |
+app_settings
+  key PK · value
+```
 
-### md_templates
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 随机 id | 只读 |
-| `key` | TEXT? | 内置骨架的稳定 key（如 `character`）；自定义为 `NULL` | 只读 |
-| `name` | TEXT | 模板名 | 写 |
-| `kind` | TEXT | 仅为 `skeleton`（骨架） | 只读 |
-| `content` | TEXT | Markdown 正文 | 写 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-> 内置判定：`key IS NOT NULL`。内置骨架不可删除，只可改名称与正文；自定义骨架可删除。
-
-### ai_configs
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 配置 id | 只读 |
-| `name` | TEXT | 厂商显示名 | 写 |
-| `base_url` | TEXT | API 基址 | 写 |
-| `api_key` | TEXT | 密钥（清库时唯一保留的数据） | 写 |
-| `model` | TEXT | 默认模型（= `models_json[0]`） | 写 |
-| `models_json` | TEXT | 可选模型 id 数组，如 `["deepseek-flash"]` | 写 |
-| `temperature` | REAL | 默认温度 | 写 |
-| `max_tokens` | INTEGER | 默认输出上限 | 写 |
-| `extra_json` | TEXT | 厂商预设 / 差异参数（见 §4） | 写 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-> 无「默认厂商」概念；上次使用的模型记在 `app_settings.aiLastModel`。
-
-### presets
-
-按书保存的会话预设：自包含的能力提示词、关联内容与模型。
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 随机 id | 只读 |
-| `book_id` | TEXT NOT NULL FK | 所属书（级联删除） | 只读 |
-| `name` | TEXT | 预设名 | 写 |
-| `icon` | TEXT | 图标键（可空） | 写 |
-| `capability_key` | TEXT | 绑定的能力 key；预设保存时固定 `'chat'` | 写 |
-| `instruction` | TEXT | 保存时冻结的系统提示词（能力 prompt + 补充提示词） | 写 |
-| `attachments_json` | TEXT | `ContentRef[]` 关联内容（见 §4） | 写 |
-| `model_json` | TEXT | 预设级模型覆盖（见 §4 `SceneModelJson`，可含温度 / top_p / 思考） | 写 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-### lore_categories
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 分类 id | 只读 |
-| `book_id` | TEXT? FK | 所属书（建书时复制预设分类） | 只读 |
-| `name` | TEXT | 分类名 | 写 |
-| `icon` | TEXT | 图标键（空则回退 `file`） | 写 |
-| `placement` | TEXT | `lore`（设定）/ `outline`（大纲） | 只读 |
-| `view` | TEXT | `card`（卡片列表）/ `document`（单篇文档） | 写 |
-| `enable_relation` | INTEGER | 是否开启关系视图 | 写 |
-| `rel_forward` | INTEGER | 关系类型：单向可用 | 写 |
-| `rel_both` | INTEGER | 关系类型：双向可用 | 写 |
-| `rel_own` | INTEGER | 关系类型：归属（父级包含子级）可用 | 写 |
-| `rel_desc` | INTEGER | 关系是否带描述（归属恒无描述） | 写 |
-| `relations_text` | TEXT | 一行一条关系文本（见 §4） | 写 |
-| `graph_layout_json` | TEXT | 关系图节点坐标（见 §4） | 写 |
-| `card_template_id` | TEXT? FK | 该分类的骨架；**作为「可 AI 生成」的依据**（有模板即可按分类生成），并在单文档内容为空时作为生成参考 | 写 |
-| `key` | TEXT? | 内置分类的稳定 key（如 `outline_volume`）；自定义为 `NULL` | 只读 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-### lore_items
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 卡片 id | 只读 |
-| `book_id` | TEXT FK | 所属书 | 只读 |
-| `category_id` | TEXT FK | 所属分类 | 只读 |
-| `title` | TEXT | 卡片标题（唯一性由应用层处理） | 写 |
-| `content_md` | TEXT | Markdown 正文（可含关联 ref） | 写 |
-| `pinned` | INTEGER | 是否置顶（同分类内排前） | 写 |
-| `sort` | REAL | 顺序 | 写 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-### ai_sessions
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 会话 id | 只读 |
-| `book_id` | TEXT? FK | 所属书；`NULL` = 全局（灵感起书） | 只读 |
-| `capability_key` | TEXT | 绑定能力 key；默认 `'chat'` | 写（首条消息后冻结配置） |
-| `preset_id` | TEXT? FK | 绑定的预设；`NULL` = 未用预设 | 写（首条消息后冻结配置） |
-| `config_json` | TEXT | 本次装配：`{ attachments, instruction, model? }` | 写（首条后冻结） |
-| `ai_config_id` | TEXT? FK | 会话级厂商覆盖 | 写 |
-| `model` | TEXT? | 会话级模型覆盖 | 写 |
-| `title` | TEXT | 会话标题 | 写 |
-| `system_snapshot` | TEXT? | 首轮构建并冻结的 system | 只读（冻结后） |
-| `pinned` | INTEGER | 置顶 | 写 |
-| `unread` | INTEGER | 未读红点 | 写 |
-| `draft` | TEXT | 输入草稿 | 写 |
-| `turn_count` | INTEGER | 轮数（>0 即已开始） | 派生 |
-| `baseline_at` | INTEGER | 首次生成内容的时间（0 = 未生成）；用于导向阶段的上游变更检测 | 派生 |
-| `last_message_at` | INTEGER? | 最后消息时间 | 派生 |
-| `created_at` / `updated_at` | INTEGER | 时间戳 | 派生 |
-
-### ai_messages
-
-| 字段 | 类型 | 含义 | 可变 |
-|---|---|---|---|
-| `id` | TEXT PK | 消息 id | 只读 |
-| `session_id` | TEXT FK | 所属会话 | 只读 |
-| `role` | TEXT | `user` / `assistant` / `system` | 只读 |
-| `content` | TEXT | 消息文本（卡片 / 问题为原始 JSON） | 写（流式） |
-| `status` | TEXT | `streaming` / `done` / `error` / `aborted` | 写 |
-| `context_json` | TEXT? | user 消息：当轮冻结信息（见 §4 `FrozenContext` / `TurnContext`） | 只读 |
-| `meta_json` | TEXT | assistant 消息：`{ type, capabilityKey, error, adopted }`（见 §4） | 写（完成后） |
-| `sort` | REAL | 顺序 | 只读 |
-| `created_at` | INTEGER | 创建时间 | 只读 |
-
-### app_settings
+`app_settings` 常用键：
 
 | key | 含义 |
 |---|---|
-| `currentBookId` | 当前打开的书 id |
-| `aiLastModel` | 上次使用的 `{ configId, model }`（仅 AI Tab 预选） |
-| `presetsVersion` | 当前数据播种时的 `PRESET_VERSION`（用于触发清库重建） |
-| `loreActiveCategory:<bookId>` | 设定 Tab 上次选中的分类 id（按书隔离） |
-| `capabilityOverrides` | 能力全局覆盖（设置 → 预设与能力 → 能力）：`{ [capabilityKey]: { prompt?, model? } }` |
+| `currentBookId` | 当前打开的书 |
+| `aiLastModel` | 上次使用的 `{ configId, model }` |
+| `presetsVersion` | 播种时的 `PRESET_VERSION` |
+| `aiTabMode` | `chat` / `stage` |
+| `loreActiveCategory:<bookId>` | 设定 Tab 上次分类 |
+| `capabilityOverrides` | `{ [capabilityKey]: { prompt?, model? } }` |
 
----
+约定：
 
-## 3. JSON 字段结构
+- 内置模板判定：`key IS NOT NULL`；内置模板可改名称 / 正文，不可删。
+- 分类 `key` 有值即预设分类：不可删、不可改 `placement` / `view`；可改名称、图标、关系设置、模板。
+- `card_template_id` 既是生成结构参考，也是「是否可 AI 生成」的依据。
+- 卡片标题唯一性由应用层处理，数据库不建唯一约束。
+
+## 2. JSON 契约
 
 ```ts
 // lore_categories.graph_layout_json
 type GraphLayout = { [itemId: string]: { x: number; y: number } };
 
-// lore_categories.relations_text（纯文本，一行一条；每端写 `标题#id`，id 为 12 位 [0-9a-z]）
+// lore_categories.relations_text：一行一条；每端写「标题#id」
 // 例：李长风#a1b2c3d4e5f6 -> 老刀#f6e5d4c3b2a1 | 师徒
 type Relation = {
-  from: string;            // 标题（显示缓存）
+  from: string;                    // 标题缓存
   to: string;
-  fromId: string;          // 卡片 id（身份）
+  fromId: string;                  // 卡片 id（身份）
   toId: string;
-  dir: 'forward' | 'both' | 'own'; // -> 或 - 或 >（归属：from 属于 to）
-  desc: string;            // 可能为空（own 恒为空）
-  line: number;            // 原始行号
+  dir: 'forward' | 'both' | 'own'; // -> | - | >（from 属于 to）
+  desc: string;                    // own 恒为空
+  line: number;
   raw: string;
 };
 
-// 预设 / 会话中的关联内容（唯一落库格式）
+// 预设 / 会话 / 能力关联内容的统一落库格式
 type ContentRef =
-  | { kind: 'card'; id: string }                 // lore_items（含文档卡）
-  | { kind: 'template'; id: string }             // md_templates
-  | { kind: 'chapter'; id: string | 'current' }; // 'current' = 本章（运行时解析）
+  | { kind: 'card'; id: string }
+  | { kind: 'template'; id: string }
+  | { kind: 'chapter'; id: string | 'current' }; // 'current' = 运行时本章
 
-// 能力在代码里描述的默认关联，建会话 / 存预设时解析为 ContentRef[]
+// 能力在代码中描述的默认关联，建会话 / 存预设时解析为 ContentRef[]
 type CapabilitySource =
-  | { kind: 'template'; key: string }   // template.key → 模板 id
-  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean } // 分类 key → 该分类卡片（可过滤正文）
-  | { kind: 'chapter'; current: true }; // → { kind: 'chapter', id: 'current' }
+  | { kind: 'template'; key: string }
+  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean }
+  | { kind: 'chapter'; current: true };
 
-// ai_sessions.config_json / presets 装配
+// ai_sessions.config_json
 type SessionConfig = {
-  attachments: ContentRef[];
-  instruction: string;
-  model?: SceneModelJson;
+  attachments: ContentRef[]; // 会话创建时的默认关联
+  adoptedRefs?: ContentRef[]; // 会话中采纳/更新过的卡片，后续轮自动附加
+  instruction: string;      // 预设补充指令
+  model?: SceneModelJson;   // 预设级模型覆盖
+  categoryId?: string;      // 仅通用 card 能力的生成目标分类
 };
 
-// 预设级 / 会话级 / 能力级模型覆盖（presets.model_json、config_json.model）
+// presets.model_json / config_json.model / 能力 model
 type SceneModelJson = {
-  configId?: string;                 // ai_configs.id
-  model?: string;                    // 须在厂商 models_json 内
-  temperature?: number;              // 0–2
+  configId?: string;        // ai_configs.id
+  model?: string;
+  temperature?: number;     // 0–2
   max_tokens?: number;
-  top_p?: number;                    // 0–1
+  top_p?: number;           // 0–1
   thinking?: { type: 'enabled' | 'disabled' };
-  reasoning_effort?: 'low' | 'high' | 'max'; // thinking=enabled 时
+  reasoning_effort?: 'low' | 'high' | 'max';
 };
 
 // ai_configs.models_json
-type ModelsJson = string[];          // 例如 ["deepseek-flash","deepseek-v4-pro"]
+type ModelsJson = string[];
 
 // ai_configs.extra_json
 type ExtraJson = {
-  provider?: 'deepseek' | 'agnes' | 'custom'; // 厂商预设（base_url 仍可编辑）
-  headers?: Record<string, string>;           // 额外请求头
+  provider?: 'deepseek' | 'agnes' | 'custom';
+  headers?: Record<string, string>;
   body?: {
     top_p?: number;
     thinking?: { type: 'enabled' | 'disabled' };
@@ -272,36 +151,38 @@ type ExtraJson = {
   };
 };
 
-// ai_messages.meta_json（assistant 消息）
+// ai_messages.meta_json（assistant）
 type MessageMeta = {
-  type: 'text' | 'cards' | 'question'; // 回复类型
+  type: 'text' | 'cards' | 'question';
   capabilityKey: string | null;
   error: string | null;
-  adopted: boolean;                    // 兼容旧字段（审核页全量采纳）
-  adoptedIndices: number[];            // 逐卡采纳的卡片索引
-  adoptedEntries?: { index: number; card: { categoryName: string; title: string; contentMd: string } }[]; // 逐卡采纳快照
+  adopted?: boolean;       // 旧字段：整条回复全量采纳
+  adoptedIndices?: number[];
+  adoptedEntries?: {
+    index: number;
+    card: { categoryName: string; title: string; contentMd: string; id?: string };
+  }[];
 };
 
-// ai_messages.context_json（user 消息：当轮冻结信息）
+// ai_messages.context_json（user；本轮冻结信息）
 type FrozenContext = {
   model: string;
   systemChars: number;
   capabilityKey: string;
   presetId: string | null;
-  turnRefs: ContentRef[];   // 本轮 @ 的关联内容
-  turnRender: string;       // 本轮冻结的关联内容 Markdown 快照
+  turnRefs: ContentRef[];   // 本轮 @ 的关联
+  turnRender: string;       // 本轮关联内容 Markdown 快照
 };
 
-// AI 返回的卡片载荷（reply.type = 'cards'）
+// 统一回复协议
 type CardItem = {
-  id?: string;              // 带合法 id = 更新已有卡；不带 = 新建
+  id?: string;              // 有合法 id = 更新已有卡
   categoryName: string;
   title: string;
   contentMd: string;
 };
 type CardsReply = { type: 'cards'; items: CardItem[] };
 
-// AI 返回的问题载荷（reply.type = 'question'）
 type QuestionReply = {
   type: 'question';
   topic: string;
@@ -311,106 +192,72 @@ type QuestionReply = {
   options: { id?: string; label: string; desc?: string; recommended?: boolean }[];
 };
 
-// AI 返回的纯文本载荷（reply.type = 'text'）
 type TextReply = { type: 'text'; content: string };
 ```
 
----
+## 3. 内置数据
 
-## 4. 内置标识与预设数据
+### 3.1 预设分类（15 个）
 
-### 4.1 内置标识
+`→` 单向、`—` 双向、`⊃` 归属、`desc` 是否带描述；图标为默认值。
 
-| 类别 | id | key | 说明 |
+| key | 名称 | placement | view | 关系 | 图标 |
+|---|---|---|---|---|---|
+| `work` | 作品 | lore | document | — | `book` |
+| `character` | 人物 | lore | card | → — ⊃ desc | `user` |
+| `place` | 地点 | lore | card | — | `map` |
+| `org` | 组织 | lore | card | → ⊃ desc | `landmark` |
+| `item` | 物品 | lore | card | — | `sword` |
+| `world` | 世界观 | lore | document | — | `globe` |
+| `outline_overall` | 总纲 | outline | document | — | `list` |
+| `outline_volume` | 篇纲 | outline | card | — | `tree` |
+| `event` | 事件 | outline | card | — | `zap` |
+| `narrative_goal` | 目标线 | narrative | document | — | `star` |
+| `narrative_relation` | 关系线 | narrative | card | — | `users` |
+| `narrative_growth` | 成长线 | narrative | card | — | `flame` |
+| `narrative_suspense` | 悬疑线 | narrative | card | — | `key` |
+| `narrative_world` | 世界线 | narrative | document | — | `globe` |
+| `narrative_theme` | 主题线 | narrative | document | — | `gem` |
+
+- 文档型（6 个）：`work` / `world` / `outline_overall` / `narrative_goal` / `narrative_world` / `narrative_theme`。建书时各建一张空文档卡。
+- 规划 Tab 三区：大纲 = `placement='outline'` 去掉 `event`；叙事 = `placement='narrative'`；事件 = `key='event'`。
+- 篇纲卡同时是章节页的「篇」来源。
+
+### 3.2 骨架模板（15 份）
+
+内置 `kind='skeleton'`，key 与分类 key 一一对应（`work` / `character` / `place` / `org` / `item` / `world` / `outline_overall` / `outline_volume` / `event` / `narrative_goal` / `narrative_relation` / `narrative_growth` / `narrative_suspense` / `narrative_world` / `narrative_theme`）。
+
+每份来源是 `src/db/skeletons/<key>.md`：正文模板 + 末尾 `` ```guide `` 围栏内的生成指引。`prompts.ts` 的 `CARD_MODULES` 载入并派生 `SKELETON_PROMPTS`；指引只进提示词，永不写入 `md_templates`。
+
+### 3.3 能力（代码常量）
+
+| key | 名称 | 输出 | 默认 sources |
 |---|---|---|---|
-| 骨架模板 | 随机 | `character` / `place` / `org` / `item` / `world` / `work` / `outline_overall` / `outline_volume` / `outline_chapter` / `event` | `key IS NOT NULL` 即内置；seed 按 key 幂等 |
-| 预设分类 | 随机 | 同上 10 个 key | 建书复制，`(book_id, key)` 唯一 |
-| 预设 | 随机 | — | 用户数据 |
+| `chat` | 默认对话 | auto | 无 |
+| `polish` | 润色 | text | 无（用选区） |
+| `summary` | 生成摘要 | text | `chapter:current` |
+| `card` | 卡片生成 | auto | 运行时按入口 / 分类构造 |
+| `map_work` | 导向·作品卡 | auto | `template:work` |
+| `map_character` | 导向·核心人物 | auto | `template:character` + `cards:work` |
+| `map_outline` | 总纲生成 | auto | `template:outline_overall` + `cards:work` + `cards:character` + `cards:world` |
 
-> 能力（`chat` / `polish` / `summary` / `idea` / `character` / `place` / `org` / `item`）是**代码常量**，不建数据库行，见 `lib/capabilities.ts` 与 §5。
+- `card` 为单一通用能力：分类页「AI 生成」携带 `categoryId` 与 mode（`create` / `edit`）。
+- 卡片列表添加：分类模板 + 作品 + 世界观；更新：作品 + 世界观，当前卡作为 `@`。
+- 单文档更新：空正文带模板，非空带自身；作品 / 世界观互斥附带。
+- 能力 key 定义在 `lib/keys.ts`，能力实现与提示词在 `lib/capabilities.ts` / `db/prompts.ts`。
 
-### 4.2 预设分类（10 个，`lore_categories`）
+## 4. 初始化
 
-| key | 名称 | 默认图标 | placement | view | 单向→ | 双向— | 描述 | 卡片预填骨架 | 生成能力 |
-|---|---|---|---|---|---|---|---|---|---|
-| `work` | 作品 | `book` | lore | document | 0 | 0 | 0 | 作品 | — |
-| `character` | 人物 | `user` | lore | card | 1 | 1 | 1 | 人物 | `character` |
-| `place` | 地点 | `map` | lore | card | 0 | 1 | 0 | 地点 | `place` |
-| `org` | 组织 | `landmark` | lore | card | 1 | 0 | 1 | 组织 | `org` |
-| `item` | 物品 | `sword` | lore | card | 0 | 0 | 0 | 物品 | `item` |
-| `world` | 世界观 | `globe` | lore | document | 0 | 0 | 0 | 世界观 | — |
-| `outline_overall` | 总纲 | `list` | outline | document | 0 | 0 | 0 | 总纲 | — |
-| `outline_volume` | 篇纲 | `tree` | outline | card | 0 | 0 | 0 | 篇纲 | — |
-| `outline_chapter` | 章纲 | `file` | outline | card | 0 | 0 | 0 | 章纲 | — |
-| `event` | 事件 | `zap` | outline | card | 0 | 0 | 0 | 事件 | — |
+### 4.1 冷启动 `seed`
 
-- 图标键由 `components/CategoryIcon` 绘制（空则回退 `file`）；来源 `lib/categoryIcon.ts`。
-- `document` 型（作品 / 世界观 / 总纲）建书时各自动创建唯一一张**空文档卡**（「作品」标题=书名，其余=分类名，正文留空）。
-- 预设分类可改名称 / 图标 / 关系 / 卡片预填骨架；不可改 `placement` / `view`，不可删。自定义分类可绑定自定义模板，绑了模板即可用「AI 生成」。
-- 大纲 Tab 收集 `placement='outline'` 的全部分类（总纲 / 篇纲 / 章纲 / 事件），用一排胶囊切换。
-- 篇纲分类（`key='outline_volume'`）同时是章节页「篇」的来源：每个篇纲卡片 = 一个章节文件夹，章节用 `chapters.volume_id` 归属。
+- 幂等写入 15 份骨架模板：随机 `id` + 稳定 `key`，已存在则跳过。
+- 不播种分类、预设、AI 配置。能力是代码常量。
 
-### 4.3 骨架模板（10 份，`md_templates`，`kind='skeleton'`）
+### 4.2 建书 `createBookWithPresets`（单事务）
 
-每份卡片在 `src/db/prompts.ts` 的 `CARD_MODULES` 里由**一段原始文本**定义：正文模板 +（可选）生成指引，以 `CARD_GUIDE_MARKER` 分隔（`lib/cardModule.ts`）。`splitCardModule` 派生出 `SKELETON_PROMPTS`（只含模板）与 `guide`（只进提示词）；指引永写入 `md_templates`，输出时由 `sanitizeCardMarkdown` 按 `【生成指引】` 哨兵截断兜底。新增卡片只改 `CARD_MODULES` 一处。
+1. 写 `books`。
+2. 复制 15 个预设分类（默认图标、`key`、`card_template_id`）。
+3. 为 6 个文档型分类各写一张空文档卡（作品标题 = 书名，其余 = 分类名）。
+4. 写 `app_settings.currentBookId`。
 
-| key | 名称 | 用途 | 小节结构 |
-|---|---|---|---|
-| `character` | 人物 | 人物卡预填 + 人物生成结构 | 角色卡封面 / 基础信息 / 人格类型 / 角色原型 / 成长与经历 |
-| `place` | 地点 | 地点卡预填 + 地点生成结构 | 地点名称 / 地点类型（多选）/ 简要描述 |
-| `org` | 组织 | 组织卡预填 + 组织生成结构 | 基本信息 / 组织详情 / 组织类型 / 外部关系 |
-| `item` | 物品 | 物品卡预填 + 物品生成结构 | 概览 / 来历 / 作用 |
-| `world` | 世界观 | 世界观文档卡预填 | 规则 / 历史 / 地理 |
-| `work` | 作品 | 作品文档卡预填 + 阶段①正文模板 | 基础标识 / 一句话梗概 / 简介 / 读者情绪承诺 / 卖点差异化 |
-| `outline_overall` | 总纲 | 总纲文档卡预填 | 核心坐标 / 主线 / 辅线 / 阶段结构 |
-| `outline_volume` | 篇纲 | 篇纲卡预填 | 本篇定位 / 核心目标与冲突 / 篇章结构 / 关键事件 / 人物与关系 / 伏笔与承诺 / 结尾钩子 |
-| `outline_chapter` | 章纲 | 章纲卡预填 | 本章定位 / 本章目标 / 场景节拍 / 冲突与抉择 / 结尾钩子 / 伏笔与人物 |
-| `event` | 事件 | 事件卡预填 | 时间 / 发生 / 影响 |
-
-> 正文原文以 `src/db/prompts.ts` 的 `CARD_MODULES` 为准。
-
-### 4.4 能力清单（代码常量，`lib/capabilities.ts`）
-
-| key | 名称 | 标记 | output | 默认 sources |
-|---|---|---|---|---|
-| `chat` | 默认对话 | — | auto | 无 |
-| `polish` | 润色 | editorAction | text | 无（用选区） |
-| `summary` | 生成摘要 | editorAction | text | `chapter:current` |
-| `map_work` | 导向 | — | auto | `template:work` + `template:character` + `template:world` + `template:org` + `template:place` |
-| `map_outline` | 总纲生成 | — | auto | `template:outline_overall` + `cards:work` + `cards:character`（全部人物卡） |
-| `card` | 卡片生成 | — | auto | 运行时按入口 + 分类动态构造（见下） |
-
-- 标记：`editorAction` 章节内一次性动作（润色 / 摘要，进编辑器 AI 行）。`map_work` / `map_outline` 由「导向」分阶段流程绑定（`STAGES`），不进 AI Tab 能力/预设选择器；后者只列默认对话 `chat`。
-- `card`：单一通用生成能力，不再为每个分类各建一个。由「AI 生成」携带分类 id 进入，运行时按分类名 + 模板/自身 + 生成指引构造（`buildCardInstruction`）。分类无 `card_template_id` 时不提供生成入口。自动附带的附件按入口语义区分：
-  - **卡片列表 · 添加**（`mode=create`）：模板 + 作品 + 世界观。
-  - **卡片列表 · 更新**（`mode=edit`）：作品 + 世界观（不带模板；当前卡经 `itemId` 作 `@`）。
-  - **单文档 · 更新**：内容为空 → 模板；非空 → 该文档自身（互斥）。work/world 互斥附带：作品不带 work、世界观不带 world，其余两者都带。单文档无独立「添加」入口（建书即固定一张卡）。
-- `output`：`text` 纯文本；`cards` 强制卡片 JSON；`auto` 按需在 text / question / cards 间路由。
-- 内置能力的提示词 / 模型可被 `app_settings.capabilityOverrides` 全局覆盖（见 §2 `app_settings`）。
-
----
-
-## 5. 建书与冷启动初始化
-
-> 正文原文以 `src/db/prompts.ts` 为准；建书逻辑见 `src/db/createBook.ts`，冷启动播种见 `src/db/seed.ts`。
-
-### 5.1 建书写入清单（`createBookWithPresets`，单事务）
-
-| 步骤 | 表 | 写入内容 |
-|---|---|---|
-| 1 | `books` | 1 行：书名 + 状态（默认 `writing`） |
-| 2 | `lore_categories` | 复制 **10 个预设分类**（见 §4.2），各带默认图标、`key`、`card_template_id`（= 同名骨架） |
-| 3 | `lore_items` | 每个 `document` 型分类各 1 行**空文档卡**（作品 / 世界观 / 总纲） |
-| 4 | `app_settings` | `currentBookId = 新书 id` |
-
-> **不在建书时复制**：骨架模板（全局共享）、能力（代码常量）、AI 配置、预设。
-
-### 5.2 冷启动播种清单（`seed`，幂等）
-
-| 类别 | 数量 | 标识 |
-|---|---|---|
-| 骨架模板 `kind='skeleton'` | 10 | 随机 `id` + 稳定 `key`（按 key 幂等） |
-
-- `ai_configs` **不播种**（API Key 在清库时保留）。
-- 预设、分类均不播种（分类在建书时复制）。
-- 计数断言：`__tests__/core.test.ts` 的 `SEED_EXPECTED`（skeletons 10 / templates 10）。
+不复制骨架模板、能力、AI 配置、预设。

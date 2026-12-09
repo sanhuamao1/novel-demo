@@ -6,6 +6,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import {
   STAGES,
   STAGE_DEPS,
+  appendSessionAdoptedRefs,
   collectAdoptedCards,
   hasWorkCard,
   markCardAdopted,
@@ -14,6 +15,7 @@ import {
   stageDepsChanged,
   stageEnabled,
 } from '../src/lib/stages';
+import { parseSessionConfig } from '../src/lib/sessionConfig';
 import type { ParsedCard } from '../src/lib/cards';
 
 type FakeRow = Record<string, unknown>;
@@ -27,17 +29,31 @@ function makeDb(handler: Handler): DB {
 }
 
 describe('stage wiring', () => {
+  it('exposes the six-stage flow from docs/stage.md', () => {
+    expect(STAGES.map(stage => stage.key)).toEqual([
+      'work',
+      'character',
+      'world',
+      'event',
+      'overall',
+      'volume',
+    ]);
+  });
+
   it('① has no kickoff (never auto-runs); ② is wired with one', () => {
     expect(STAGES[0].key).toBe('work');
     expect(STAGES[0].kickoff).toBeUndefined();
     expect(stageEnabled(STAGES[0])).toBe(true);
-    expect(STAGES[1].key).toBe('overall');
-    expect(STAGES[1].capabilityKey).toBe('map_outline');
+    expect(STAGES[1].key).toBe('character');
+    expect(STAGES[1].capabilityKey).toBe('map_character');
     expect(STAGES[1].kickoff).toBeTruthy();
   });
 
   it('only ①② are enabled in this cut', () => {
-    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual(['work', 'overall']);
+    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual([
+      'work',
+      'character',
+    ]);
   });
 
   it('nextEnabledIndex skips disabled stages', () => {
@@ -46,8 +62,17 @@ describe('stage wiring', () => {
     expect(nextEnabledIndex(-1)).toBe(0);
   });
 
-  it('② depends on work + all characters (no role filter)', () => {
-    expect(STAGE_DEPS.overall.map(dep => dep.categoryKey)).toEqual(['work', 'character']);
+  it('② depends on the work card only', () => {
+    expect(STAGE_DEPS.character.map(dep => dep.categoryKey)).toEqual(['work']);
+  });
+
+  it('⑤ depends on work + world + all characters + events', () => {
+    expect(STAGE_DEPS.overall.map(dep => dep.categoryKey)).toEqual([
+      'work',
+      'character',
+      'world',
+      'event',
+    ]);
     const characterDep = STAGE_DEPS.overall.find(dep => dep.categoryKey === 'character');
     expect(characterDep?.filter).toBeUndefined();
   });
@@ -98,16 +123,19 @@ describe('per-card adoption', () => {
 
   it('markCardAdopted records indices and bodies, replacing same index', async () => {
     const messages: Record<string, string> = { m1: '{}' };
+    const execute = (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith('SELECT meta_json')) {
+        return Promise.resolve({ rows: [{ meta_json: messages[String(params[0])] ?? '{}' }] });
+      }
+      if (sql.startsWith('UPDATE ai_messages')) {
+        messages[String(params[1])] = String(params[0]);
+      }
+      return Promise.resolve({ rows: [] });
+    };
     const db = {
-      execute: (sql: string, params: unknown[] = []) => {
-        if (sql.startsWith('SELECT meta_json')) {
-          return Promise.resolve({ rows: [{ meta_json: messages[String(params[0])] ?? '{}' }] });
-        }
-        if (sql.startsWith('UPDATE ai_messages')) {
-          messages[String(params[1])] = String(params[0]);
-        }
-        return Promise.resolve({ rows: [] });
-      },
+      execute,
+      transaction: (fn: (tx: { execute: typeof execute }) => Promise<void>) =>
+        fn({ execute }),
     } as unknown as DB;
 
     await markCardAdopted(db, 'm1', 0, card('作品', '残魂逆旅'));
@@ -147,5 +175,46 @@ describe('per-card adoption', () => {
     const work = cards.find(c => c.categoryName === '作品');
     expect(work?.contentMd).toBe('新正文');
     expect(hasWorkCard(cards)).toBe(true);
+  });
+});
+
+describe('appendSessionAdoptedRefs', () => {
+  function makeSessionDb(initialConfig: string) {
+    let config = initialConfig;
+    const execute = (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith('SELECT * FROM ai_sessions')) {
+        return Promise.resolve({ rows: [{ id: 's1', config_json: config }] });
+      }
+      if (sql.startsWith('UPDATE ai_sessions')) {
+        config = String(params[0]);
+      }
+      return Promise.resolve({ rows: [] });
+    };
+    return { db: { execute } as unknown as DB, config: () => config };
+  }
+
+  it('merges adopted refs into the session config, de-duplicated', async () => {
+    const { db, config } = makeSessionDb(
+      JSON.stringify({
+        attachments: [],
+        instruction: '',
+        adoptedRefs: [{ kind: 'card', id: 'c1' }],
+      }),
+    );
+    await appendSessionAdoptedRefs(db, 's1', [
+      { kind: 'card', id: 'c1' },
+      { kind: 'card', id: 'c2' },
+    ]);
+    expect(parseSessionConfig(config()).adoptedRefs).toEqual([
+      { kind: 'card', id: 'c1' },
+      { kind: 'card', id: 'c2' },
+    ]);
+  });
+
+  it('does not write when there are no refs', async () => {
+    const initial = JSON.stringify({ attachments: [], instruction: '' });
+    const { db, config } = makeSessionDb(initial);
+    await appendSessionAdoptedRefs(db, 's1', []);
+    expect(config()).toBe(initial);
   });
 });

@@ -8,10 +8,9 @@ import {
   type ReplyQuestion,
 } from '../lib/reply';
 import type { CategoryLite } from '../lib/adoptCards';
-import { resolveCardCategory } from '../lib/adoptCards';
+import { resolveCardDraft, resolveCardIcon } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
 import type { AiMessageStatus } from '../db/types';
-import { iconFor } from '../lib/categoryIcon';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
 import { CheckIcon } from './CheckIcon';
@@ -29,6 +28,8 @@ type Props = {
   categories?: CategoryLite[];
   /** Card ids from this session's associations (for 新建 / 更新 tagging). */
   allowedCardIds?: Set<string>;
+  /** Card id → its real category id; cross-category ids are not updates. */
+  cardCategoryIdById?: Map<string, string>;
   /** Question reply support. */
   questionAnswered?: boolean;
   questionAnswerText?: string;
@@ -37,7 +38,7 @@ type Props = {
   /** Adopt a single card of this reply. */
   onAdoptCard?: (card: ParsedCard, index: number) => void;
   /** Open a card's detail page. */
-  onOpenCard?: (index: number) => void;
+  onOpenCard?: (index: number, isUpdate: boolean) => void;
   /** A newer cards reply superseded this one: dim it and disable interaction. */
   dimmed?: boolean;
   /** Extra button shown below the list, e.g. next stage. */
@@ -58,6 +59,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   itemNameById,
   categories,
   allowedCardIds,
+  cardCategoryIdById,
   questionAnswered,
   questionAnswerText,
   onAnswerQuestion,
@@ -167,6 +169,7 @@ export const MessageBubble = memo(function MessageBubbleView({
             cards={reply.items}
             categories={categories ?? []}
             allowedCardIds={allowedCardIds}
+            cardCategoryIdById={cardCategoryIdById}
             adoptedIndices={meta.adoptedIndices}
             onAdoptCard={onAdoptCard}
             onOpenCard={onOpenCard}
@@ -211,6 +214,7 @@ function CardList({
   cards,
   categories,
   allowedCardIds,
+  cardCategoryIdById,
   adoptedIndices,
   onAdoptCard,
   onOpenCard,
@@ -223,9 +227,10 @@ function CardList({
   cards: ParsedCard[];
   categories: CategoryLite[];
   allowedCardIds?: Set<string>;
+  cardCategoryIdById?: Map<string, string>;
   adoptedIndices: number[];
   onAdoptCard?: (card: ParsedCard, index: number) => void;
-  onOpenCard?: (index: number) => void;
+  onOpenCard?: (index: number, isUpdate: boolean) => void;
   dimmed?: boolean;
   nextStage?: { label: string; onPress: () => void };
   onCreate?: () => void;
@@ -236,17 +241,19 @@ function CardList({
   const anyAdopted = adoptedIndices.length > 0;
 
   const resolved = useMemo(() => {
-    const byId = new Map(categories.map(category => [category.id, category]));
     return cards.map(card => {
-      const categoryId = resolveCardCategory(card, categories);
-      const category = categoryId ? byId.get(categoryId) ?? null : null;
-      const validId = !!card.id && !!allowedCardIds?.has(card.id);
+      const { isUpdate } = resolveCardDraft(
+        card,
+        categories,
+        allowedCardIds,
+        cardCategoryIdById,
+      );
       return {
-        icon: category ? iconFor(category) : 'file',
-        isUpdate: validId,
+        icon: resolveCardIcon(card, categories),
+        isUpdate,
       };
     });
-  }, [cards, categories, allowedCardIds]);
+  }, [cards, categories, allowedCardIds, cardCategoryIdById]);
 
   const stats = useMemo(() => {
     let updates = 0;
@@ -271,7 +278,7 @@ function CardList({
             key={`${index}-${card.title}`}
             style={[styles.cardRow, adopted && styles.cardRowAdopted, dimmed && styles.cardRowDimmed]}>
             <Pressable
-              onPress={() => onOpenCard?.(index)}
+              onPress={() => onOpenCard?.(index, target?.isUpdate ?? false)}
               disabled={!onOpenCard || dimmed}
               style={({ pressed }) => [styles.cardMain, pressed && styles.cardPressed]}>
               <CategoryIcon name={target?.icon ?? 'file'} size={15} color={colors.textMuted} />

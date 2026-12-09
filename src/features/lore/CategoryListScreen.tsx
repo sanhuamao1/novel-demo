@@ -32,17 +32,20 @@ import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
 import { useToast } from '../../components/Toast';
-import { EditIcon } from '../../components/EditorModeIcon';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
 import { CardsIcon, RelationIcon } from '../../components/ViewModeIcon';
 import { PinIcon } from '../../components/PinIcon';
 import { RefPopover } from '../../components/RefPopover';
 import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
+import { GridCard } from '../../components/GridCard';
 import { getDb } from '../../db/db';
 import {
-  getCategory,
+  deleteCategory,
   listLoreCategories,
+  listLoreDocuments,
+  updateCategory,
+  type LoreDocumentEntry,
 } from '../../db/repos/categories';
 import {
   getLoreActiveCategoryId,
@@ -50,8 +53,7 @@ import {
 } from '../../db/repos/settings';
 import {
   createItem,
-  deleteItemCascade,
-  duplicateItem,
+  ensureDocumentItem,
   listByCategory,
   renameItemCascade,
   setPinned,
@@ -75,14 +77,39 @@ import {
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';
+import { useCardActions } from '../../hooks/useCardActions';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
-import { DocumentPreview } from './DocumentPreview';
 
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryList'>;
 type Route = RouteProp<LoreStackParamList, 'CategoryList'>;
 
 type ViewMode = 'cards' | 'relations';
 type Anchor = { x: number; y: number; w: number; h: number };
+
+/** Synthetic tab that aggregates every single-document lore category. */
+const DOCS_TAB_ID = '__docs__';
+
+/** A stand-in category so `CategoryTabs` can render the 文档 aggregate tab. */
+const DOCS_TAB: CategoryRow = {
+  id: DOCS_TAB_ID,
+  book_id: null,
+  name: '文档',
+  icon: 'file',
+  placement: 'lore',
+  view: 'document',
+  enable_relation: 0,
+  rel_forward: 0,
+  rel_both: 0,
+  rel_own: 0,
+  rel_desc: 0,
+  relations_text: '',
+  graph_layout_json: '{}',
+  card_template_id: null,
+  key: null,
+  sort: -1,
+  created_at: 0,
+  updated_at: 0,
+};
 
 export function CategoryListScreen() {
   const navigation = useNavigation<Nav>();
@@ -94,6 +121,7 @@ export function CategoryListScreen() {
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
+  const [docEntries, setDocEntries] = useState<LoreDocumentEntry[]>([]);
   const [activeCategoryId, setActiveCategoryId] = useState<string>(
     route.params?.categoryId ?? '',
   );
@@ -112,6 +140,10 @@ export function CategoryListScreen() {
   const [menuItem, setMenuItem] = useState<LoreItemRow | null>(null);
   const [renaming, setRenaming] = useState<LoreItemRow | null>(null);
   const [deleting, setDeleting] = useState<LoreItemRow | null>(null);
+
+  const [docMenu, setDocMenu] = useState<LoreDocumentEntry | null>(null);
+  const [docRenaming, setDocRenaming] = useState<LoreDocumentEntry | null>(null);
+  const [docDeleting, setDocDeleting] = useState<LoreDocumentEntry | null>(null);
 
   const [relationText, setRelationText] = useState('');
   const [graphLayout, setGraphLayout] = useState<Record<string, Pt>>({});
@@ -202,41 +234,72 @@ export function CategoryListScreen() {
     };
   }, [flushRelations, flushLayout]);
 
+  // Card-type categories only; document categories are aggregated under 文档.
+  const cardCats = useMemo(
+    () => categories.filter(c => c.view === 'card'),
+    [categories],
+  );
+  const tabRows = useMemo<CategoryRow[]>(() => [DOCS_TAB, ...cardCats], [cardCats]);
+  const isDocsTab = activeCategoryId === DOCS_TAB_ID;
+
   const load = useCallback(async () => {
     const db = await getDb();
     const cats = bookId ? await listLoreCategories(db, bookId) : [];
-    const validIds = new Set(cats.map(c => c.id));
+    const cardIds = new Set(cats.filter(c => c.view === 'card').map(c => c.id));
+    const docIds = new Set(cats.filter(c => c.view === 'document').map(c => c.id));
+    const valid = new Set<string>([DOCS_TAB_ID, ...cardIds]);
+    const normalize = (id: string) => (docIds.has(id) ? DOCS_TAB_ID : id);
     const remembered = bookId ? await getLoreActiveCategoryId(db, bookId) : null;
 
     let resolvedId = '';
-    if (activeCategoryId && validIds.has(activeCategoryId)) {
-      resolvedId = activeCategoryId;
-    } else if (remembered && validIds.has(remembered)) {
-      resolvedId = remembered;
-    } else {
-      resolvedId = cats[0]?.id ?? '';
+    if (activeCategoryId) {
+      const next = normalize(activeCategoryId);
+      if (valid.has(next)) {
+        resolvedId = next;
+      }
+    }
+    if (!resolvedId && remembered) {
+      const next = normalize(remembered);
+      if (valid.has(next)) {
+        resolvedId = next;
+      }
+    }
+    if (!resolvedId) {
+      resolvedId = DOCS_TAB_ID;
     }
 
     setCategories(cats);
     if (resolvedId !== activeCategoryId) {
       setActiveCategoryId(resolvedId);
     }
-    if (bookId && resolvedId) {
+    if (bookId) {
       setLoreActiveCategoryId(db, bookId, resolvedId).catch(error =>
         console.log('[Moxia] remember lore category failed', error),
       );
     }
 
-    const cat =
-      cats.find(c => c.id === resolvedId) ??
-      (resolvedId ? await getCategory(db, resolvedId) : null);
+    if (resolvedId === DOCS_TAB_ID) {
+      // Guarantee every document category has its single card, then list them.
+      for (const docCat of cats.filter(c => c.view === 'document')) {
+        await ensureDocumentItem(db, docCat);
+      }
+      setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
+      setCategory(null);
+      setItems([]);
+      setRelationText('');
+      setGraphLayout({});
+      setGeneratorTarget(null);
+      setView('cards');
+      return;
+    }
+
+    setDocEntries([]);
+    const cat = cats.find(c => c.id === resolvedId) ?? null;
     setCategory(cat);
     setRelationText(cat?.relations_text ?? '');
     setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
-    // Card generation is available whenever the category is bound to a template
-    // (preset or custom); the single `card` capability parametrises by category.
     setGeneratorTarget(cat && cat.card_template_id ? { categoryId: cat.id } : null);
-    if (cat && cat.view === 'card' && resolvedId) {
+    if (cat && resolvedId) {
       setItems(await listByCategory(db, resolvedId));
     } else {
       setItems([]);
@@ -335,36 +398,29 @@ export function CategoryListScreen() {
     navigation.navigate('ItemEdit', { itemId: item.id, categoryId: activeCategoryId, isNew: true });
   }, [bookId, activeCategoryId, navigation]);
 
+  const handleAddDocument = useCallback(() => {
+    navigation.navigate('CategoryEdit', { mode: 'document' });
+  }, [navigation]);
+
+  const cardActions = useCardActions(load);
+
   const handleDuplicate = useCallback(
     async (item: LoreItemRow) => {
-      const db = await getDb();
-      await duplicateItem(db, item.id);
-      await load();
+      await cardActions.duplicate(item);
     },
-    [load],
+    [cardActions],
   );
 
   const handleRename = useCallback(
     async (title: string) => {
-      if (!renaming) {
+      const target = renaming;
+      if (!target) {
         return;
       }
-      const db = await getDb();
-      const result = await renameItemCascade(db, {
-        id: renaming.id,
-        bookId: renaming.book_id,
-        oldTitle: renaming.title,
-        newTitle: title,
-      });
       setRenaming(null);
-      await load();
-      if (result.refCount > 0 || result.relationCount > 0) {
-        toast.success(
-          `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
-        );
-      }
+      await cardActions.rename(target, title);
     },
-    [renaming, load, toast],
+    [renaming, cardActions],
   );
 
   const handlePin = useCallback(
@@ -377,20 +433,49 @@ export function CategoryListScreen() {
   );
 
   const handleDelete = useCallback(async () => {
-    if (!deleting) {
+    const target = deleting;
+    if (!target) {
+      return;
+    }
+    setDeleting(null);
+    await cardActions.remove(target);
+  }, [deleting, cardActions]);
+
+  const handleDocRename = useCallback(
+    async (title: string) => {
+      const target = docRenaming;
+      if (!target) {
+        return;
+      }
+      const db = await getDb();
+      if (target.itemId) {
+        await renameItemCascade(db, {
+          id: target.itemId,
+          bookId: bookId ?? '',
+          oldTitle: target.title,
+          newTitle: title,
+        });
+      }
+      // Custom document categories also track their card title as the name.
+      if (target.key === null) {
+        await updateCategory(db, target.categoryId, { name: title });
+      }
+      setDocRenaming(null);
+      await load();
+    },
+    [docRenaming, bookId, load],
+  );
+
+  const handleDocDelete = useCallback(async () => {
+    const target = docDeleting;
+    if (!target) {
       return;
     }
     const db = await getDb();
-    const result = await deleteItemCascade(db, {
-      id: deleting.id,
-      bookId: deleting.book_id,
-    });
-    setDeleting(null);
+    await deleteCategory(db, target.categoryId);
+    setDocDeleting(null);
     await load();
-    if (result.affected > 0) {
-      toast.success(`已删除，${result.affected} 处引用已转为纯文本名称。`);
-    }
-  }, [deleting, load, toast]);
+  }, [docDeleting, load]);
 
   const handleRelationChange = useCallback(
     (text: string) => {
@@ -549,34 +634,63 @@ export function CategoryListScreen() {
       ]
     : [];
 
-  const renderItem = ({ item }: { item: LoreItemRow }) => {
-    const preview = previewText(item.content_md);
-    return (
-      <Pressable
-        onPress={() =>
-          navigation.navigate('ItemPreview', { itemId: item.id, categoryId: activeCategoryId })
-        }
-        onLongPress={() => setMenuItem(item)}
-        delayLongPress={350}
-        style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-        <View style={styles.cardTitleRow}>
-          {item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
-          <Text style={styles.cardTitle} numberOfLines={1}>
-            {item.title}
-          </Text>
-        </View>
-        {preview ? (
-          <Text style={styles.cardPreview} numberOfLines={2}>
-            {preview}
-          </Text>
-        ) : null}
-      </Pressable>
-    );
-  };
+  const docMenuItems: ActionSheetItem[] = docMenu
+    ? [
+        { label: '重命名', onPress: () => setDocRenaming(docMenu) },
+        {
+          label: '设置',
+          onPress: () => navigation.navigate('CategoryEdit', { categoryId: docMenu.categoryId }),
+        },
+        ...(docMenu.key === null
+          ? [
+              {
+                label: '删除',
+                onPress: () => setDocDeleting(docMenu),
+                destructive: true,
+              } as ActionSheetItem,
+            ]
+          : []),
+      ]
+    : [];
 
-  const isDocument = category?.view === 'document';
+  const openDocument = useCallback(
+    (entry: LoreDocumentEntry) => {
+      if (entry.itemId) {
+        navigation.navigate('ItemPreview', {
+          itemId: entry.itemId,
+          categoryId: entry.categoryId,
+          docSettings: true,
+        });
+      }
+    },
+    [navigation],
+  );
+
+  const renderItem = ({ item }: { item: LoreItemRow }) => (
+    <GridCard
+      title={item.title}
+      preview={previewText(item.content_md)}
+      leading={item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : undefined}
+      onPress={() =>
+        navigation.navigate('ItemPreview', { itemId: item.id, categoryId: activeCategoryId })
+      }
+      onLongPress={() => setMenuItem(item)}
+    />
+  );
+
+  const renderDocItem = ({ item }: { item: LoreDocumentEntry }) => (
+    <GridCard
+      title={item.title}
+      preview={previewText(item.contentMd)}
+      leading={<CategoryIcon name={item.icon || 'file'} size={13} color={colors.accent} />}
+      chip={item.categoryName}
+      onPress={() => openDocument(item)}
+      onLongPress={() => setDocMenu(item)}
+    />
+  );
+
   const showRelationToggle = (category?.enable_relation ?? 0) === 1;
-  const searchActive = !isDocument && searchOpen;
+  const searchActive = !isDocsTab && searchOpen;
 
   const moreItems: PopoverItem[] = useMemo(
     () =>
@@ -623,7 +737,7 @@ export function CategoryListScreen() {
         ) : (
           <>
             <CategoryTabs
-              categories={categories}
+              categories={tabRows}
               activeId={activeCategoryId}
               onChange={switchCategory}
               onAdd={() => navigation.navigate('CategoryEdit', {})}
@@ -645,34 +759,33 @@ export function CategoryListScreen() {
                     )}
                   </Pressable>
                 ) : null}
-                {!isDocument && view === 'cards' ? (
+                {!isDocsTab && view === 'cards' ? (
                   <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
                     <SearchIcon color={colors.textMuted} />
                   </Pressable>
                 ) : null}
               </View>
               <View style={styles.actionsRight}>
-                <Pressable
-                  onPress={() =>
-                    activeCategoryId &&
-                    navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
-                  }
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="编辑分类">
-                  <SettingsIcon color={colors.textMuted} size={22} />
-                </Pressable>
-                {isDocument ? (
+                {isDocsTab ? null : (
                   <Pressable
                     onPress={() =>
                       activeCategoryId &&
-                      navigation.navigate('ItemEdit', { categoryId: activeCategoryId })
+                      navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
                     }
-                    hitSlop={8}
+                    hitSlop={10}
                     accessibilityRole="button"
-                    accessibilityLabel="编辑内容"
-                    style={styles.iconButton}>
-                    <EditIcon color={colors.text} size={20} />
+                    accessibilityLabel="编辑分类">
+                    <SettingsIcon color={colors.textMuted} size={22} />
+                  </Pressable>
+                )}
+                {isDocsTab ? (
+                  <Pressable
+                    onPress={handleAddDocument}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="新建文档"
+                    style={styles.addButton}>
+                    <Text style={styles.addButtonText}>＋</Text>
                   </Pressable>
                 ) : (
                   <Pressable
@@ -689,8 +802,23 @@ export function CategoryListScreen() {
         )}
       </View>
 
-      {isDocument ? (
-        <DocumentPreview key={activeCategoryId} categoryId={activeCategoryId} />
+      {isDocsTab ? (
+        docEntries.length === 0 ? (
+          <EmptyState title="还没有文档" body="点击右上角 ＋ 新建一篇文档。" />
+        ) : (
+          <FlatList
+            data={docEntries}
+            keyExtractor={entry => entry.itemId ?? entry.categoryId}
+            renderItem={renderDocItem}
+            numColumns={2}
+            columnWrapperStyle={styles.row}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: insets.bottom + spacing.xl },
+            ]}
+            showsVerticalScrollIndicator={false}
+          />
+        )
       ) : (
         <>
           {view === 'relations' ? (
@@ -771,9 +899,14 @@ export function CategoryListScreen() {
 
       <ActionSheet
         visible={menuItem !== null}
-        title={menuItem?.title}
         items={menuItems}
         onClose={() => setMenuItem(null)}
+      />
+
+      <ActionSheet
+        visible={docMenu !== null}
+        items={docMenuItems}
+        onClose={() => setDocMenu(null)}
       />
 
       <PromptDialog
@@ -785,6 +918,15 @@ export function CategoryListScreen() {
         onCancel={() => setRenaming(null)}
       />
 
+      <PromptDialog
+        visible={docRenaming !== null}
+        title="重命名文档"
+        initialValue={docRenaming?.title ?? ''}
+        placeholder="文档名称"
+        onConfirm={handleDocRename}
+        onCancel={() => setDocRenaming(null)}
+      />
+
       <ConfirmDialog
         visible={deleting !== null}
         title={`删除「${deleting?.title ?? ''}」？`}
@@ -793,6 +935,16 @@ export function CategoryListScreen() {
         destructive
         onConfirm={handleDelete}
         onCancel={() => setDeleting(null)}
+      />
+
+      <ConfirmDialog
+        visible={docDeleting !== null}
+        title={`删除「${docDeleting?.title ?? ''}」？`}
+        message="该文档及其分类将被永久删除，无法恢复。"
+        confirmLabel="删除"
+        destructive
+        onConfirm={handleDocDelete}
+        onCancel={() => setDocDeleting(null)}
       />
     </View>
   );
@@ -839,12 +991,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     fontWeight: '800',
   },
-  iconButton: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   searchInput: {
     flex: 1,
   },
@@ -869,32 +1015,5 @@ const styles = StyleSheet.create({
   },
   row: {
     gap: spacing.sm,
-  },
-  card: {
-    flex: 1,
-    maxWidth: '50%',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-  },
-  cardPressed: {
-    opacity: 0.85,
-  },
-  cardTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  cardTitle: {
-    flexShrink: 1,
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '700',
-  },
-  cardPreview: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    lineHeight: 20,
-    marginTop: spacing.xs,
   },
 });

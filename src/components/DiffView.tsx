@@ -13,6 +13,28 @@ type Props = {
   hideToggle?: boolean;
 };
 
+/** 仅变更开关；单栏 diff 与卡片详情页共用。 */
+export function ChangesOnlyToggle({
+  value,
+  onChange,
+}: {
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <View style={styles.toggleInline}>
+      <Text style={styles.toggleLabel}>仅变更</Text>
+      <Pressable
+        onPress={() => onChange(!value)}
+        style={[styles.switch, value && styles.switchOn]}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: value }}>
+        <View style={[styles.knob, value && styles.knobOn]} />
+      </Pressable>
+    </View>
+  );
+}
+
 /** Render a `buildDiff` segment list as a single-column inline diff. */
 export function DiffView({
   segments,
@@ -57,14 +79,7 @@ export function DiffView({
     <View style={styles.container}>
       {hideToggle ? null : (
         <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>仅变更</Text>
-          <Pressable
-            onPress={() => setOnlyChanges(!onlyChanges)}
-            style={[styles.switch, onlyChanges && styles.switchOn]}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: onlyChanges }}>
-            <View style={[styles.knob, onlyChanges && styles.knobOn]} />
-          </Pressable>
+          <ChangesOnlyToggle value={onlyChanges} onChange={setOnlyChanges} />
         </View>
       )}
 
@@ -142,6 +157,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
+  },
+  toggleInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   toggleLabel: {
     color: colors.textMuted,

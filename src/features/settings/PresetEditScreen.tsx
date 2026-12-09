@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,6 +13,7 @@ import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
+import { ChoiceDialog } from '../../components/ChoiceDialog';
 import { ContentRefPicker } from '../../components/ContentRefPicker';
 import { ModelOverrideEditor } from '../../components/ModelOverrideEditor';
 import { SaveIcon } from '../../components/SaveIcon';
@@ -30,12 +31,28 @@ import {
   type ContentRef,
 } from '../../lib/contentRefs';
 import { isEmptySceneModel, parseSceneModel, serializeSceneModel, type SceneModelJson } from '../../lib/sceneModel';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'PresetEdit'>;
 type Route = RouteProp<SettingsStackParamList, 'PresetEdit'>;
+
+/** Snapshot used to detect unsaved edits. */
+function fingerprintOf(values: {
+  name: string;
+  instruction: string;
+  attachmentsJson: string;
+  modelJson: string;
+}): string {
+  return JSON.stringify([
+    values.name.trim(),
+    values.instruction,
+    values.attachmentsJson,
+    values.modelJson,
+  ]);
+}
 
 export function PresetEditScreen() {
   const navigation = useNavigation<Nav>();
@@ -57,6 +74,14 @@ export function PresetEditScreen() {
   const [instruction, setInstruction] = useState('');
   const [attachments, setAttachments] = useState<ContentRef[]>([]);
   const [model, setModel] = useState<SceneModelJson>({});
+  const savedRef = useRef(
+    fingerprintOf({
+      name: '',
+      instruction: '',
+      attachmentsJson: serializeContentRefs([]),
+      modelJson: '{}',
+    }),
+  );
 
   const load = useCallback(async () => {
     if (!bookId) {
@@ -87,11 +112,19 @@ export function PresetEditScreen() {
     if (presetId) {
       const row = await getPreset(db, presetId);
       if (row) {
+        const rowAttachments = parseContentRefs(row.attachments_json);
+        const rowModel = parseSceneModel(row.model_json);
         setPreset(row);
         setName(row.name);
         setInstruction(row.instruction);
-        setAttachments(parseContentRefs(row.attachments_json));
-        setModel(parseSceneModel(row.model_json));
+        setAttachments(rowAttachments);
+        setModel(rowModel);
+        savedRef.current = fingerprintOf({
+          name: row.name,
+          instruction: row.instruction,
+          attachmentsJson: serializeContentRefs(rowAttachments),
+          modelJson: isEmptySceneModel(rowModel) ? '{}' : serializeSceneModel(rowModel),
+        });
       }
     }
     setLoading(false);
@@ -109,56 +142,72 @@ export function PresetEditScreen() {
     setAttachments(current => current.filter(item => refKey(item) !== key));
   }, []);
 
-  const handleSave = useCallback(async () => {
+  const isDirty = useCallback(
+    () =>
+      fingerprintOf({
+        name,
+        instruction,
+        attachmentsJson: serializeContentRefs(attachments),
+        modelJson: isEmptySceneModel(model) ? '{}' : serializeSceneModel(model),
+      }) !== savedRef.current,
+    [name, instruction, attachments, model],
+  );
+
+  const persist = useCallback(async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      toast.info('预设名称不能为空。');
-      return;
+      throw new Error('预设名称不能为空。');
     }
-    if (!bookId || saving) {
+    if (!bookId) {
+      throw new Error('没有打开的作品。');
+    }
+    const db = await getDb();
+    const attachmentsJson = serializeContentRefs(attachments);
+    const modelJson = isEmptySceneModel(model) ? '{}' : serializeSceneModel(model);
+    if (preset) {
+      await updatePreset(db, preset.id, {
+        name: trimmed,
+        capability_key: 'chat',
+        instruction,
+        attachments_json: attachmentsJson,
+        model_json: modelJson,
+      });
+    } else {
+      await createPreset(db, {
+        bookId,
+        name: trimmed,
+        capabilityKey: 'chat',
+        instruction,
+        attachmentsJson,
+        modelJson,
+      });
+    }
+    savedRef.current = fingerprintOf({ name: trimmed, instruction, attachmentsJson, modelJson });
+  }, [name, instruction, attachments, model, preset, bookId]);
+
+  const guard = useUnsavedChangesGuard({
+    isDirty,
+    save: persist,
+    onSaveError: error =>
+      toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。'),
+  });
+
+  const handleSave = useCallback(async () => {
+    if (saving) {
       return;
     }
     setSaving(true);
     try {
-      const db = await getDb();
-      const attachmentsJson = serializeContentRefs(attachments);
-      const modelJson = isEmptySceneModel(model) ? '{}' : serializeSceneModel(model);
-      if (preset) {
-        await updatePreset(db, preset.id, {
-          name: trimmed,
-          capability_key: 'chat',
-          instruction,
-          attachments_json: attachmentsJson,
-          model_json: modelJson,
-        });
-      } else {
-        await createPreset(db, {
-          bookId,
-          name: trimmed,
-          capabilityKey: 'chat',
-          instruction,
-          attachmentsJson,
-          modelJson,
-        });
-      }
+      await persist();
+      guard.allowLeave();
       navigation.goBack();
     } catch (error) {
       console.log('[Moxia] save preset failed', error);
-      toast.error('保存失败，请稍后重试。');
+      toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试。');
     } finally {
       setSaving(false);
     }
-  }, [
-    name,
-    bookId,
-    saving,
-    preset,
-    instruction,
-    attachments,
-    model,
-    navigation,
-    toast,
-  ]);
+  }, [saving, persist, guard, navigation, toast]);
 
   if (loading) {
     return (
@@ -239,6 +288,34 @@ export function PresetEditScreen() {
         value={attachments}
         onChange={setAttachments}
         onClose={() => setPickerOpen(false)}
+      />
+
+      <ChoiceDialog
+        visible={guard.pendingLeave}
+        title="尚未保存"
+        message="当前预设有未保存的更改。"
+        onCancel={guard.cancelLeave}
+        actions={[
+          { label: '取消', onPress: guard.cancelLeave },
+          {
+            label: '直接返回',
+            variant: 'danger',
+            onPress: () => {
+              guard.leave(false).catch(error =>
+                console.log('[Moxia] leave preset failed', error),
+              );
+            },
+          },
+          {
+            label: '保存并返回',
+            variant: 'primary',
+            onPress: () => {
+              guard.leave(true).catch(error =>
+                console.log('[Moxia] leave preset failed', error),
+              );
+            },
+          },
+        ]}
       />
     </View>
   );

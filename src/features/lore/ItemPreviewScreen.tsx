@@ -30,10 +30,15 @@ import { getRelationsText } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { relationsOfItem } from '../../lib/relations';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
+import { SettingsIcon } from '../../nav/TabIcons';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 /** Shared across the lore and chapters stacks. */
-type PreviewStackParamList = { ItemPreview: ItemPreviewParams; ItemEdit: ItemEditParams };
+type PreviewStackParamList = {
+  ItemPreview: ItemPreviewParams;
+  ItemEdit: ItemEditParams;
+  CategoryEdit: { categoryId?: string; mode?: 'card' | 'document' };
+};
 type Nav = NativeStackNavigationProp<PreviewStackParamList>;
 type Route = RouteProp<PreviewStackParamList, 'ItemPreview'>;
 
@@ -186,8 +191,12 @@ export function ItemPreviewScreen() {
     // association (deduped there). Card generation only when the category is
     // bound to a template (the generic capability parametrises by category).
     const cat = category;
+    // A single-document category with a bound template is fully handled by
+    // `buildSetup` (template when unwritten, the doc card once edited), so don't
+    // tag the card again — that would duplicate the skeleton on unwritten docs.
+    const docHandledByTemplate = cat?.view === 'document' && !!cat.card_template_id;
     const target = {
-      itemId: item?.id,
+      itemId: docHandledByTemplate ? undefined : item?.id,
       categoryId: cat?.id && cat.card_template_id ? cat.id : undefined,
       mode: 'edit' as const,
     };
@@ -224,7 +233,25 @@ export function ItemPreviewScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
-        <View style={styles.headerSpacer} />
+        {isCardList ? (
+          <View style={styles.headerSpacer} />
+        ) : (
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {item.title}
+          </Text>
+        )}
+        {route.params.docSettings && category ? (
+          <Pressable
+            onPress={() =>
+              navigation.navigate('CategoryEdit', { categoryId: category.id })
+            }
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="文档设置"
+            style={({ pressed }) => [styles.iconButton, pressed && styles.buttonPressed]}>
+            <SettingsIcon color={colors.text} size={20} />
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={handleEdit}
           hitSlop={8}
@@ -308,6 +335,12 @@ const styles = StyleSheet.create({
   },
   headerSpacer: {
     flex: 1,
+  },
+  headerTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: fontSize.lg,
+    fontWeight: '700',
   },
   iconButton: {
     width: 32,

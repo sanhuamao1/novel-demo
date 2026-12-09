@@ -69,6 +69,7 @@ export function CategoryEditScreen() {
   const { bookId } = useCurrentBook();
   const toast = useToast();
   const categoryId = route.params?.categoryId;
+  const mode: CategoryView = route.params?.mode ?? 'card';
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [templates, setTemplates] = useState<MdTemplateRow[]>([]);
@@ -78,7 +79,7 @@ export function CategoryEditScreen() {
 
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
-  const [view, setView] = useState<CategoryView>('card');
+  const [view, setView] = useState<CategoryView>(mode);
   const [enableRelation, setEnableRelation] = useState(false);
   const [relForward, setRelForward] = useState(false);
   const [relBoth, setRelBoth] = useState(false);
@@ -248,7 +249,9 @@ export function CategoryEditScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
-        <Text style={styles.headerTitle}>{category ? '编辑分类' : '新建分类'}</Text>
+        <Text style={styles.headerTitle}>
+          {category ? '编辑分类' : mode === 'document' ? '新建文档' : '新建分类'}
+        </Text>
         {category && !isPreset ? (
           <Pressable
             onPress={() => setDeleting(true)}
@@ -284,29 +287,6 @@ export function CategoryEditScreen() {
           />
           <Text style={styles.iconHint}>选择图标</Text>
         </Pressable>
-
-        <Text style={styles.label}>视图</Text>
-        <View style={styles.segmentRow}>
-          {(['card', 'document'] as CategoryView[]).map(option => {
-            const active = view === option;
-            return (
-              <Pressable
-                key={option}
-                disabled={isPreset}
-                onPress={() => setView(option)}
-                style={[
-                  styles.segment,
-                  active && styles.segmentActive,
-                  isPreset && styles.segmentDisabled,
-                ]}>
-                <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                  {option === 'card' ? '卡片列表' : '单篇文档'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
 
         {isDocument ? null : (
           <>
@@ -369,7 +349,6 @@ export function CategoryEditScreen() {
 
       <ActionSheet
         visible={templateSheetOpen}
-        title="卡片模板"
         items={templateItems}
         onClose={() => setTemplateSheetOpen(false)}
       />
@@ -440,31 +419,6 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: fontSize.sm,
     fontWeight: '700',
-  },
-  segmentRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  segment: {
-    flex: 1,
-    borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-  },
-  segmentActive: {
-    backgroundColor: colors.accent,
-  },
-  segmentDisabled: {
-    opacity: 0.6,
-  },
-  segmentText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  segmentTextActive: {
-    color: colors.onAccent,
   },
   switchRow: {
     flexDirection: 'row',

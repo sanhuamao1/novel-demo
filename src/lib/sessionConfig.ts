@@ -5,6 +5,8 @@ import { parseSceneModel, serializeSceneModel, isEmptySceneModel, type SceneMode
 /** Per-session assembly stored in `ai_sessions.config_json`. */
 export type SessionConfig = {
   attachments: ContentRef[];
+  /** Cards adopted during this conversation; re-attached on the next turn. */
+  adoptedRefs?: ContentRef[];
   /** Preset's supplementary instruction (appended after the capability prompt). */
   instruction: string;
   /** Preset-level model override (merged over the capability default). */
@@ -35,8 +37,14 @@ export function parseSessionConfig(raw: string | null | undefined): SessionConfi
   const attachments = Array.isArray(source.attachments)
     ? parseContentRefs(JSON.stringify(source.attachments))
     : [];
+  const adoptedRefs = Array.isArray(source.adoptedRefs)
+    ? parseContentRefs(JSON.stringify(source.adoptedRefs))
+    : [];
   const instruction = typeof source.instruction === 'string' ? source.instruction : '';
   const out: SessionConfig = { attachments, instruction };
+  if (adoptedRefs.length > 0) {
+    out.adoptedRefs = adoptedRefs;
+  }
   if (typeof source.categoryId === 'string' && source.categoryId) {
     out.categoryId = source.categoryId;
   }
@@ -54,6 +62,9 @@ export function serializeSessionConfig(config: SessionConfig): string {
     attachments: parseContentRefs(serializeContentRefs(config.attachments)),
     instruction: config.instruction,
   };
+  if (config.adoptedRefs && config.adoptedRefs.length > 0) {
+    out.adoptedRefs = parseContentRefs(serializeContentRefs(config.adoptedRefs));
+  }
   if (config.categoryId) {
     out.categoryId = config.categoryId;
   }

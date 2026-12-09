@@ -12,7 +12,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type TextInputInstance,
@@ -26,7 +25,8 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { StageBar } from '../../components/StageBar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
-import { Popover, type PopoverItem } from '../../components/Popover';
+import { BottomSheet } from '../../components/BottomSheet';
+import { ModelPicker } from '../../components/ModelPicker';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
 import { ContentRefPicker } from '../../components/ContentRefPicker';
@@ -43,6 +43,7 @@ import {
   listSessions,
   setModel,
   setUnread,
+  updateSessionConfig,
 } from '../../db/repos/aiSessions';
 import { createPreset, listPresets } from '../../db/repos/presets';
 import { listCategories } from '../../db/repos/categories';
@@ -56,20 +57,15 @@ import type {
   PresetRow,
 } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
-import {
-  getProvider,
-  inferProviderByBaseUrl,
-  parseExtra,
-  parseModels,
-} from '../../lib/aiProviders';
 import { chooseModel } from '../../lib/sceneModel';
 import { modelContextWindow } from '../../lib/modelLimits';
-import { estimateTokens } from '../../lib/tokenEstimate';
+import { estimateRequestTokens } from '../../lib/tokenEstimate';
 import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
 import { CAPABILITY, OUTPUT } from '../../lib/keys';
 import {
   listContentRefCandidates,
+  mergeContentRefs,
   refKey,
   serializeContentRefs,
   type ContentRef,
@@ -77,9 +73,8 @@ import {
 import { parseTurnContext } from '../../lib/turnContext';
 import type { ParsedCard } from '../../lib/cards';
 import {
-  adoptDraftIntoBook,
+  adoptCardFromDraft,
   deriveStageProgress,
-  markCardAdopted,
   nextEnabledIndex,
   stageDepsChanged,
   STAGES,
@@ -87,11 +82,7 @@ import {
   type StageProgress,
 } from '../../lib/stages';
 import { refToneColor, type RefTone } from '../../lib/refTone';
-import { run } from '../../db/sql';
-import {
-  parseSessionConfig,
-  serializeSessionConfig,
-} from '../../lib/sessionConfig';
+import { parseSessionConfig } from '../../lib/sessionConfig';
 import { formatAnswer, parseReply, questionAnswered, type ReplyQuestion } from '../../lib/reply';
 import type { RootStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -104,8 +95,7 @@ import {
   setSessionPreset,
   subscribe,
 } from '../../ai/conversationStore';
-import { SessionSwitcherSheet } from './SessionSwitcherSheet';
-import { getMode, hydrateMode, useAiTabMode } from '../../ai/aiTabModeStore';
+import { SessionSwitcherSheet } from './SessionSwitcherSheet';import { getMode, hydrateMode, useAiTabMode } from '../../ai/aiTabModeStore';
 
 async function pickInitialSession(
   bookId: string,
@@ -126,11 +116,8 @@ async function pickInitialSession(
   return openSession(bookId);
 }
 
-type Anchor = { x: number; y: number; w: number; h: number };
-
 export function AiTabScreen() {
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
   const navigation = useNavigation<BottomTabNavigationProp<TabParamList, 'Ai'>>();
   const route = useRoute<RouteProp<TabParamList, 'Ai'>>();
   const { bookId } = useCurrentBook();
@@ -138,7 +125,6 @@ export function AiTabScreen() {
   const inputRef = useRef<TextInputInstance | null>(null);
   const listRef = useRef<FlatList<AiMessageRow>>(null);
   const presetChipRef = useRef<ComponentRef<typeof Pressable>>(null);
-  const modelChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   /** True while the viewport is pinned to the bottom (so new content auto-follows). */
   const stickToBottomRef = useRef(true);
   /** Latest route params, read inside `load` without re-triggering it. */
@@ -151,6 +137,10 @@ export function AiTabScreen() {
   const [presets, setPresets] = useState<PresetRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
+  /** Card id → real category id; drafts with a cross-category id are new cards. */
+  const [cardCategoryIdById, setCardCategoryIdById] = useState<Map<string, string>>(
+    new Map(),
+  );
   const [refLabels, setRefLabels] = useState<Map<string, string>>(new Map());
   const [refTones, setRefTones] = useState<Map<string, RefTone>>(new Map());
   /** This turn's `@` associations, shown as chips inside the input area. */
@@ -158,7 +148,6 @@ export function AiTabScreen() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [modelAnchor, setModelAnchor] = useState<Anchor | null>(null);
   const [switcher, setSwitcher] = useState(false);
   const [presetSheet, setPresetSheet] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -205,6 +194,7 @@ export function AiTabScreen() {
     setPresets(nextPresets);
     setCategories(nextCategories);
     setItemNameById(new Map(titles.map(item => [item.id, item.title])));
+    setCardCategoryIdById(new Map(candidates.cards.map(card => [card.id, card.categoryId])));
     const labels = new Map<string, string>();
     // Tone (color) per ref, resolved live from the card's current placement so
     // the timeline reflects category changes without touching stored refs.
@@ -267,6 +257,9 @@ export function AiTabScreen() {
         await setUnread(db, target.id, 0);
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
 
+        const config = parseSessionConfig(target.config_json);
+
+        // Returning to the tab: keep the current input/tags untouched.
         if (options.refreshOnly) {
           return;
         }
@@ -280,13 +273,14 @@ export function AiTabScreen() {
           }
         }
 
-        // Empty stage: prefill the prompt + associations, but never auto-send.
+        // Empty stage: prefill the prompt + initial associations, never auto-send.
+        // Adopted cards are attached by `send()` from the session config, so the
+        // input only ever holds this turn's explicit `@` tags.
+        setPendingRefs(target.turn_count === 0 ? config.attachments : []);
         if (target.turn_count === 0) {
-          setPendingRefs(parseSessionConfig(target.config_json).attachments);
           setInput(stage.kickoff ?? '');
           requestAnimationFrame(() => inputRef.current?.focus());
         } else {
-          setPendingRefs([]);
           setInput('');
         }
       } catch (error) {
@@ -360,8 +354,8 @@ export function AiTabScreen() {
     // Tag the card the user opened the AI tab from (deduped). On an empty
     // session this is persisted so a params-clearing reload keeps it; on an
     // active session it only applies to this turn.
-    const baseRefs =
-      target.turn_count === 0 ? parseSessionConfig(target.config_json).attachments : [];
+    const targetConfig = parseSessionConfig(target.config_json);
+    const baseRefs = target.turn_count === 0 ? targetConfig.attachments : [];
     let pending = baseRefs;
     let resolved = target;
     if (itemId) {
@@ -369,13 +363,13 @@ export function AiTabScreen() {
       if (!baseRefs.some(ref => refKey(ref) === refKey(cardRef))) {
         pending = [...baseRefs, cardRef];
         if (target.turn_count === 0) {
-          const nextConfig = {
-            ...parseSessionConfig(target.config_json),
-            attachments: pending,
-          };
-          const configJson = serializeSessionConfig(nextConfig);
-          await setSessionConfigJson(db, target.id, configJson);
-          resolved = { ...target, config_json: configJson };
+          const updated = await updateSessionConfig(db, target.id, config => ({
+            ...config,
+            attachments: mergeContentRefs(config.attachments, [cardRef]),
+          }));
+          if (updated) {
+            resolved = { ...target, config_json: updated.configJson };
+          }
         }
       }
     }
@@ -476,6 +470,8 @@ export function AiTabScreen() {
     () => parseSessionConfig(session?.config_json),
     [session?.config_json],
   );
+  /** Cards adopted in this conversation; `send()` attaches them every turn. */
+  const adoptedRefs = config.adoptedRefs ?? [];
 
   const capability = useMemo(
     () => getCapability(session?.capability_key ?? 'chat'),
@@ -578,7 +574,6 @@ export function AiTabScreen() {
   const presetLabel = session?.preset_id
     ? presetNameById.get(session.preset_id) ?? '预设'
     : capability?.name ?? '默认对话';
-  const configLabel = currentModel || '未配置模型';
 
   // Approximate share of the model's context window the next request will use:
   // the (frozen) system prompt plus all history, with each user turn's `@`
@@ -588,7 +583,6 @@ export function AiTabScreen() {
     if (!contextWindow) {
       return 0;
     }
-    let used = 0;
     const systemText =
       session?.system_snapshot ??
       [
@@ -598,21 +592,7 @@ export function AiTabScreen() {
       ]
         .filter(part => part && part.trim())
         .join('\n\n');
-    used += estimateTokens(systemText);
-    for (const message of messages) {
-      if (!message.content) {
-        continue;
-      }
-      let text = message.content;
-      if (message.role === 'user') {
-        const render = parseTurnContext(message.context_json).render;
-        if (render) {
-          text = `${text}\n\n${render}`;
-        }
-      }
-      used += estimateTokens(text) + 4;
-    }
-    return Math.min(1, used / contextWindow);
+    return Math.min(1, estimateRequestTokens(systemText, messages) / contextWindow);
   }, [contextWindow, session?.system_snapshot, capability?.prompt, capability?.output, config.instruction, messages]);
 
   const refreshSession = useCallback(async () => {
@@ -646,7 +626,8 @@ export function AiTabScreen() {
         if (row) {
           setSession(row);
         }
-        // Tags belong to a single turn: reset after sending.
+        // Manual tags belong to a single turn; adopted cards are re-attached by
+        // `send()` from the session config, so the chips reset completely.
         setPendingRefs([]);
         requestAnimationFrame(() => {
           stickToBottomRef.current = true;
@@ -727,33 +708,51 @@ export function AiTabScreen() {
       }
       try {
         const db = await getDb();
-        await adoptDraftIntoBook(db, bookId, [card]);
-        await markCardAdopted(db, messageId, index, card);
+        await adoptCardFromDraft(db, {
+          bookId,
+          sessionId: session.id,
+          messageId,
+          index,
+          card,
+        });
         toast.success('已采纳');
+        // Refresh the session so the composer shows the new adopted association.
+        const fresh = await getSession(db, session.id);
+        if (fresh) {
+          setSession(current => (current && current.id === fresh.id ? fresh : current));
+        }
         const [rows, progress] = await Promise.all([
           listMessages(db, session.id),
           deriveStageProgress(db, bookId),
         ]);
         setMessages(rows);
         setStageProgress(progress);
+        await loadMeta();
       } catch (error) {
         toast.error(error instanceof Error ? error.message : '采纳失败，请稍后重试。');
       }
     },
-    [bookId, session, toast],
+    [bookId, session, toast, loadMeta],
   );
 
   /** Open a card's detail page (edit / preview / adopt). */
   const openCardDetail = useCallback(
-    (messageId: string, index: number) => {
+    (messageId: string, index: number, isUpdate: boolean) => {
       if (!bookId) {
         return;
       }
       navigation
         .getParent<NativeStackNavigationProp<RootStackParamList>>()
-        ?.navigate('CardDraftDetail', { messageId, index, mode: 'stage', bookId });
+        ?.navigate('CardDraftDetail', {
+          messageId,
+          index,
+          mode: 'stage',
+          bookId,
+          update: isUpdate,
+          sessionId: session?.id,
+        });
     },
-    [bookId, navigation],
+    [bookId, navigation, session?.id],
   );
 
   const handleNewSession = useCallback(async () => {
@@ -829,32 +828,34 @@ export function AiTabScreen() {
     }
   }, []);
 
-  const writeConfig = useCallback(
-    async (nextConfigJson: string) => {
-      if (!session) {
-        return;
-      }
-      const db = await getDb();
-      await setSessionConfigJson(db, session.id, nextConfigJson);
-      setSession({ ...session, config_json: nextConfigJson });
-    },
-    [session],
-  );
-
   // `@` tags live for one turn. Before the first send we also persist them into
   // the session config so reloading keeps the initial tags; after that they are
   // per-turn only and reset once the turn is sent.
   const handlePendingRefsChange = useCallback(
     (refs: ContentRef[]) => {
       setPendingRefs(refs);
-      if (session && session.turn_count === 0) {
-        const next = { ...config, attachments: refs };
-        writeConfig(serializeSessionConfig(next)).catch(error =>
-          console.log('[Moxia] update initial tags failed', error),
-        );
+      if (!session || session.turn_count !== 0) {
+        return;
       }
+      getDb()
+        .then(db =>
+          updateSessionConfig(db, session.id, current => ({
+            ...current,
+            attachments: refs,
+          })),
+        )
+        .then(updated => {
+          if (updated) {
+            setSession(current =>
+              current && current.id === session.id
+                ? { ...current, config_json: updated.configJson }
+                : current,
+            );
+          }
+        })
+        .catch(error => console.log('[Moxia] update initial tags failed', error));
     },
-    [session, config, writeConfig],
+    [session],
   );
 
   const removePendingRef = useCallback(
@@ -967,7 +968,6 @@ export function AiTabScreen() {
 
   const handleModelSelect = useCallback(
     async (configId: string, model: string) => {
-      setModelAnchor(null);
       if (!session) {
         return;
       }
@@ -989,45 +989,6 @@ export function AiTabScreen() {
   const openPresetPicker = useCallback(() => {
     setPresetSheet(true);
   }, []);
-
-  const openModelPopover = useCallback(() => {
-    if (configs.length === 0) {
-      toast.info('请先在设置 · AI 配置里添加模型。');
-      return;
-    }
-    modelChipRef.current?.measureInWindow((x, y, w, h) => setModelAnchor({ x, y, w, h }));
-  }, [configs.length, toast]);
-
-  const modelItems: PopoverItem[] = useMemo(() => {
-    const items: PopoverItem[] = [];
-    for (const item of configs) {
-      const models = parseModels(item.models_json);
-      const list = models.length > 0 ? models : item.model ? [item.model] : [];
-      if (list.length === 0) {
-        continue;
-      }
-      const providerName =
-        item.name.trim() ||
-        getProvider(
-          parseExtra(item.extra_json).provider ?? inferProviderByBaseUrl(item.base_url),
-        ).name;
-      items.push({ key: `h-${item.id}`, label: providerName, header: true, onPress: () => {} });
-      for (const model of list) {
-        const active = currentConfig?.id === item.id && currentModel === model;
-        items.push({
-          key: `${item.id}-${model}`,
-          label: model,
-          active,
-          onPress: () => {
-            handleModelSelect(item.id, model).catch(error =>
-              console.log('[Moxia] model select failed', error),
-            );
-          },
-        });
-      }
-    }
-    return items;
-  }, [configs, currentConfig?.id, currentModel, handleModelSelect]);
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1072,13 +1033,14 @@ export function AiTabScreen() {
           itemNameById={itemNameById}
           categories={categories}
           allowedCardIds={allowedIdsByIndex[index]}
+          cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
           onAdoptCard={(card, cardIndex) => {
             handleAdoptCard(item.id, card, cardIndex).catch(error =>
               console.log('[Moxia] adopt card failed', error),
             );
           }}
-          onOpenCard={cardIndex => openCardDetail(item.id, cardIndex)}
+          onOpenCard={(cardIndex, isUpdate) => openCardDetail(item.id, cardIndex, isUpdate)}
           dimmed={supersededCardsIndices.has(index)}
           nextStage={
             isStage && next !== null
@@ -1108,6 +1070,7 @@ export function AiTabScreen() {
       itemNameById,
       categories,
       allowedIdsByIndex,
+      cardCategoryIdById,
       turnTagsByIndex,
       supersededCardsIndices,
       handleAdoptCard,
@@ -1215,21 +1178,33 @@ export function AiTabScreen() {
                 {presetLabel}
               </Text>
             </Pressable>
-            <Pressable ref={modelChipRef} onPress={openModelPopover} style={styles.chip}>
-              <Text style={styles.chipLabel}>模型</Text>
-              <Text style={styles.chipText} numberOfLines={1}>
-                {configLabel}
-              </Text>
-            </Pressable>
+            <ModelPicker
+              configs={configs}
+              configId={currentConfig?.id}
+              model={currentModel}
+              open="up"
+              onSelect={(configId, model) => {
+                handleModelSelect(configId, model).catch(error =>
+                  console.log('[Moxia] model select failed', error),
+                );
+              }}
+              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+            />
           </View>
         ) : stageReady ? (
           <View style={styles.chips}>
-            <Pressable ref={modelChipRef} onPress={openModelPopover} style={styles.chip}>
-              <Text style={styles.chipLabel}>模型</Text>
-              <Text style={styles.chipText} numberOfLines={1}>
-                {configLabel}
-              </Text>
-            </Pressable>
+            <ModelPicker
+              configs={configs}
+              configId={currentConfig?.id}
+              model={currentModel}
+              open="up"
+              onSelect={(configId, model) => {
+                handleModelSelect(configId, model).catch(error =>
+                  console.log('[Moxia] model select failed', error),
+                );
+              }}
+              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+            />
           </View>
         ) : null}
 
@@ -1268,6 +1243,28 @@ export function AiTabScreen() {
                 </View>
               );
             })}
+            {adoptedRefs.map(ref => {
+              const key = refKey(ref);
+              if (pendingRefs.some(item => refKey(item) === key)) {
+                return null;
+              }
+              const tone = refTones.get(key);
+              const color = tone ? refToneColor(tone) : colors.textMuted;
+              return (
+                <View
+                  key={`adopted:${key}`}
+                  accessibilityLabel="会话自动关联"
+                  style={[
+                    styles.turnChip,
+                    styles.turnChipAuto,
+                    { borderColor: `${color}73`, backgroundColor: `${color}1f` },
+                  ]}>
+                  <Text style={[styles.turnChipText, { color }]} numberOfLines={1}>
+                    @{refLabels.get(key) ?? ref.id}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
           <View style={styles.composerInputRow}>
             <TextInput
@@ -1303,29 +1300,12 @@ export function AiTabScreen() {
         ) : null}
       </KeyboardAvoidingView>
 
-      <Popover
-        visible={modelAnchor !== null}
-        items={modelItems}
-        onClose={() => setModelAnchor(null)}
-        bottom={modelAnchor ? height - modelAnchor.y + 6 : 0}
-        right={
-          modelAnchor
-            ? Math.max(spacing.lg, width - (modelAnchor.x + modelAnchor.w))
-            : spacing.lg
-        }
-      />
-
-      <Modal
+      <BottomSheet
         visible={presetSheet}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setPresetSheet(false)}>
-        <Pressable style={styles.presetBackdrop} onPress={() => setPresetSheet(false)}>
-          <Pressable
-            style={[styles.presetSheet, { paddingBottom: insets.bottom + spacing.md }]}
-            onPress={() => {}}>
-            <View style={styles.presetHandle} />
-            <Text style={styles.presetTitle}>选择能力 / 预设</Text>
+        onClose={() => setPresetSheet(false)}
+        handle
+        style={styles.presetSheet}>
+        <Text style={styles.presetTitle}>选择能力 / 预设</Text>
             <ScrollView style={styles.presetList}>
               <Text style={styles.presetSection}>能力</Text>
               <View style={styles.presetGrid}>
@@ -1383,9 +1363,7 @@ export function AiTabScreen() {
             <Pressable onPress={openSavePreset} style={styles.savePresetButton}>
               <Text style={styles.savePresetText}>保存当前为预设</Text>
             </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      </BottomSheet>
 
       {bookId ? (
         <ContentRefPicker
@@ -1515,20 +1493,6 @@ export function AiTabScreen() {
       />
     </View>
   );
-}
-
-// Config JSON is written directly (setSessionPreset rebuilds, then this applies
-// the user's attachment edits). Kept out of the component for clarity.
-async function setSessionConfigJson(
-  db: Awaited<ReturnType<typeof getDb>>,
-  sessionId: string,
-  configJson: string,
-): Promise<void> {
-  await run(db, 'UPDATE ai_sessions SET config_json = ?, updated_at = ? WHERE id = ?', [
-    configJson,
-    Date.now(),
-    sessionId,
-  ]);
 }
 
 const styles = StyleSheet.create({
@@ -1662,6 +1626,11 @@ const styles = StyleSheet.create({
     paddingRight: spacing.xs,
     paddingVertical: spacing.xs,
   },
+  /** Session-level adopted association: shown read-only (no remove button). */
+  turnChipAuto: {
+    borderStyle: 'dashed',
+    paddingRight: spacing.md,
+  },
   turnChipText: {
     flexShrink: 1,
     color: colors.accent,
@@ -1750,26 +1719,8 @@ const styles = StyleSheet.create({
   stopLabel: {
     color: colors.text,
   },
-  presetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
   presetSheet: {
     maxHeight: '70%',
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
-  },
-  presetHandle: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceAlt,
-    marginBottom: spacing.sm,
   },
   presetTitle: {
     color: colors.text,
@@ -1840,7 +1791,7 @@ const styles = StyleSheet.create({
   },
   saveBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: colors.overlay,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,

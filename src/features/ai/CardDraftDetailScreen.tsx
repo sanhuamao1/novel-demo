@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -7,8 +7,6 @@ import {
   Text,
   TextInput,
   View,
-  type TextInputInstance,
-  type TextInputSelectionChangeEvent,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -17,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { CheckIcon } from '../../components/CheckIcon';
+import { ChangesOnlyToggle, DiffView } from '../../components/DiffView';
 import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
 import { MarkdownView } from '../../components/MarkdownView';
@@ -24,18 +23,11 @@ import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { getMessage } from '../../db/repos/aiMessages';
 import { listCategories } from '../../db/repos/categories';
-import { PRESET_CATEGORIES } from '../../db/presets';
-import { resolveCardCategory } from '../../lib/adoptCards';
-import { adoptDraftIntoBook, markCardAdopted, readAdoptedEntries } from '../../lib/stages';
-import { DEFAULT_CATEGORY_ICONS, iconFor } from '../../lib/categoryIcon';
-import {
-  applyListContinuation,
-  toggleHeading,
-  toggleOrdered,
-  toggleUnordered,
-  type Result,
-} from '../../lib/mdInsert';
-import type { Sel } from '../../lib/refs';
+import { getItem } from '../../db/repos/items';
+import { resolveCardCategory, resolveCardIcon } from '../../lib/adoptCards';
+import { buildDiff } from '../../lib/diff';
+import { adoptCardFromDraft, markCardAdopted, readAdoptedEntries } from '../../lib/stages';
+import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import { parseReply } from '../../lib/reply';
 import type { ParsedCard } from '../../lib/cards';
 import type { RootStackParamList } from '../../nav/types';
@@ -43,13 +35,20 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'CardDraftDetail'>;
 type Route = RouteProp<RootStackParamList, 'CardDraftDetail'>;
-type Mode = 'edit' | 'preview';
+type Mode = 'diff' | 'edit' | 'preview';
 
 const EMPTY_NAMES: Map<string, string> = new Map();
 
+const UPDATE_MODES: { key: Mode; label: string }[] = [
+  { key: 'diff', label: '差异' },
+  { key: 'preview', label: '预览' },
+  { key: 'edit', label: '编辑' },
+];
+
 /**
  * Full-page card detail for an AI card draft (常规与导向共用). Header holds the
- * 编辑/预览 icon toggle and the 采纳 button. Editing uses the shared
+ * 编辑/预览 icon toggle and the 采纳 button; update drafts add a 差异 tab that
+ * compares the draft against the card on disk. Editing uses the shared
  * MarkdownToolbar; preview renders Markdown. The bubble list stays header-only.
  */
 export function CardDraftDetailScreen() {
@@ -57,23 +56,35 @@ export function CardDraftDetailScreen() {
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { messageId, index, mode: adoptMode, bookId } = route.params;
+  const { messageId, index, mode: adoptMode, bookId, sessionId, update } = route.params;
 
   const [card, setCard] = useState<ParsedCard | null>(null);
-  const [content, setContent] = useState('');
+  /** Current card on disk, when this draft updates an existing card. */
+  const [existing, setExisting] = useState<{ title: string; contentMd: string } | null>(null);
   const [categoryIcon, setCategoryIcon] = useState('file');
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<Mode>('preview');
+  const [changesOnly, setChangesOnly] = useState(false);
   const [adopted, setAdopted] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const contentRef = useRef('');
-  const selectionRef = useRef<Sel>({ start: 0, end: 0 });
-  const pendingCursorRef = useRef<Sel | null>(null);
-  const inputRef = useRef<TextInputInstance | null>(null);
+  const {
+    content,
+    contentRef,
+    inputRef,
+    setContent,
+    handleChangeText,
+    handleSelectionChange,
+    heading,
+    unordered,
+    ordered,
+  } = useMarkdownEditor();
 
   useEffect(() => {
     let alive = true;
+    setExisting(null);
+    setMode('preview');
+    setChangesOnly(false);
     (async () => {
       const db = await getDb();
       const message = await getMessage(db, messageId);
@@ -84,29 +95,30 @@ export function CardDraftDetailScreen() {
       const found = reply && reply.type === 'cards' ? reply.items[index] ?? null : null;
       setCard(found);
       if (found) {
-        contentRef.current = found.contentMd;
         setContent(found.contentMd);
         const entries = readAdoptedEntries(message?.meta_json ?? null);
         setAdopted(entries.some(entry => entry.index === index));
         let icon = 'file';
+        let categoryId: string | null = null;
         if (bookId) {
           const categories = await listCategories(db, bookId);
-          const categoryId = resolveCardCategory(found, categories);
-          const category = categoryId
-            ? categories.find(item => item.id === categoryId) ?? null
-            : null;
-          if (category) {
-            icon = iconFor(category);
-          }
-        }
-        if (icon === 'file') {
-          const name = found.categoryName.trim();
-          const preset = PRESET_CATEGORIES.find(item => item.name === name);
-          if (preset) {
-            icon = DEFAULT_CATEGORY_ICONS[preset.key] ?? 'file';
-          }
+          icon = resolveCardIcon(found, categories);
+          categoryId = resolveCardCategory(found, categories);
         }
         setCategoryIcon(icon);
+
+        if (update && bookId && found.id && categoryId) {
+          const current = await getItem(db, found.id);
+          if (
+            alive &&
+            current &&
+            current.book_id === bookId &&
+            current.category_id === categoryId
+          ) {
+            setExisting({ title: current.title, contentMd: current.content_md });
+            setMode('diff');
+          }
+        }
       }
       setLoading(false);
     })().catch(error => {
@@ -118,53 +130,12 @@ export function CardDraftDetailScreen() {
     return () => {
       alive = false;
     };
-  }, [messageId, index, bookId]);
+  }, [messageId, index, bookId, update, setContent]);
 
-  const handleChangeContent = useCallback((value: string) => {
-    const continued = applyListContinuation(contentRef.current, value);
-    const next = continued ? continued.text : value;
-    contentRef.current = next;
-    if (continued) {
-      pendingCursorRef.current = continued.selection;
-    }
-    setContent(next);
-  }, []);
-
-  const handleSelectionChange = useCallback((event: TextInputSelectionChangeEvent) => {
-    selectionRef.current = event.nativeEvent.selection;
-  }, []);
-
-  const applyResult = useCallback((result: Result) => {
-    contentRef.current = result.text;
-    selectionRef.current = result.selection;
-    pendingCursorRef.current = result.selection;
-    setContent(result.text);
-  }, []);
-
-  useEffect(() => {
-    const pending = pendingCursorRef.current;
-    if (!pending) {
-      return;
-    }
-    pendingCursorRef.current = null;
-    const raf = requestAnimationFrame(() => {
-      inputRef.current?.setSelection(pending.start, pending.end);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [content]);
-
-  const handleHeading = useCallback(
-    (level: 2 | 3) => {
-      applyResult(toggleHeading(contentRef.current, selectionRef.current, level));
-    },
-    [applyResult],
+  const segments = useMemo(
+    () => (existing ? buildDiff(existing.contentMd, content) : []),
+    [existing, content],
   );
-  const handleUnordered = useCallback(() => {
-    applyResult(toggleUnordered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
-  const handleOrdered = useCallback(() => {
-    applyResult(toggleOrdered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
 
   const title = card ? card.title : '卡片';
 
@@ -180,9 +151,16 @@ export function CardDraftDetailScreen() {
       };
       const db = await getDb();
       if (adoptMode === 'stage' && bookId) {
-        await adoptDraftIntoBook(db, bookId, [edited]);
+        await adoptCardFromDraft(db, {
+          bookId,
+          sessionId,
+          messageId,
+          index,
+          card: edited,
+        });
+      } else {
+        await markCardAdopted(db, messageId, index, edited);
       }
-      await markCardAdopted(db, messageId, index, edited);
       setCard(edited);
       setAdopted(true);
       toast.success('已采纳');
@@ -191,7 +169,7 @@ export function CardDraftDetailScreen() {
     } finally {
       setSaving(false);
     }
-  }, [card, saving, adopted, adoptMode, bookId, messageId, index, toast]);
+  }, [card, saving, adopted, adoptMode, bookId, sessionId, messageId, index, toast]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
@@ -203,18 +181,20 @@ export function CardDraftDetailScreen() {
             {title}
           </Text>
         </View>
-        <Pressable
-          onPress={() => setMode(current => (current === 'edit' ? 'preview' : 'edit'))}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={mode === 'edit' ? '预览' : '编辑'}
-          style={({ pressed }) => [styles.modeButton, pressed && styles.pressed]}>
-          {mode === 'edit' ? (
-            <PreviewIcon color={colors.text} size={18} />
-          ) : (
-            <SourceIcon color={colors.text} size={18} />
-          )}
-        </Pressable>
+        {existing ? null : (
+          <Pressable
+            onPress={() => setMode(current => (current === 'edit' ? 'preview' : 'edit'))}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={mode === 'edit' ? '预览' : '编辑'}
+            style={({ pressed }) => [styles.modeButton, pressed && styles.pressed]}>
+            {mode === 'edit' ? (
+              <PreviewIcon color={colors.text} size={18} />
+            ) : (
+              <SourceIcon color={colors.text} size={18} />
+            )}
+          </Pressable>
+        )}
         <Pressable
           onPress={() => {
             handleAdopt().catch(error => console.log('[Moxia] adopt card failed', error));
@@ -233,6 +213,39 @@ export function CardDraftDetailScreen() {
         </Pressable>
       </View>
 
+      {existing ? (
+        <>
+          <View style={styles.modeTabsRow}>
+            <View style={styles.modeTabs}>
+              {UPDATE_MODES.map(item => (
+                <Pressable
+                  key={item.key}
+                  onPress={() => setMode(item.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: mode === item.key }}
+                  style={[styles.modeTab, mode === item.key && styles.modeTabActive]}>
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      mode === item.key && styles.modeTabTextActive,
+                    ]}>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {mode === 'diff' ? (
+              <ChangesOnlyToggle value={changesOnly} onChange={setChangesOnly} />
+            ) : null}
+          </View>
+          {existing.title !== card?.title ? (
+            <Text style={styles.titleChange} numberOfLines={2}>
+              标题：{existing.title} → {card?.title}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.accent} />
@@ -241,6 +254,14 @@ export function CardDraftDetailScreen() {
         <View style={styles.center}>
           <Text style={styles.emptyText}>卡片不存在或已失效。</Text>
         </View>
+      ) : mode === 'diff' && existing ? (
+        <DiffView
+          segments={segments}
+          emptyHint="与原卡片没有差异"
+          changesOnly={changesOnly}
+          onChangeOnlyChange={setChangesOnly}
+          hideToggle
+        />
       ) : mode === 'edit' ? (
         <KeyboardAvoidingView
           style={[styles.editorArea, { paddingBottom: insets.bottom }]}
@@ -249,7 +270,7 @@ export function CardDraftDetailScreen() {
             ref={inputRef}
             style={styles.editor}
             value={content}
-            onChangeText={handleChangeContent}
+            onChangeText={handleChangeText}
             onSelectionChange={handleSelectionChange}
             placeholder="写下这张卡片的内容…"
             placeholderTextColor={colors.textMuted}
@@ -260,9 +281,9 @@ export function CardDraftDetailScreen() {
             autoCorrect={false}
           />
           <MarkdownToolbar
-            onHeading={handleHeading}
-            onUnordered={handleUnordered}
-            onOrdered={handleOrdered}
+            onHeading={heading}
+            onUnordered={unordered}
+            onOrdered={ordered}
           />
         </KeyboardAvoidingView>
       ) : (
@@ -307,6 +328,44 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radius.sm,
     backgroundColor: colors.surfaceAlt,
+  },
+  modeTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  modeTabs: {
+    flexDirection: 'row',
+    gap: 2,
+    padding: 2,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+  },
+  modeTab: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  modeTabActive: {
+    backgroundColor: colors.accent,
+  },
+  modeTabText: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  modeTabTextActive: {
+    color: colors.onAccent,
+  },
+  titleChange: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    color: colors.warning,
+    fontSize: fontSize.sm,
+    fontWeight: '600',
   },
   adoptButton: {
     width: 34,

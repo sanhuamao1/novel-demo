@@ -15,7 +15,6 @@ export const DEFAULT_CATEGORY_ICONS: Record<string, string> = {
   [CATEGORY.world]: 'globe',
   [CATEGORY.outline_overall]: 'list',
   [CATEGORY.outline_volume]: 'tree',
-  [CATEGORY.outline_chapter]: 'file',
   [CATEGORY.event]: 'zap',
   [CATEGORY.narrative_goal]: 'star',
   [CATEGORY.narrative_relation]: 'users',

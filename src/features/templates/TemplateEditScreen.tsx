@@ -8,9 +8,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { TextInputInstance, TextInputSelectionChangeEvent } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { NavigationAction, RouteProp } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
@@ -26,14 +25,9 @@ import {
   updateTemplate,
 } from '../../db/repos/templates';
 import type { MdTemplateRow } from '../../db/types';
-import { hasUnsupportedSyntax, type Sel } from '../../lib/refs';
-import {
-  applyListContinuation,
-  toggleHeading,
-  toggleOrdered,
-  toggleUnordered,
-  type Result,
-} from '../../lib/mdInsert';
+import { hasUnsupportedSyntax } from '../../lib/refs';
+import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, spacing } from '../../theme/tokens';
 
@@ -56,24 +50,29 @@ export function TemplateEditScreen() {
 
   const [template, setTemplate] = useState<MdTemplateRow | null>(null);
   const [name, setName] = useState(defaultName);
-  const [content, setContent] = useState('');
   const [mode, setMode] = useState<Mode>('source');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [pendingLeave, setPendingLeave] = useState<NavigationAction | null>(null);
 
   const nameRef = useRef(defaultName);
-  const contentRef = useRef('');
   const originalRef = useRef({ name: defaultName, content: '' });
-  const allowLeaveRef = useRef(false);
-  const inputRef = useRef<TextInputInstance | null>(null);
-  const selectionRef = useRef<Sel>({ start: 0, end: 0 });
-  const pendingCursorRef = useRef<Sel | null>(null);
+
+  const {
+    content,
+    contentRef,
+    inputRef,
+    setContent,
+    handleChangeText,
+    handleSelectionChange,
+    heading,
+    unordered,
+    ordered,
+  } = useMarkdownEditor();
 
   useEffect(() => {
     if (!templateId) {
       nameRef.current = defaultName;
-      contentRef.current = '';
+      setContent('');
       originalRef.current = { name: defaultName, content: '' };
       setLoading(false);
       return;
@@ -87,17 +86,15 @@ export function TemplateEditScreen() {
       }
       setTemplate(row);
       setName(row.name);
-      setContent(row.content);
+      setContent(row.content, { start: row.content.length, end: row.content.length });
       nameRef.current = row.name;
-      contentRef.current = row.content;
       originalRef.current = { name: row.name, content: row.content };
-      selectionRef.current = { start: row.content.length, end: row.content.length };
       setLoading(false);
     })().catch(error => {
       console.log('[Moxia] load template failed', error);
       setLoading(false);
     });
-  }, [templateId, defaultName]);
+  }, [templateId, defaultName, setContent]);
 
   const isDirty = useCallback(() => {
     const trimmedName = nameRef.current.trim() || '未命名模板';
@@ -105,7 +102,7 @@ export function TemplateEditScreen() {
       trimmedName !== originalRef.current.name ||
       contentRef.current !== originalRef.current.content
     );
-  }, []);
+  }, [contentRef]);
 
   const persist = useCallback(async () => {
     const trimmedName = nameRef.current.trim() || '未命名模板';
@@ -126,6 +123,12 @@ export function TemplateEditScreen() {
     originalRef.current = { name: trimmedName, content: contentRef.current };
   }, [isNew, template]);
 
+  const guard = useUnsavedChangesGuard({
+    isDirty,
+    save: persist,
+    onSaveError: () => toast.error('保存失败，请稍后重试。'),
+  });
+
   const save = useCallback(async () => {
     if (saving) {
       return;
@@ -133,103 +136,19 @@ export function TemplateEditScreen() {
     setSaving(true);
     try {
       await persist();
-      allowLeaveRef.current = true;
+      guard.allowLeave();
       navigation.goBack();
     } catch (error) {
       console.log('[Moxia] save template failed', error);
       toast.error('保存失败，请稍后重试。');
       setSaving(false);
     }
-  }, [saving, persist, navigation, toast]);
-
-  useEffect(() => {
-    const sub = navigation.addListener('beforeRemove', event => {
-      if (allowLeaveRef.current || !isDirty()) {
-        return;
-      }
-      event.preventDefault();
-      setPendingLeave(event.data.action);
-    });
-    return sub;
-  }, [navigation, isDirty]);
-
-  const leave = useCallback(
-    async (saveFirst: boolean) => {
-      const action = pendingLeave;
-      setPendingLeave(null);
-      if (!action) {
-        return;
-      }
-      if (saveFirst) {
-        try {
-          await persist();
-        } catch (error) {
-          console.log('[Moxia] save template before leave failed', error);
-          toast.error('保存失败，请稍后重试。');
-          return;
-        }
-      }
-      allowLeaveRef.current = true;
-      navigation.dispatch(action);
-    },
-    [pendingLeave, persist, navigation, toast],
-  );
+  }, [saving, persist, guard, navigation, toast]);
 
   const handleChangeName = useCallback((value: string) => {
     nameRef.current = value;
     setName(value);
   }, []);
-
-  const handleChangeContent = useCallback((value: string) => {
-    const continued = applyListContinuation(contentRef.current, value);
-    const next = continued ? continued.text : value;
-    contentRef.current = next;
-    if (continued) {
-      pendingCursorRef.current = continued.selection;
-    }
-    setContent(next);
-  }, []);
-
-  const handleSelectionChange = useCallback(
-    (event: TextInputSelectionChangeEvent) => {
-      selectionRef.current = event.nativeEvent.selection;
-    },
-    [],
-  );
-
-  const applyResult = useCallback((result: Result) => {
-    contentRef.current = result.text;
-    selectionRef.current = result.selection;
-    pendingCursorRef.current = result.selection;
-    setContent(result.text);
-  }, []);
-
-  useEffect(() => {
-    const pending = pendingCursorRef.current;
-    if (!pending) {
-      return;
-    }
-    pendingCursorRef.current = null;
-    const raf = requestAnimationFrame(() => {
-      inputRef.current?.setSelection(pending.start, pending.end);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [content]);
-
-  const handleHeading = useCallback(
-    (level: 2 | 3) => {
-      applyResult(toggleHeading(contentRef.current, selectionRef.current, level));
-    },
-    [applyResult],
-  );
-
-  const handleUnordered = useCallback(() => {
-    applyResult(toggleUnordered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
-
-  const handleOrdered = useCallback(() => {
-    applyResult(toggleOrdered(contentRef.current, selectionRef.current));
-  }, [applyResult]);
 
   const unsupported = useMemo(() => hasUnsupportedSyntax(content), [content]);
 
@@ -300,7 +219,7 @@ export function TemplateEditScreen() {
             ref={inputRef}
             style={styles.editor}
             value={content}
-            onChangeText={handleChangeContent}
+            onChangeText={handleChangeText}
             onSelectionChange={handleSelectionChange}
             placeholder="模板正文（Markdown）"
             placeholderTextColor={colors.textMuted}
@@ -311,9 +230,9 @@ export function TemplateEditScreen() {
             autoCorrect={false}
           />
           <MarkdownToolbar
-            onHeading={handleHeading}
-            onUnordered={handleUnordered}
-            onOrdered={handleOrdered}
+            onHeading={heading}
+            onUnordered={unordered}
+            onOrdered={ordered}
           />
         </KeyboardAvoidingView>
       ) : (
@@ -325,17 +244,17 @@ export function TemplateEditScreen() {
       )}
 
       <ChoiceDialog
-        visible={pendingLeave !== null}
+        visible={guard.pendingLeave}
         title="尚未保存"
         message="当前模板有未保存的更改。"
-        onCancel={() => setPendingLeave(null)}
+        onCancel={guard.cancelLeave}
         actions={[
-          { label: '取消', onPress: () => setPendingLeave(null) },
+          { label: '取消', onPress: guard.cancelLeave },
           {
             label: '直接返回',
             variant: 'danger',
             onPress: () => {
-              leave(false).catch(error =>
+              guard.leave(false).catch(error =>
                 console.log('[Moxia] leave template failed', error),
               );
             },
@@ -344,7 +263,7 @@ export function TemplateEditScreen() {
             label: '保存并返回',
             variant: 'primary',
             onPress: () => {
-              leave(true).catch(error =>
+              guard.leave(true).catch(error =>
                 console.log('[Moxia] leave template failed', error),
               );
             },
