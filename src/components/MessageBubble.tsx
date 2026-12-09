@@ -6,11 +6,17 @@ import type { CategoryLite } from '../lib/adoptCards';
 import { resolveCardDraft, resolveCardIcon } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
 import type { AiMessageStatus, AiTraceRow } from '../db/types';
+import type { LiveStreamState } from '../ai/conversationStore';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
 import { CheckIcon } from './CheckIcon';
 import { CopyButton } from './CopyButton';
-import { GeneratingIndicator } from './GeneratingIndicator';
+import {
+  CardListSkeleton,
+  PulseDot,
+  QuestionSkeleton,
+  TextSkeleton,
+} from './Skeleton';
 import { MarkdownBlock } from './MarkdownView';
 import { QuestionCard } from './QuestionCard';
 import { TraceBlock } from './TraceBlock';
@@ -44,6 +50,8 @@ type Props = {
   turnTags?: { key: string; label: string; color?: string }[];
   /** Persisted agent steps (reasoning / tool calls) for this assistant reply. */
   traces?: AiTraceRow[];
+  /** Live streaming state (steps / reasoning / text / expected skeleton). */
+  live?: LiveStreamState;
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -66,6 +74,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   createLabel,
   turnTags,
   traces,
+  live,
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
@@ -117,22 +126,18 @@ export const MessageBubble = memo(function MessageBubbleView({
     );
   }
 
-  const isWide = view?.type === 'cards' || view?.type === 'question';
-
-  const streamingLabel =
-    meta.type === 'cards'
-      ? '正在生成卡片'
-      : meta.type === 'question'
-        ? '正在思考'
-        : '正在生成';
-
-  const streamingBody = streaming ? <GeneratingIndicator label={streamingLabel} /> : null;
+  const wideFinal = view?.type === 'cards' || view?.type === 'question';
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
-      <View style={[styles.bubble, styles.assistantBubble, isWide && styles.wideBubble]}>
+      <View
+        style={[
+          styles.bubble,
+          styles.assistantBubble,
+          streaming ? styles.streamingBubble : wideFinal && styles.wideBubble,
+        ]}>
         {streaming ? (
-          streamingBody
+          <LiveReply live={live} />
         ) : (
           <>
             {traces && traces.length > 0 ? <TraceBlock traces={traces} /> : null}
@@ -166,7 +171,6 @@ export const MessageBubble = memo(function MessageBubbleView({
         )}
           </>
         )}
-        {streaming ? <Text style={styles.cursor}>▍</Text> : null}
         {status === 'aborted' ? <Text style={styles.status}>已中止</Text> : null}
         {status === 'error' ? (
           <Text style={[styles.status, styles.statusError]}>
@@ -182,6 +186,73 @@ export const MessageBubble = memo(function MessageBubbleView({
     </View>
   );
 });
+
+/**
+ * The streaming body of an assistant reply. Renders the real thing instead of a
+ * "thinking / generating" placeholder:
+ *  - retrieval steps taken so far (with a breathing dot on the active one),
+ *  - live reasoning text,
+ *  - a skeleton for the payload that's being prepared (cards / question),
+ *  - the answer text streaming in (plain-text replies).
+ */
+function LiveReply({ live }: { live?: LiveStreamState }) {
+  const steps = live?.steps ?? [];
+  const phase = live?.phase ?? null;
+  const reasoning = live?.reasoning ?? '';
+  const text = live?.text ?? '';
+  const pendingKind = live?.pendingKind ?? 'text';
+
+  const showCards = pendingKind === 'cards';
+  const showQuestion = pendingKind === 'question';
+  const hasProcess = steps.length > 0 || reasoning.length > 0;
+
+  return (
+    <View style={styles.live}>
+      {reasoning ? <ThinkingBlock text={reasoning} live /> : null}
+      {steps.length > 0 ? <ProcessPanel steps={steps} phase={phase} /> : null}
+      {showCards ? (
+        <CardListSkeleton label="整理卡片…" />
+      ) : showQuestion ? (
+        <QuestionSkeleton label="整理选项…" />
+      ) : text ? (
+        <View>
+          <MarkdownBlock value={text} selectable />
+          <Text style={styles.cursor}>▍</Text>
+        </View>
+      ) : !hasProcess ? (
+        <TextSkeleton lines={3} />
+      ) : (
+        <PulseDot />
+      )}
+    </View>
+  );
+}
+
+/** Ordered list of retrieval steps; the active one pulses, done ones are checked. */
+function ProcessPanel({
+  steps,
+  phase,
+}: {
+  steps: LiveStreamState['steps'];
+  phase: string | null;
+}) {
+  return (
+    <View style={styles.process}>
+      {steps.map((step, index) => {
+        const active = phase !== null && index === steps.length - 1 && step.label === phase;
+        return (
+          <View key={`${index}-${step.label}`} style={styles.processRow}>
+            <Text style={styles.processIcon}>{active ? '·' : '✓'}</Text>
+            <Text style={[styles.processLabel, active && styles.processLabelActive]}>
+              {step.label}
+            </Text>
+            {active ? <PulseDot /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 /**
  * Unified card list for an assistant "cards" reply (both 常规 and 导向).
@@ -300,9 +371,9 @@ function CardList({
   );
 }
 
-/** Collapsible "thinking process" block shown above a finished reply. */
-function ThinkingBlock({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
+/** Collapsible "thinking process" block. Open by default while streaming. */
+function ThinkingBlock({ text, live }: { text: string; live?: boolean }) {
+  const [open, setOpen] = useState(live ?? false);
   return (
     <View style={styles.thinkingBox}>
       <Pressable
@@ -351,6 +422,10 @@ const styles = StyleSheet.create({
   wideBubble: {
     flexGrow: 1,
     maxWidth: '90%',
+  },
+  streamingBubble: {
+    flexGrow: 1,
+    maxWidth: '88%',
   },
   userText: {
     color: colors.text,
@@ -404,8 +479,37 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     marginTop: spacing.xs,
   },
-  thinkingLive: {
+  live: {
+    gap: spacing.sm,
+    alignSelf: 'stretch',
+  },
+  process: {
+    gap: spacing.xs,
     marginBottom: spacing.xs,
+    paddingBottom: spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  processRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  processIcon: {
+    width: 14,
+    color: colors.success,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  processLabel: {
+    flex: 1,
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '600',
+  },
+  processLabelActive: {
+    color: colors.text,
   },
   thinkingBox: {
     marginBottom: spacing.sm,

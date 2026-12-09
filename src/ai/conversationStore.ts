@@ -59,10 +59,34 @@ import { getThinking } from './thinkingStore';
 import { appendTrace } from '../db/repos/aiTraces';
 import { queryOne } from '../db/sql';
 
+export type LiveStep = {
+  kind: 'tool';
+  /** Human label, e.g. `检索「主角」`. */
+  label: string;
+};
+
+/** What the reply is heading toward, used to pick the right skeleton. */
+export type LivePendingKind = 'text' | 'cards' | 'question' | null;
+
+/**
+ * Everything the UI needs to render a reply *while it streams*: the retrieval
+ * steps taken so far, live reasoning, the answer text accumulating so far, and
+ * what kind of payload is expected (to show the matching skeleton).
+ */
+export type LiveStreamState = {
+  phase: string | null;
+  reasoning: string;
+  text: string;
+  steps: LiveStep[];
+  pendingKind: LivePendingKind;
+};
+
 export type ConversationDelta = {
   messageId: string;
   content: string;
   status: AiMessageStatus;
+  /** Present while streaming; carry the live process/text/skeleton state. */
+  live?: LiveStreamState;
 };
 
 type Runtime = {
@@ -76,6 +100,10 @@ type Runtime = {
   turnCount: number;
   /** Final structured result of this turn (agent path); null while streaming. */
   result: AgentResult | null;
+  /** Live process/text state pushed to the UI on every flush. */
+  live: LiveStreamState;
+  /** Signature of the last live snapshot pushed, to skip redundant notifies. */
+  lastLiveSig: string;
 };
 
 type Listener = (delta: ConversationDelta) => void;
@@ -108,6 +136,56 @@ function mergeModelOverride(
     return undefined;
   }
   return { ...(base ?? {}), ...(over ?? {}) };
+}
+
+/** Fresh live state; card generation starts expecting cards, everything else text. */
+function initialLive(capabilityKey: string): LiveStreamState {
+  return {
+    phase: null,
+    reasoning: '',
+    text: '',
+    steps: [],
+    pendingKind: capabilityKey === CAPABILITY.card ? 'cards' : 'text',
+  };
+}
+
+/** Immutable snapshot (steps is the only mutable field) for the UI. */
+function snapshotLive(live: LiveStreamState): LiveStreamState {
+  return { ...live, steps: live.steps.slice() };
+}
+
+/** Cheap change signature so flush can skip redundant notifies. */
+function liveSignature(live: LiveStreamState): string {
+  return [
+    live.phase ?? '',
+    live.reasoning.length,
+    live.text.length,
+    live.steps.length,
+    live.pendingKind ?? '',
+  ].join('|');
+}
+
+/**
+ * Prefix-match a streamed function-name fragment to a terminal tool. Name
+ * fragments arrive incrementally (`e` → `emit_cards`), so match by prefix.
+ */
+function detectTerminal(fragment: string): 'cards' | 'question' | null {
+  const name = fragment.toLowerCase();
+  if (!name) {
+    return null;
+  }
+  if ('emit_cards'.startsWith(name) || name.startsWith('emit_cards')) {
+    return 'cards';
+  }
+  if ('ask_question'.startsWith(name) || name.startsWith('ask_question')) {
+    return 'question';
+  }
+  return null;
+}
+
+/** Gateways that emit tool calls as text leak `<tool_call>` markup — hide it. */
+function looksLikeToolMarkup(text: string): boolean {
+  return /<tool_call|<function\s*=/i.test(text);
 }
 
 type SessionSetup = {
@@ -462,9 +540,16 @@ async function sendLocked(
     flushTimer: null,
     turnCount: current.turn_count,
     result: null,
+    live: initialLive(current.capability_key),
+    lastLiveSig: '',
   };
   runtimes.set(current.id, runtime);
-  notify(current.id, { messageId: assistant.id, content: '', status: 'streaming' });
+  notify(current.id, {
+    messageId: assistant.id,
+    content: '',
+    status: 'streaming',
+    live: snapshotLive(runtime.live),
+  });
 
   /** Accumulated reasoning text across agent steps (persisted in meta + traces). */
   let reasoningBuf = '';
@@ -473,16 +558,27 @@ async function sendLocked(
   let traceChain: Promise<void> = Promise.resolve();
 
   const flush = async (status: AiMessageStatus) => {
-    if (runtime.buffer === runtime.lastFlushed && status === 'streaming') {
+    const streaming = status === 'streaming';
+    const contentChanged = runtime.buffer !== runtime.lastFlushed;
+    const liveSig = streaming ? liveSignature(runtime.live) : '';
+    if (streaming && !contentChanged && liveSig === runtime.lastLiveSig) {
       return;
     }
-    runtime.lastFlushed = runtime.buffer;
-    try {
-      await updateContent(db, assistant.id, runtime.buffer);
-    } catch (error) {
-      console.log('[Moxia] flush AI message failed', error);
+    runtime.lastLiveSig = liveSig;
+    if (contentChanged) {
+      runtime.lastFlushed = runtime.buffer;
+      try {
+        await updateContent(db, assistant.id, runtime.buffer);
+      } catch (error) {
+        console.log('[Moxia] flush AI message failed', error);
+      }
     }
-    notify(current.id, { messageId: assistant.id, content: runtime.buffer, status });
+    notify(current.id, {
+      messageId: assistant.id,
+      content: runtime.buffer,
+      status,
+      ...(streaming ? { live: snapshotLive(runtime.live) } : {}),
+    });
   };
 
   runtime.flushTimer = setInterval(() => {
@@ -575,12 +671,50 @@ async function sendLocked(
     // Agent turn: the model autonomously searches / reads, then answers. Tool
     // results live only in the runtime's working set and are persisted to
     // `ai_traces` for display; they are never fed back as chat history.
+    //
+    // Live UI rules: transition text between retrieval steps is hidden (the
+    // steps + final answer are what the user sees); a step's text survives only
+    // when the step turns out to be the final answer (no tool call followed).
     const abortRun = runAgent({
       config: requestConfig,
       tools: AGENT_TOOLS,
       system,
       history: historyMessages,
       toolContext: { db, bookId: current.book_id },
+      onStepStart: () => {
+        runtime.live.text = '';
+        runtime.live.phase = null;
+      },
+      onTextDelta: delta => {
+        // Card / question sessions expect a structured payload, not prose.
+        if (runtime.live.pendingKind !== 'text') {
+          return;
+        }
+        runtime.live.text += delta;
+        if (looksLikeToolMarkup(runtime.live.text)) {
+          runtime.live.text = '';
+        }
+      },
+      onReasoningDelta: delta => {
+        runtime.live.reasoning += delta;
+      },
+      onToolCallName: fragment => {
+        // Any tool call means this step isn't the final answer — drop its prose.
+        runtime.live.text = '';
+        const pending = detectTerminal(fragment);
+        if (pending) {
+          runtime.live.pendingKind = pending;
+        }
+      },
+      onPhase: label => {
+        if (label) {
+          runtime.live.phase = label;
+          runtime.live.text = '';
+          runtime.live.steps.push({ kind: 'tool', label });
+        } else {
+          runtime.live.phase = null;
+        }
+      },
       onTrace: persistTrace,
       onFinal: async result => {
         runtime.result = result;
@@ -614,10 +748,12 @@ async function sendLocked(
           return;
         }
         runtime.buffer = result.content;
+        runtime.live.text = result.content;
         notify(current.id, {
           messageId: assistant.id,
           content: runtime.buffer,
           status: 'streaming',
+          live: snapshotLive(runtime.live),
         });
         runFinalize('done');
       })
@@ -634,9 +770,11 @@ async function sendLocked(
       messages: plainMessages,
       onDelta: delta => {
         runtime.buffer += delta;
+        runtime.live.text = runtime.buffer;
       },
       onReasoning: delta => {
         reasoningBuf += delta;
+        runtime.live.reasoning += delta;
       },
       onDone: () => {
         runFinalize('done');
@@ -684,6 +822,7 @@ export function subscribe(sessionId: string, listener: Listener): () => void {
       messageId: runtime.draftMessageId,
       content: runtime.buffer,
       status: 'streaming',
+      live: snapshotLive(runtime.live),
     });
   }
 

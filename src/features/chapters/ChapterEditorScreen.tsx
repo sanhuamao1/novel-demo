@@ -14,13 +14,13 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { generateSummary } from '../../ai/summaryRuntime';
+import { streamSummary } from '../../ai/summaryRuntime';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
 import { MenuIcon } from '../../components/MenuIcon';
 import { OutlineToggleIcon } from '../../components/EditorModeIcon';
 import { PromptDialog } from '../../components/PromptDialog';
-import { GeneratingIndicator } from '../../components/GeneratingIndicator';
+import { TextSkeleton } from '../../components/Skeleton';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { touchBook } from '../../db/repos/books';
@@ -97,6 +97,16 @@ export function ChapterEditorScreen() {
   const savedTitleRef = useRef('');
   const loadedRef = useRef(false);
   const firstFocusRef = useRef(true);
+  const summaryAbortRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+      summaryAbortRef.current?.();
+      summaryAbortRef.current = null;
+    };
+  }, []);
 
   const persist = useCallback(async () => {
     if (!loadedRef.current) {
@@ -380,26 +390,50 @@ export function ChapterEditorScreen() {
       toast.info('正文为空，无法生成摘要');
       return;
     }
+    summaryAbortRef.current?.();
+    let buffer = '';
+    setSummary(null);
+    setSummaryOpen(true);
     setSummaryGenerating(true);
-    try {
-      const summaryText = await generateSummary({
-        chapterTitle: titleRef.current.trim() || '未命名章节',
-        content,
-      });
-      if (!summaryText) {
-        throw new Error('AI 未返回摘要');
-      }
-      const db = await getDb();
-      await updateChapterSummary(db, chapterId, summaryText);
-      setSummary(summaryText);
-      setSummaryAt(Date.now());
-      setSummaryOpen(true);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '请稍后重试。');
-    } finally {
-      setSummaryGenerating(false);
-    }
-  }, [summaryGenerating, persistTitle, persist, chapterId, toast]);
+    summaryAbortRef.current = streamSummary({
+      chapterTitle: titleRef.current.trim() || '未命名章节',
+      content,
+      onDelta: delta => {
+        if (!mountedRef.current) {
+          return;
+        }
+        buffer += delta;
+        setSummary(buffer);
+      },
+      onDone: () => {
+        summaryAbortRef.current = null;
+        if (!mountedRef.current) {
+          return;
+        }
+        setSummaryGenerating(false);
+        const finalText = buffer.trim();
+        if (!finalText) {
+          setSummary(null);
+          toast.error('AI 未返回摘要');
+          return;
+        }
+        setSummary(finalText);
+        setSummaryAt(Date.now());
+        getDb()
+          .then(db => updateChapterSummary(db, chapterId, finalText))
+          .catch(error => console.log('[Moxia] save summary failed', error));
+      },
+      onError: error => {
+        summaryAbortRef.current = null;
+        if (!mountedRef.current) {
+          return;
+        }
+        setSummaryGenerating(false);
+        setSummary(null);
+        toast.error(error.message);
+      },
+    });
+  }, [summaryGenerating, autosave, chapterId, toast]);
 
   const handleClearSummary = useCallback(async () => {
     try {
@@ -534,7 +568,7 @@ export function ChapterEditorScreen() {
               </Text>
             </ScrollView>
           ) : summaryGenerating ? (
-            <GeneratingIndicator label="正在生成摘要" />
+            <TextSkeleton lines={4} />
           ) : (
             <Text style={styles.summaryPlaceholder}>还没有摘要，点下方按钮生成。</Text>
           )}

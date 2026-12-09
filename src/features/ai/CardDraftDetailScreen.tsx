@@ -16,7 +16,7 @@ import { BackButton } from '../../components/BackButton';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { CheckIcon } from '../../components/CheckIcon';
 import { ChangesOnlyToggle, DiffView } from '../../components/DiffView';
-import { PreviewIcon, SourceIcon } from '../../components/EditorModeIcon';
+import { PreviewIcon, SourceIcon, DiffIcon, EditIcon } from '../../components/EditorModeIcon';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
 import { MarkdownView } from '../../components/MarkdownView';
 import { useToast } from '../../components/Toast';
@@ -37,10 +37,10 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'CardDraftDetail'>;
 type Route = RouteProp<RootStackParamList, 'CardDraftDetail'>;
 type Mode = 'diff' | 'edit' | 'preview';
 
-const UPDATE_MODES: { key: Mode; label: string }[] = [
-  { key: 'diff', label: '差异' },
-  { key: 'preview', label: '预览' },
-  { key: 'edit', label: '编辑' },
+const UPDATE_MODES: { key: Mode; label: string; Icon: typeof DiffIcon }[] = [
+  { key: 'diff', label: '差异', Icon: DiffIcon },
+  { key: 'preview', label: '预览', Icon: PreviewIcon },
+  { key: 'edit', label: '编辑', Icon: EditIcon },
 ];
 
 /**
@@ -114,7 +114,9 @@ export function CardDraftDetailScreen() {
             current.category_id === categoryId
           ) {
             setExisting({ title: current.title, contentMd: current.content_md });
-            setMode('diff');
+            // Already-adopted drafts open on the clean preview; untouched ones
+            // open on the diff so the pending change is front and centre.
+            setMode(entries.some(entry => entry.index === index) ? 'preview' : 'diff');
           }
         }
       }
@@ -133,6 +135,12 @@ export function CardDraftDetailScreen() {
   const segments = useMemo(
     () => (existing ? buildDiff(existing.contentMd, content) : []),
     [existing, content],
+  );
+
+  // The diff view only makes sense before adoption; once adopted it's dropped.
+  const availableModes = useMemo(
+    () => (adopted ? UPDATE_MODES.filter(item => item.key !== 'diff') : UPDATE_MODES),
+    [adopted],
   );
 
   const title = card ? card.title : '卡片';
@@ -161,6 +169,7 @@ export function CardDraftDetailScreen() {
       }
       setCard(edited);
       setAdopted(true);
+      setMode('preview');
       toast.success('已采纳');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '采纳失败，请稍后重试。');
@@ -215,22 +224,20 @@ export function CardDraftDetailScreen() {
         <>
           <View style={styles.modeTabsRow}>
             <View style={styles.modeTabs}>
-              {UPDATE_MODES.map(item => (
-                <Pressable
-                  key={item.key}
-                  onPress={() => setMode(item.key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: mode === item.key }}
-                  style={[styles.modeTab, mode === item.key && styles.modeTabActive]}>
-                  <Text
-                    style={[
-                      styles.modeTabText,
-                      mode === item.key && styles.modeTabTextActive,
-                    ]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              ))}
+              {availableModes.map(({ key, label, Icon }) => {
+                const active = mode === key;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => setMode(key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={label}
+                    accessibilityState={{ selected: active }}
+                    style={[styles.modeTab, active && styles.modeTabActive]}>
+                    <Icon color={active ? colors.onAccent : colors.textMuted} size={18} />
+                  </Pressable>
+                );
+              })}
             </View>
             {mode === 'diff' ? (
               <ChangesOnlyToggle value={changesOnly} onChange={setChangesOnly} />
@@ -342,20 +349,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
   },
   modeTab: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: radius.sm,
   },
   modeTabActive: {
     backgroundColor: colors.accent,
-  },
-  modeTabText: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-  },
-  modeTabTextActive: {
-    color: colors.onAccent,
   },
   titleChange: {
     marginHorizontal: spacing.lg,

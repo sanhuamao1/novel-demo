@@ -1,6 +1,6 @@
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import { getDb } from '../db/db';
-import { chatOnce } from '../lib/sse';
+import { streamChat } from '../lib/sse';
 import { applyCapabilityOverride, getCapability } from '../lib/capabilities';
 import { resolveProvider } from './provider';
 import { buildSystem } from './contextBuilder';
@@ -8,41 +8,92 @@ import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './summaryMessages';
 
 export { SUMMARY_SYSTEM_PROMPT, buildSummaryMessages } from './summaryMessages';
 
-/**
- * One-shot, non-streaming chapter summary. Runs against the built-in `summary`
- * capability. The chapter body is supplied as the `chapter:current` runtime
- * association rather than being hard-coded into the user message.
- */
-export async function generateSummary(input: {
+export type StreamSummaryArgs = {
   chapterTitle: string;
   content: string;
-}): Promise<string> {
-  if (!input.content.trim()) {
-    throw new Error('正文为空，无法生成摘要');
-  }
+  onDelta: (delta: string) => void;
+  onDone: () => void;
+  onError: (error: Error) => void;
+};
 
-  const db = await getDb();
-  const base = getCapability('summary');
-  const capability = base
-    ? applyCapabilityOverride(base, await getCapabilityOverride(db, base.key))
-    : null;
+/**
+ * Streaming chapter summary. Runs against the built-in `summary` capability; the
+ * chapter body is supplied as the `chapter:current` runtime association rather
+ * than being hard-coded into the user message. Returns an abort function.
+ */
+export function streamSummary(args: StreamSummaryArgs): () => void {
+  let cancelled = false;
+  let abortStream: (() => void) | null = null;
 
-  const { requestConfig } = await resolveProvider(db, {
-    sceneModel: capability?.model,
-  });
+  const fail = (error: unknown) => {
+    if (cancelled) {
+      return;
+    }
+    cancelled = true;
+    abortStream = null;
+    args.onError(error instanceof Error ? error : new Error(String(error)));
+  };
 
-  const system = capability
-    ? await buildSystem(db, {
-        bookId: null,
-        prompt: capability.prompt,
-        refs: [{ kind: 'chapter', id: 'current' }],
-        runtime: {
-          chapter: { title: input.chapterTitle, content: input.content },
+  (async () => {
+    if (!args.content.trim()) {
+      fail(new Error('正文为空，无法生成摘要'));
+      return;
+    }
+    try {
+      const db = await getDb();
+      const base = getCapability('summary');
+      const capability = base
+        ? applyCapabilityOverride(base, await getCapabilityOverride(db, base.key))
+        : null;
+
+      const { requestConfig } = await resolveProvider(db, {
+        sceneModel: capability?.model,
+      });
+
+      const system = capability
+        ? await buildSystem(db, {
+            bookId: null,
+            prompt: capability.prompt,
+            refs: [{ kind: 'chapter', id: 'current' }],
+            runtime: {
+              chapter: { title: args.chapterTitle, content: args.content },
+            },
+          })
+        : SUMMARY_SYSTEM_PROMPT;
+      if (cancelled) {
+        return;
+      }
+
+      abortStream = streamChat({
+        config: requestConfig,
+        messages: buildSummaryMessages(system),
+        onDelta: delta => {
+          if (!cancelled) {
+            args.onDelta(delta);
+          }
         },
-      })
-    : SUMMARY_SYSTEM_PROMPT;
+        onDone: () => {
+          if (cancelled) {
+            return;
+          }
+          cancelled = true;
+          abortStream = null;
+          args.onDone();
+        },
+        onError: error => fail(error),
+      });
+      if (cancelled) {
+        abortStream?.();
+        abortStream = null;
+      }
+    } catch (error) {
+      fail(error);
+    }
+  })();
 
-  const messages = buildSummaryMessages(system);
-  const { content } = await chatOnce(requestConfig, messages);
-  return content.trim();
+  return () => {
+    cancelled = true;
+    abortStream?.();
+    abortStream = null;
+  };
 }

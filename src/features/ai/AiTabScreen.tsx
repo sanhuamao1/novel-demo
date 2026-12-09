@@ -97,6 +97,7 @@ import {
   setActiveSession,
   setSessionPreset,
   subscribe,
+  type LiveStreamState,
 } from '../../ai/conversationStore';
 import { SessionSwitcherSheet } from './SessionSwitcherSheet';import { getMode, hydrateMode, useAiTabMode } from '../../ai/aiTabModeStore';
 
@@ -137,6 +138,10 @@ export function AiTabScreen() {
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
   const [tracesByMessage, setTracesByMessage] = useState<Map<string, AiTraceRow[]>>(
+    new Map(),
+  );
+  /** Live streaming state per message (steps / reasoning / text / skeleton). */
+  const [liveByMessage, setLiveByMessage] = useState<Map<string, LiveStreamState>>(
     new Map(),
   );
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
@@ -472,6 +477,15 @@ export function AiTabScreen() {
         }
         const next = previous.slice();
         next[index] = { ...next[index], content: delta.content, status: delta.status };
+        return next;
+      });
+      setLiveByMessage(previous => {
+        const next = new Map(previous);
+        if (delta.live) {
+          next.set(delta.messageId, delta.live);
+        } else {
+          next.delete(delta.messageId);
+        }
         return next;
       });
       setStreaming(delta.status === 'streaming');
@@ -1060,6 +1074,7 @@ export function AiTabScreen() {
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
           traces={tracesByMessage.get(item.id)}
+          live={liveByMessage.get(item.id)}
           onAdoptCard={(card, cardIndex) => {
             handleAdoptCard(item.id, card, cardIndex).catch(error =>
               console.log('[Moxia] adopt card failed', error),
@@ -1096,6 +1111,7 @@ export function AiTabScreen() {
       cardCategoryIdById,
       turnTagsByIndex,
       tracesByMessage,
+      liveByMessage,
       supersededCardsIndices,
       handleAdoptCard,
       openCardDetail,

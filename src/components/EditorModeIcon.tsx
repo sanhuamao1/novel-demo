@@ -54,6 +54,22 @@ export function EditIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: 
 }
 
 
+/** Split-panel icon — "差异" diff mode (line style, no emoji). */
+export function DiffIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        {...BASE}
+        d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path {...BASE} d="M12 4v16" stroke={color} strokeWidth={strokeWidth} />
+      <Path {...BASE} d="M8 9h1.5M8 13h1.5M14.5 11h1.5M14.5 15h1.5" stroke={color} strokeWidth={strokeWidth} />
+    </Svg>
+  );
+}
+
 /** Outline/list icon — switch the chapter editor between 正文 and 章纲. */
 export function OutlineToggleIcon({ color = colors.text, size = 16, strokeWidth = 1.9 }: Props) {
   return (

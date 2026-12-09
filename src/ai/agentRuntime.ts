@@ -40,6 +40,12 @@ export type AgentRunArgs = {
   /** Rough prompt budget; exceeding it forces a final, tool-less answer. */
   maxTokensBudget?: number;
   onReasoningDelta?: (delta: string) => void;
+  /** Live assistant text as it streams (shown in place of a "generating" spinner). */
+  onTextDelta?: (delta: string) => void;
+  /** A new model step is starting (its streamed text belongs to a fresh answer). */
+  onStepStart?: () => void;
+  /** Partial function-name fragment as a tool call streams in (prefix-match it). */
+  onToolCallName?: (nameFragment: string) => void;
   /** Phase label for live UI (e.g. "检索「主角」", "读取 人物·萧战"). */
   onPhase?: (label: string | null) => void;
   onTrace?: (trace: AgentTrace) => void;
@@ -182,7 +188,11 @@ function streamStep(
   config: ChatConfig,
   messages: ChatMessage[],
   tools: ChatTool[] | null,
-  onReasoningDelta: ((delta: string) => void) | undefined,
+  handlers: {
+    onReasoningDelta?: (delta: string) => void;
+    onTextDelta?: (delta: string) => void;
+    onToolCallName?: (nameFragment: string) => void;
+  },
   registerAbort: (abort: () => void) => void,
 ): Promise<ChatResult> {
   return new Promise<ChatResult>((resolve, reject) => {
@@ -191,13 +201,15 @@ function streamStep(
       config,
       messages,
       tools: tools ?? undefined,
-      onDelta: () => {
+      onDelta: delta => {
         sawOutput = true;
+        handlers.onTextDelta?.(delta);
       },
       onReasoning: delta => {
         sawOutput = true;
-        onReasoningDelta?.(delta);
+        handlers.onReasoningDelta?.(delta);
       },
+      onToolCallName: handlers.onToolCallName,
       onDone: resolve,
       onError: error => {
         if (isConnectionError(error) && !sawOutput) {
@@ -263,11 +275,16 @@ export function runAgent(args: AgentRunArgs): () => void {
         }
         messages.push(...working);
 
+        args.onStepStart?.();
         const result = await streamStep(
           args.config,
           messages,
           useTools,
-          args.onReasoningDelta,
+          {
+            onReasoningDelta: args.onReasoningDelta,
+            onTextDelta: args.onTextDelta,
+            onToolCallName: args.onToolCallName,
+          },
           registerAbort,
         );
         if (cancelled) {

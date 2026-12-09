@@ -42,6 +42,12 @@ export type StreamChatArgs = {
   onDelta: (delta: string) => void;
   /** Streaming reasoning/thinking text (DeepSeek `reasoning_content` etc.). */
   onReasoning?: (delta: string) => void;
+  /**
+   * Called with the (possibly partial) function-name fragment as a tool call
+   * streams in. Names arrive incrementally, so callers should prefix-match to
+   * detect a tool (e.g. `emit_cards`) as early as possible.
+   */
+  onToolCallName?: (nameFragment: string) => void;
   onDone: (result: ChatResult) => void;
   onError: (error: Error) => void;
 };
@@ -253,6 +259,7 @@ export function streamChat({
   toolChoice,
   onDelta,
   onReasoning,
+  onToolCallName,
   onDone,
   onError,
 }: StreamChatArgs): () => void {
@@ -360,6 +367,14 @@ export function streamChat({
     if (delta.toolCalls.length > 0) {
       touch();
       toolAcc.add(delta.toolCalls);
+      if (onToolCallName) {
+        for (const fragment of delta.toolCalls) {
+          const name = fragment.function?.name;
+          if (name) {
+            onToolCallName(name);
+          }
+        }
+      }
     }
   };
 

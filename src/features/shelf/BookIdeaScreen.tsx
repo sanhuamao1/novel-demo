@@ -18,7 +18,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Line } from 'react-native-svg';
 import { BackButton } from '../../components/BackButton';
-import { GeneratingIndicator } from '../../components/GeneratingIndicator';
+import { ChipSkeleton } from '../../components/Skeleton';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { MessageBubble } from '../../components/MessageBubble';
 import { ModelPicker } from '../../components/ModelPicker';
@@ -38,6 +38,7 @@ import {
   send,
   setActiveSession,
   subscribe,
+  type LiveStreamState,
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { setMode } from '../../ai/aiTabModeStore';
@@ -93,6 +94,9 @@ export function BookIdeaScreen() {
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
   const [tracesByMessage, setTracesByMessage] = useState<Map<string, AiTraceRow[]>>(
+    new Map(),
+  );
+  const [liveByMessage, setLiveByMessage] = useState<Map<string, LiveStreamState>>(
     new Map(),
   );
   const [input, setInput] = useState('');
@@ -197,6 +201,15 @@ export function BookIdeaScreen() {
         }
         const next = previous.slice();
         next[index] = { ...next[index], content: delta.content, status: delta.status };
+        return next;
+      });
+      setLiveByMessage(previous => {
+        const next = new Map(previous);
+        if (delta.live) {
+          next.set(delta.messageId, delta.live);
+        } else {
+          next.delete(delta.messageId);
+        }
         return next;
       });
       setStreaming(delta.status === 'streaming');
@@ -420,6 +433,7 @@ export function BookIdeaScreen() {
         status={item.status}
         metaJson={item.meta_json}
         traces={tracesByMessage.get(item.id)}
+        live={liveByMessage.get(item.id)}
         questionAnswered={questionAnswered(messages, index)}
         questionAnswerText={
           messages.slice(index + 1).find(message => message.role === 'user')?.content
@@ -439,7 +453,7 @@ export function BookIdeaScreen() {
         createLabel={creating ? '创建中…' : '创建作品'}
       />
     ),
-    [messages, tracesByMessage, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
+    [messages, tracesByMessage, liveByMessage, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
   );
 
   return (
@@ -503,7 +517,7 @@ export function BookIdeaScreen() {
         {showSeeds ? (
           <View style={styles.seeds}>
             {seedsLoading && seeds.length === 0 ? (
-              <GeneratingIndicator label="正在生成灵感" />
+              <ChipSkeleton />
             ) : (
               seeds.map((seed, index) => (
                 <Pressable

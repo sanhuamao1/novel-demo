@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { BottomSheet } from '../../components/BottomSheet';
+import { TextSkeleton } from '../../components/Skeleton';
 import { runPolish } from '../../ai/polishRuntime';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -188,10 +189,10 @@ export function PolishPopover({
                     {result}
                     {streaming ? <Text style={styles.cursor}>▍</Text> : null}
                   </Text>
+                ) : streaming ? (
+                  <TextSkeleton lines={4} />
                 ) : (
-                  <Text style={styles.placeholder}>
-                    {streaming ? '生成中…' : '还没有结果'}
-                  </Text>
+                  <Text style={styles.placeholder}>还没有结果</Text>
                 )}
               </View>
               {error ? <Text style={styles.error}>{error}</Text> : null}

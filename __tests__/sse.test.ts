@@ -229,5 +229,36 @@ describe('streamChat SSE parsing', () => {
     xhr.emit(4, '');
     expect(error).toBeTruthy();
   });
+
+  it('reports streamed tool-call name fragments early via onToolCallName', () => {
+    const names: string[] = [];
+    let toolCalls: unknown = null;
+    streamChat({
+      config,
+      messages,
+      tools: [],
+      onDelta: () => {},
+      onToolCallName: fragment => names.push(fragment),
+      onDone: result => {
+        toolCalls = result.toolCalls;
+      },
+      onError: e => {
+        throw e;
+      },
+    });
+    const xhr = MockXHR.last!;
+    const toolFrame = (fragment: Record<string, unknown>) =>
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [fragment] } }] })}\n\n`;
+    xhr.emit(
+      4,
+      toolFrame({ index: 0, id: 'c1', function: { name: 'emit_' } }) +
+        toolFrame({ index: 0, function: { name: 'cards', arguments: '{"items":[]}' } }) +
+        DONE_FRAME,
+    );
+    expect(names).toEqual(['emit_', 'cards']);
+    expect(toolCalls).toEqual([
+      { id: 'c1', type: 'function', function: { name: 'emit_cards', arguments: '{"items":[]}' } },
+    ]);
+  });
 });
 
