@@ -20,7 +20,6 @@ type Props = {
   content: string;
   status: AiMessageStatus;
   metaJson?: string;
-  itemNameById: Map<string, string>;
   categories?: CategoryLite[];
   /** Card id → its real category id; a same-category id is an update. */
   cardCategoryIdById?: Map<string, string>;
@@ -52,7 +51,6 @@ export const MessageBubble = memo(function MessageBubbleView({
   content,
   status,
   metaJson,
-  itemNameById,
   categories,
   cardCategoryIdById,
   questionAnswered,
@@ -162,7 +160,7 @@ export const MessageBubble = memo(function MessageBubbleView({
             createLabel={createLabel}
           />
         ) : view && view.type === 'text' && view.content ? (
-          <MarkdownBlock value={view.content} itemNameById={itemNameById} selectable />
+          <MarkdownBlock value={view.content} selectable />
         ) : (
           <Text style={styles.placeholder}>（无内容）</Text>
         )}

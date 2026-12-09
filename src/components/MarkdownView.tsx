@@ -18,7 +18,6 @@ import { RefChip } from './RefChip';
 
 type Props = {
   value: string;
-  itemNameById: Map<string, string>;
   onRefPress?: (id: string) => void;
   onRefRemove?: (ref: RefToken) => void;
   style?: StyleProp<ViewStyle>;
@@ -58,7 +57,6 @@ function splitPlaceholders(text: string): Segment[] {
 
 type RefRendererOptions = {
   tokens: RefToken[];
-  itemNameById: Map<string, string>;
   selectable: boolean;
   onRefPress?: (id: string) => void;
   onRefRemove?: (ref: RefToken) => void;
@@ -83,7 +81,6 @@ const listLayout = StyleSheet.create({
 
 class RefRenderer extends Renderer {
   private tokens: RefToken[];
-  private itemNameById: Map<string, string>;
   private isSelectable: boolean;
   private onRefPress?: (id: string) => void;
   private onRefRemove?: (ref: RefToken) => void;
@@ -94,7 +91,6 @@ class RefRenderer extends Renderer {
   constructor(options: RefRendererOptions) {
     super({ selectable: options.selectable });
     this.tokens = options.tokens;
-    this.itemNameById = options.itemNameById;
     this.isSelectable = options.selectable;
     this.onRefPress = options.onRefPress;
     this.onRefRemove = options.onRefRemove;
@@ -233,8 +229,7 @@ class RefRenderer extends Renderer {
               !SPACE_RE.test(nextText[0]) &&
               !PUNCT_RE.test(nextText[0]);
 
-      const valid = this.itemNameById.has(token.id);
-      const name = this.itemNameById.get(token.id) ?? token.name;
+      const name = token.name;
       if (needBefore) {
         nodes.push('\u2009');
       }
@@ -242,9 +237,8 @@ class RefRenderer extends Renderer {
         <RefChip
           key={`ref-${i}`}
           name={name}
-          invalid={!valid}
-          onPress={valid && this.onRefPress ? () => this.onRefPress?.(token.id) : undefined}
-          onRemove={valid && this.onRefRemove ? () => this.onRefRemove?.(token) : undefined}
+          onPress={this.onRefPress ? () => this.onRefPress?.(token.id) : undefined}
+          onRemove={this.onRefRemove ? () => this.onRefRemove?.(token) : undefined}
         />,
       );
       if (needAfter) {
@@ -388,14 +382,13 @@ const CONTENT_STYLE = { paddingHorizontal: spacing.lg, paddingVertical: spacing.
 /** Shared render pipeline so the scrolling and embedded variants never diverge. */
 function useMarkdownElements({
   value,
-  itemNameById,
   onRefPress,
   onRefRemove,
   selectable,
   styleOverrides,
 }: Pick<
   Props,
-  'value' | 'itemNameById' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
+  'value' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
 >): ReactNode {
   // Drop leading blank lines so a preview doesn't start with an empty block.
   const masked = useMemo(
@@ -410,12 +403,11 @@ function useMarkdownElements({
     () =>
       new RefRenderer({
         tokens: masked.map,
-        itemNameById,
         selectable: selectable ?? false,
         onRefPress,
         onRefRemove,
       }),
-    [masked.map, itemNameById, selectable, onRefPress, onRefRemove],
+    [masked.map, selectable, onRefPress, onRefRemove],
   );
   return useMarkdown(masked.masked, {
     renderer,
@@ -431,7 +423,6 @@ function useMarkdownElements({
  */
 export function MarkdownView({
   value,
-  itemNameById,
   onRefPress,
   onRefRemove,
   style,
@@ -441,7 +432,6 @@ export function MarkdownView({
 }: Props) {
   const elements = useMarkdownElements({
     value,
-    itemNameById,
     onRefPress,
     onRefRemove,
     selectable,
@@ -468,7 +458,6 @@ export function MarkdownView({
  */
 export function MarkdownBlock({
   value,
-  itemNameById,
   onRefPress,
   onRefRemove,
   style,
@@ -477,7 +466,6 @@ export function MarkdownBlock({
 }: Props) {
   const elements = useMarkdownElements({
     value,
-    itemNameById,
     onRefPress,
     onRefRemove,
     selectable,

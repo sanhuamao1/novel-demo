@@ -7,7 +7,6 @@ type Props = {
   visible: boolean;
   name: string;
   content: string;
-  itemNameById: Map<string, string>;
   onOpenItem?: () => void;
   onClose: () => void;
 };
@@ -43,7 +42,6 @@ export function RefPopover({
   visible,
   name,
   content,
-  itemNameById,
   onOpenItem,
   onClose,
 }: Props) {
@@ -77,7 +75,7 @@ export function RefPopover({
           </View>
           <View style={styles.body}>
             {content.trim() ? (
-              <MarkdownView value={content} itemNameById={itemNameById} style={styles.markdown} />
+              <MarkdownView value={content} style={styles.markdown} />
             ) : (
               <Text style={styles.empty}>这张卡片还没有正文。</Text>
             )}

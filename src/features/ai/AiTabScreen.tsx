@@ -47,7 +47,6 @@ import {
 } from '../../db/repos/aiSessions';
 import { createPreset, listPresets } from '../../db/repos/presets';
 import { listCategories } from '../../db/repos/categories';
-import { listItemTitles } from '../../db/repos/items';
 import { listTracesBySession } from '../../db/repos/aiTraces';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
 import type {
@@ -143,7 +142,6 @@ export function AiTabScreen() {
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [presets, setPresets] = useState<PresetRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [itemNameById, setItemNameById] = useState<Map<string, string>>(new Map());
   /** Card id → real category id; drafts with a cross-category id are new cards. */
   const [cardCategoryIdById, setCardCategoryIdById] = useState<Map<string, string>>(
     new Map(),
@@ -190,19 +188,17 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
-    const [nextConfigs, nextPresets, nextCategories, titles, last, candidates] =
+    const [nextConfigs, nextPresets, nextCategories, last, candidates] =
       await Promise.all([
         listConfigs(db),
         listPresets(db, bookId),
         listCategories(db, bookId),
-        listItemTitles(db, bookId),
         getLastUsedModel(db),
         listContentRefCandidates(db, bookId),
       ]);
     setConfigs(nextConfigs);
     setPresets(nextPresets);
     setCategories(nextCategories);
-    setItemNameById(new Map(titles.map(item => [item.id, item.title])));
     setCardCategoryIdById(new Map(candidates.cards.map(card => [card.id, card.categoryId])));
     const labels = new Map<string, string>();
     // Tone (color) per ref, resolved live from the card's current placement so
@@ -1060,7 +1056,6 @@ export function AiTabScreen() {
           content={item.content}
           status={item.status}
           metaJson={item.meta_json}
-          itemNameById={itemNameById}
           categories={categories}
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
@@ -1097,7 +1092,6 @@ export function AiTabScreen() {
       mode,
       activeStageIndex,
       enterStage,
-      itemNameById,
       categories,
       cardCategoryIdById,
       turnTagsByIndex,

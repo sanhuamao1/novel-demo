@@ -37,8 +37,6 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'CardDraftDetail'>;
 type Route = RouteProp<RootStackParamList, 'CardDraftDetail'>;
 type Mode = 'diff' | 'edit' | 'preview';
 
-const EMPTY_NAMES: Map<string, string> = new Map();
-
 const UPDATE_MODES: { key: Mode; label: string }[] = [
   { key: 'diff', label: '差异' },
   { key: 'preview', label: '预览' },
@@ -289,7 +287,6 @@ export function CardDraftDetailScreen() {
       ) : (
         <MarkdownView
           value={content || '（卡片正文为空）'}
-          itemNameById={EMPTY_NAMES}
           contentPaddingBottom={insets.bottom + spacing.xl}
         />
       )}

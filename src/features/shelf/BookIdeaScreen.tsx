@@ -53,8 +53,6 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'BookIdea'>;
 
-const EMPTY_NAMES: Map<string, string> = new Map();
-
 /** Group persisted agent steps by the message they belong to. */
 function groupTraces(rows: AiTraceRow[]): Map<string, AiTraceRow[]> {
   const map = new Map<string, AiTraceRow[]>();
@@ -421,7 +419,6 @@ export function BookIdeaScreen() {
         content={item.content}
         status={item.status}
         metaJson={item.meta_json}
-        itemNameById={EMPTY_NAMES}
         traces={tracesByMessage.get(item.id)}
         questionAnswered={questionAnswered(messages, index)}
         questionAnswerText={

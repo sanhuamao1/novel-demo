@@ -24,7 +24,6 @@ import {
   createItem,
   getItem,
   listByCategory,
-  listItemTitles,
 } from '../../db/repos/items';
 import { getRelationsText } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
@@ -61,7 +60,6 @@ export function ItemPreviewScreen() {
   const [item, setItem] = useState<LoreItemRow | null>(null);
   const [content, setContent] = useState('');
   const [siblings, setSiblings] = useState<RailItem[]>([]);
-  const [nameById, setNameById] = useState<Map<string, string>>(() => new Map());
   const [relationText, setRelationText] = useState('');
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,9 +94,6 @@ export function ItemPreviewScreen() {
       setCategory(cat);
       setItem(target);
       setContent(target.content_md);
-
-      const titles = await listItemTitles(db, target.book_id);
-      setNameById(new Map(titles.map(row => [row.id, row.title])));
 
       if (cat.view === 'card') {
         const rows = await listByCategory(db, cat.id);
@@ -291,7 +286,6 @@ export function ItemPreviewScreen() {
               <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
               <MarkdownView
                 value={content}
-                itemNameById={nameById}
                 onRefPress={handleRefPress}
                 style={styles.preview}
               />
@@ -304,7 +298,6 @@ export function ItemPreviewScreen() {
         visible={popover !== null}
         name={popover?.name ?? ''}
         content={popover?.content ?? ''}
-        itemNameById={nameById}
         onOpenItem={handleOpenItem}
         onClose={() => setPopover(null)}
       />

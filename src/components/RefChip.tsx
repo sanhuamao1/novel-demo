@@ -3,22 +3,24 @@ import { colors, fontSize } from '../theme/tokens';
 
 type Props = {
   name: string;
-  invalid?: boolean;
   onPress?: () => void;
   onRemove?: () => void;
 };
 
-export function RefChip({ name, invalid, onPress, onRemove }: Props) {
-  const label = invalid ? '无效引用' : name;
+/**
+ * A reference token rendered as a chip. The display name comes from the token
+ * itself (`[[c:id|name]]`), so a chip never needs an external name lookup.
+ */
+export function RefChip({ name, onPress, onRemove }: Props) {
   return (
-    <Text style={[styles.chip, invalid ? styles.invalidChip : styles.validChip]}>
+    <Text style={[styles.chip, styles.validChip]}>
       <Text
         suppressHighlighting
-        onPress={invalid ? undefined : onPress}
-        style={invalid ? styles.invalidText : styles.validText}>
-        {`\u00a0${label}\u00a0`}
+        onPress={onPress}
+        style={styles.validText}>
+        {`\u00a0${name}\u00a0`}
       </Text>
-      {!invalid && onRemove ? (
+      {onRemove ? (
         <Text suppressHighlighting onPress={onRemove} style={styles.remove}>
           {'✕\u00a0'}
         </Text>
@@ -38,15 +40,9 @@ const styles = StyleSheet.create({
   validChip: {
     backgroundColor: 'rgba(56,189,248,0.18)',
   },
-  invalidChip: {
-    backgroundColor: 'rgba(148,163,184,0.2)',
-  },
   validText: {
     color: colors.accent,
     fontWeight: '700',
-  },
-  invalidText: {
-    color: colors.textMuted,
   },
   remove: {
     color: colors.accentPressed,

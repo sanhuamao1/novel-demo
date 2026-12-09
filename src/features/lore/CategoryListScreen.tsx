@@ -868,7 +868,6 @@ export function CategoryListScreen() {
         visible={nodePopover !== null}
         name={nodePopover?.name ?? ''}
         content={nodePopover?.content ?? ''}
-        itemNameById={itemNameById}
         onOpenItem={handleOpenNodeItem}
         onClose={() => setNodePopover(null)}
       />

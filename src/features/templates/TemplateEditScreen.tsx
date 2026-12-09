@@ -35,9 +35,6 @@ type Nav = NativeStackNavigationProp<SettingsStackParamList, 'TemplateEdit'>;
 type Route = RouteProp<SettingsStackParamList, 'TemplateEdit'>;
 type Mode = 'source' | 'preview';
 
-/** Templates rarely carry card refs; render any `[[c:..]]` by its embedded name. */
-const EMPTY_NAME_MAP: Map<string, string> = new Map();
-
 export function TemplateEditScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -238,7 +235,6 @@ export function TemplateEditScreen() {
       ) : (
         <MarkdownView
           value={content || '（模板正文为空）'}
-          itemNameById={EMPTY_NAME_MAP}
           contentPaddingBottom={insets.bottom + 24}
         />
       )}
