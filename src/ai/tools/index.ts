@@ -29,12 +29,17 @@ export const AGENT_TOOLS: ChatTool[] = [
   ),
   tool(
     'search_cards',
-    '按关键词/分类检索卡片，只返回精简索引（id、标题、分类、关键属性、正文字数），不含正文。先用它定位候选，再对命中的 id 调 read_card 读正文。参数都可省略。',
+    '按关键词/分类检索卡片，只返回精简索引（id、标题、分类、关键属性、正文字数），不含正文。默认按标题优先匹配，标题无命中才回退到正文，适合按名称定位某张卡（如改名）；需要按正文内容搜时传 in="body"，标题与正文都搜传 in="both"。先用它定位候选，再对命中的 id 调 read_card 读正文。参数都可省略。',
     {
       type: 'object',
       properties: {
         query: { type: 'string', description: '关键词，匹配标题或正文；省略=不按词过滤' },
         category: { type: 'string', description: '分类 key 或名称（如 character / 人物），省略=全部分类' },
+        in: {
+          type: 'string',
+          enum: ['title', 'body', 'both'],
+          description: '匹配范围：title=仅标题，body=仅正文，both=两者。省略时按标题优先、无命中再回退正文。',
+        },
       },
       required: [],
     },
@@ -151,30 +156,32 @@ async function listCategories(ctx: ToolContext): Promise<unknown> {
   };
 }
 
-async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
-  if (!ctx.bookId) {
-    return { count: 0, items: [] };
-  }
-  const query = asString(args.query).trim();
-  const category = asString(args.category).trim();
+async function runSearch(
+  ctx: ToolContext,
+  categoryId: string | null,
+  query: string,
+  scope: 'title' | 'body' | 'both',
+): Promise<CardRow[]> {
   const where: string[] = ['i.book_id = ?'];
-  const params: (string | number)[] = [ctx.bookId];
-
-  if (category) {
-    const resolved = await resolveCategoryId(ctx.db, ctx.bookId, category);
-    if (!resolved) {
-      return { count: 0, items: [], note: `未找到分类「${category}」` };
-    }
+  const params: (string | number)[] = [ctx.bookId ?? ''];
+  if (categoryId) {
     where.push('i.category_id = ?');
-    params.push(resolved.id);
+    params.push(categoryId);
   }
   if (query) {
     const like = `%${escapeLike(query)}%`;
-    where.push("(i.title LIKE ? ESCAPE '\\' OR i.content_md LIKE ? ESCAPE '\\')");
-    params.push(like, like);
+    if (scope === 'title') {
+      where.push("i.title LIKE ? ESCAPE '\\'");
+      params.push(like);
+    } else if (scope === 'body') {
+      where.push("i.content_md LIKE ? ESCAPE '\\'");
+      params.push(like);
+    } else {
+      where.push("(i.title LIKE ? ESCAPE '\\' OR i.content_md LIKE ? ESCAPE '\\')");
+      params.push(like, like);
+    }
   }
-
-  const rows = await queryAll<CardRow>(
+  return queryAll<CardRow>(
     ctx.db,
     `SELECT i.id AS id, i.title AS title, i.content_md AS content_md,
             c.key AS category_key, c.name AS category_name
@@ -185,6 +192,41 @@ async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Pro
       LIMIT ${SEARCH_LIMIT}`,
     params,
   );
+}
+
+async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
+  if (!ctx.bookId) {
+    return { count: 0, items: [] };
+  }
+  const query = asString(args.query).trim();
+  const category = asString(args.category).trim();
+  const scopeRaw = asString(args.in).trim().toLowerCase();
+
+  let categoryId: string | null = null;
+  if (category) {
+    const resolved = await resolveCategoryId(ctx.db, ctx.bookId, category);
+    if (!resolved) {
+      return { count: 0, items: [], note: `未找到分类「${category}」` };
+    }
+    categoryId = resolved.id;
+  }
+
+  // Default (in omitted) is title-first: match titles, and only fall back to
+  // body text when no title hits. This keeps identity lookups (e.g. renaming a
+  // character by name) from dragging in every card that merely mentions the
+  // word somewhere in its body.
+  if (query && !scopeRaw) {
+    const byTitle = await runSearch(ctx, categoryId, query, 'title');
+    if (byTitle.length > 0) {
+      return { count: byTitle.length, items: byTitle.map(cardSummary) };
+    }
+    const byBoth = await runSearch(ctx, categoryId, query, 'both');
+    return { count: byBoth.length, items: byBoth.map(cardSummary) };
+  }
+
+  const scope: 'title' | 'body' | 'both' =
+    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'both';
+  const rows = await runSearch(ctx, categoryId, query, scope);
   return { count: rows.length, items: rows.map(cardSummary) };
 }
 

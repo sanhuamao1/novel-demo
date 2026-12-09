@@ -119,8 +119,8 @@ export const CARD_OUTPUT_RULES =
   '- 无内容或无意义的字段整行删除。\n' +
   '【新建与更新】\n' +
   '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
-  '- 更新已有卡片：item 必须带 id，id 取自「关联内容」标题里标注的「卡片ID」，且该卡片的分类必须与 item.categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
-  '- 只有关联内容里出现过、能确认 id 且分类一致的卡片才能更新；分类不一致或无法确定 id 时按新建处理（不带 id）。\n' +
+  '- 更新已有卡片：item 必须带 id，且该卡片的分类必须与 item.categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
+  '- id 以检索结果（search_cards / read_card 等）或「关联内容」里给出的卡片 id 为准，不要臆造；无法确认 id 或分类不一致时按新建处理（不带 id）。\n' +
   '- 卡片正文里涉及其他卡片时直接写其名称（纯文本），不要使用 [[c:…]] / [[t:…]] 之类的引用语法，也不要写「待分配」等占位。\n';
 
 /**

@@ -6,6 +6,7 @@ import {
   type ChatMessage,
   type ChatResult,
   type ChatTool,
+  type ToolCall,
 } from '../lib/sse';
 import { estimateTokens } from '../lib/tokenEstimate';
 import { executeTool, type ToolContext } from './tools';
@@ -45,8 +46,72 @@ export type AgentRunArgs = {
   onError: (error: Error) => void;
 };
 
-const DEFAULT_MAX_STEPS = 7;
+const DEFAULT_MAX_STEPS = 12;
 const DEFAULT_TOKEN_BUDGET = 120_000;
+
+/**
+ * Added to the system prompt once the loop is forced to answer without tools
+ * (step budget exhausted or over the token budget). Without this the model may
+ * keep "calling" tools in the text body (`<tool_call>…`), which would leak into
+ * the reply as raw markup.
+ */
+const FORCE_FINAL_INSTRUCTION =
+  '本轮不再提供检索工具。请基于已获得的信息直接给出最终结果；如需新增或修改卡片就输出完整的 cards JSON；不要输出工具调用，也不要输出 <tool_call> / <function=…> 之类的文本。';
+
+/**
+ * Recover tool calls a model emitted as plain text instead of native
+ * `tool_calls` (some providers fall back to markup under long tool loops).
+ * Supports `<tool_call>{"name":…,"arguments":…}</tool_call>` and
+ * `<function=NAME>…<parameter=KEY>value</parameter>…</function>`.
+ */
+function textToolCalls(content: string): ToolCall[] {
+  if (!content || !/tool_call|function\s*=/i.test(content)) {
+    return [];
+  }
+  const calls: ToolCall[] = [];
+
+  const jsonRe = /<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = jsonRe.exec(content)) !== null) {
+    try {
+      const obj = JSON.parse(match[1]) as { name?: unknown; arguments?: unknown };
+      const name = typeof obj.name === 'string' ? obj.name : '';
+      if (!name) {
+        continue;
+      }
+      const args =
+        typeof obj.arguments === 'string' ? obj.arguments : JSON.stringify(obj.arguments ?? {});
+      calls.push({
+        id: `text_${calls.length}`,
+        type: 'function',
+        function: { name, arguments: args },
+      });
+    } catch {
+      // not JSON — ignore
+    }
+  }
+  if (calls.length > 0) {
+    return calls;
+  }
+
+  const fnRe = /<function\s*=\s*([\w.-]+)\s*>([\s\S]*?)(?:<\/function>|$)/gi;
+  while ((match = fnRe.exec(content)) !== null) {
+    const name = match[1];
+    const body = match[2] ?? '';
+    const args: Record<string, string> = {};
+    const paramRe = /<parameter\s*=\s*([\w.-]+)\s*>([\s\S]*?)(?:<\/parameter>|(?=<parameter\s*=)|$)/gi;
+    let param: RegExpExecArray | null;
+    while ((param = paramRe.exec(body)) !== null) {
+      args[param[1]] = param[2].trim();
+    }
+    calls.push({
+      id: `text_${calls.length}`,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    });
+  }
+  return calls;
+}
 
 /** Translate a tool call into a short human phase label for the UI. */
 function phaseLabel(name: string, rawArgs: string): string {
@@ -156,6 +221,9 @@ export function runAgent(args: AgentRunArgs): () => void {
 
   (async () => {
     const working: ChatMessage[] = [...args.history];
+    // Repeated identical tool calls within one turn are served from cache, so a
+    // model that re-searches the same term doesn't burn steps re-querying.
+    const toolCache = new Map<string, string>();
 
     try {
       for (let step = 0; step <= maxSteps; step += 1) {
@@ -167,8 +235,11 @@ export function runAgent(args: AgentRunArgs): () => void {
         const useTools = !forceNoTools && !overBudget ? toolList : null;
 
         const messages: ChatMessage[] = [];
-        if (args.system) {
-          messages.push({ role: 'system', content: args.system });
+        const systemText = useTools
+          ? args.system
+          : [args.system, FORCE_FINAL_INSTRUCTION].filter(Boolean).join('\n\n');
+        if (systemText) {
+          messages.push({ role: 'system', content: systemText });
         }
         messages.push(...working);
 
@@ -187,8 +258,12 @@ export function runAgent(args: AgentRunArgs): () => void {
           args.onTrace?.({ kind: 'reasoning', text: result.reasoning.trim() });
         }
 
-        // No tool calls (or tools disabled): this is the final answer.
-        if (!useTools || result.toolCalls.length === 0) {
+        // Prefer native tool calls; recover ones the model emitted as text.
+        const usedNative = result.toolCalls.length > 0;
+        const toolCalls = usedNative ? result.toolCalls : textToolCalls(result.content ?? '');
+
+        // No tool calls: this is the final answer.
+        if (toolCalls.length === 0) {
           cancelled = true;
           args.onPhase?.(null);
           args.onFinal(result.content);
@@ -197,21 +272,27 @@ export function runAgent(args: AgentRunArgs): () => void {
 
         // Record the assistant tool-call turn, then run each tool and feed the
         // results back into the working set (this is what the model sees next).
+        // Text-recovered calls are stripped from the visible content.
         working.push({
           role: 'assistant',
-          content: result.content ?? '',
-          tool_calls: result.toolCalls,
+          content: usedNative ? result.content ?? '' : '',
+          tool_calls: toolCalls,
         });
-        for (const call of result.toolCalls) {
+        for (const call of toolCalls) {
           if (cancelled) {
             return;
           }
           args.onPhase?.(phaseLabel(call.function.name, call.function.arguments));
-          const toolResult = await executeTool(
-            call.function.name,
-            call.function.arguments,
-            args.toolContext,
-          );
+          const cacheKey = `${call.function.name}\n${call.function.arguments}`;
+          let toolResult = toolCache.get(cacheKey);
+          if (toolResult === undefined) {
+            toolResult = await executeTool(
+              call.function.name,
+              call.function.arguments,
+              args.toolContext,
+            );
+            toolCache.set(cacheKey, toolResult);
+          }
           args.onTrace?.({
             kind: 'tool',
             name: call.function.name,
@@ -228,8 +309,9 @@ export function runAgent(args: AgentRunArgs): () => void {
 
       // Steps exhausted without a plain answer: force a final, tool-less reply.
       const finalMessages: ChatMessage[] = [];
-      if (args.system) {
-        finalMessages.push({ role: 'system', content: args.system });
+      const finalSystem = [args.system, FORCE_FINAL_INSTRUCTION].filter(Boolean).join('\n\n');
+      if (finalSystem) {
+        finalMessages.push({ role: 'system', content: finalSystem });
       }
       finalMessages.push(...working);
       const finalResult = await streamStep(
