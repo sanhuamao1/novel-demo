@@ -47,7 +47,7 @@ export const STAGES: StageDef[] = [
     label: '世界',
     title: '故事基础建设',
     capabilityKey: CAPABILITY.map_world,
-    kickoff: '请基于作品卡与核心人物卡，先建立故事所需的世界观，再按需补充关键地点与组织。',
+    kickoff: '请基于作品卡与核心人物卡，建立故事所需的世界观，地点。再按需补充组织。',
   },
   { key: 'event', label: '素材', title: '故事要素准备', capabilityKey: null },
   { key: 'overall', label: '总纲', title: '全书规划', capabilityKey: null },

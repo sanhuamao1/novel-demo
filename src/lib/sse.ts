@@ -410,6 +410,11 @@ export function streamChat({
     }
     const text = xhr.responseText ?? '';
     if (text.length > processed) {
+      // Any new bytes prove the stream is still alive — even if they haven't
+      // formed a complete SSE event yet (slow / chunked / merged tool-call
+      // JSON can sit in `pending` for a long time). Reset the idle timer here
+      // so a still-arriving stream is never mistaken for a stalled one.
+      touch();
       pending += text.slice(processed);
       processed = text.length;
       drain();

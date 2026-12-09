@@ -107,7 +107,7 @@ export const STAGE_WORLD_DEF: StageDef = {
   role: '基于作品卡与核心人物卡，建立故事真正需要的基础设定。',
   products: [
     { moduleKey: CATEGORY.world },
-    { moduleKey: CATEGORY.place, optional: true, detail: '按需 0–N 张' },
+    { moduleKey: CATEGORY.place, optional: true, detail: '按需 1–4 张' },
     { moduleKey: CATEGORY.org, optional: true, detail: '按需 0–N 张' },
   ]
 };

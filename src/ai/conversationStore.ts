@@ -684,6 +684,7 @@ async function sendLocked(
       onStepStart: () => {
         runtime.live.text = '';
         runtime.live.phase = null;
+        runtime.buffer = '';
       },
       onTextDelta: delta => {
         // Card / question sessions expect a structured payload, not prose.
@@ -694,6 +695,9 @@ async function sendLocked(
         if (looksLikeToolMarkup(runtime.live.text)) {
           runtime.live.text = '';
         }
+        // Keep the persisted buffer in sync so an error/timeout mid-stream still
+        // finalizes with whatever text had already streamed out.
+        runtime.buffer = runtime.live.text;
       },
       onReasoningDelta: delta => {
         runtime.live.reasoning += delta;
@@ -701,6 +705,7 @@ async function sendLocked(
       onToolCallName: fragment => {
         // Any tool call means this step isn't the final answer — drop its prose.
         runtime.live.text = '';
+        runtime.buffer = '';
         const pending = detectTerminal(fragment);
         if (pending) {
           runtime.live.pendingKind = pending;
@@ -710,6 +715,7 @@ async function sendLocked(
         if (label) {
           runtime.live.phase = label;
           runtime.live.text = '';
+          runtime.buffer = '';
           runtime.live.steps.push({ kind: 'tool', label });
         } else {
           runtime.live.phase = null;

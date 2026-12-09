@@ -167,16 +167,25 @@ export function CardDraftDetailScreen() {
       } else {
         await markCardAdopted(db, messageId, index, edited);
       }
-      setCard(edited);
-      setAdopted(true);
-      setMode('preview');
       toast.success('已采纳');
+      navigation.goBack();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '采纳失败，请稍后重试。');
-    } finally {
       setSaving(false);
     }
-  }, [card, saving, adopted, adoptMode, bookId, sessionId, messageId, index, toast, contentRef]);
+  }, [
+    card,
+    saving,
+    adopted,
+    adoptMode,
+    bookId,
+    sessionId,
+    messageId,
+    index,
+    toast,
+    contentRef,
+    navigation,
+  ]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>

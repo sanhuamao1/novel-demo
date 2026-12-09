@@ -181,6 +181,62 @@ describe('streamChat SSE parsing', () => {
     }
   });
 
+  it('bytes arriving without a complete event still count as liveness', () => {
+    jest.useFakeTimers();
+    try {
+      let error: Error | null = null;
+      run(
+        () => {},
+        () => {},
+        e => {
+          error = e;
+        },
+      );
+      const xhr = MockXHR.last!;
+      let body = '';
+      const push = (chunk: string) => {
+        body += chunk;
+        xhr.emit(3, body);
+      };
+
+      // A tool-call frame dribbled out in pieces, never finishing an event
+      // delimiter. Each chunk is < the 60s idle budget, so the stream is alive.
+      push('data: {"choices":[{"delta":{"tool_calls":[{"index":0,');
+      jest.advanceTimersByTime(25_000);
+      push('"function":{"name":"emit_');
+      jest.advanceTimersByTime(25_000);
+      push('cards","arguments":"{\\"items\\":[');
+      jest.advanceTimersByTime(25_000);
+      push(']}}]}}]}\n\n');
+      jest.advanceTimersByTime(10_000);
+
+      expect(error).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('times out when the stream truly stalls (no new bytes)', () => {
+    jest.useFakeTimers();
+    try {
+      let error: Error | null = null;
+      run(
+        () => {},
+        () => {},
+        e => {
+          error = e;
+        },
+      );
+      const xhr = MockXHR.last!;
+      xhr.emit(3, 'data: {"choices":[{"delta":{"content":"半');
+      jest.advanceTimersByTime(61_000);
+      expect(error).toBeTruthy();
+      expect((error as unknown as Error).message).toContain('超时');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('errors on an HTTP failure status', () => {
     let error: Error | null = null;
     run(
