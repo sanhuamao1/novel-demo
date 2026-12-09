@@ -60,6 +60,7 @@ async function syncPresetData(instance: DB): Promise<void> {
   try {
     await instance.transaction(async tx => {
       for (const table of [
+        'ai_traces',
         'ai_messages',
         'ai_sessions',
         'presets',

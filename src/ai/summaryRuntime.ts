@@ -44,6 +44,6 @@ export async function generateSummary(input: {
     : SUMMARY_SYSTEM_PROMPT;
 
   const messages = buildSummaryMessages(system);
-  const text = await chatOnce(requestConfig, messages);
-  return text.trim();
+  const { content } = await chatOnce(requestConfig, messages);
+  return content.trim();
 }

@@ -9,6 +9,15 @@ import {
   listChatPickerCapabilities,
   listMenuCapabilities,
 } from '../src/lib/capabilities';
+import { CARD_OUTPUT_RULES } from '../src/db/prompts';
+
+describe('card output rules', () => {
+  it('tells the model to write names as plain text, not [[c:…]] placeholders', () => {
+    expect(CARD_OUTPUT_RULES).toContain('直接写其名称');
+    expect(CARD_OUTPUT_RULES).toContain('待分配');
+    expect(CARD_OUTPUT_RULES).not.toContain('【卡片ID分配】');
+  });
+});
 
 describe('capability registry', () => {
   it('looks up capabilities by key', () => {
@@ -45,7 +54,6 @@ describe('capability registry', () => {
     });
     expect(merged.prompt).toBe('覆盖提示词');
     expect(merged.model).toEqual({ max_tokens: 999 });
-    expect(merged.sources).toBe(base.sources);
   });
 
   it('keeps defaults when the override is empty', () => {
@@ -62,15 +70,10 @@ describe('capability registry', () => {
     const setup = getCapability('map_work');
     expect(setup?.name).toBe('导向·作品与人物');
     expect(setup?.output).toBe('cards_question');
-    expect(setup?.prompt).toContain('骨架模板');
+    expect(setup?.prompt).toContain('read_template');
     expect(setup?.prompt).toContain('【标题规范】');
     expect(setup?.prompt).toContain('【主驱动判断】');
     expect(setup?.prompt).toContain('角色类型判断');
-    expect(setup?.sources).toEqual([
-      { kind: 'template', key: 'work' },
-      { kind: 'template', key: 'character' },
-      { kind: 'cards', key: 'work' },
-    ]);
   });
 
   it('keeps the retired stage-② capability for history', () => {
@@ -78,23 +81,13 @@ describe('capability registry', () => {
     expect(cast?.output).toBe('cards_question');
     expect(cast?.prompt).toContain('角色类型判断');
     expect(cast?.prompt).toContain('主角 1–2 张');
-    expect(cast?.sources).toEqual([
-      { kind: 'template', key: 'character' },
-      { kind: 'cards', key: 'work' },
-    ]);
   });
 
   it('keeps the 总纲 capability ready for the later stage', () => {
     const overall = getCapability('map_outline');
     expect(overall?.output).toBe('cards_question');
     expect(overall?.prompt).toContain('第四阶段：全书规划');
-    expect(overall?.prompt).toContain('【对齐作品卡】');
+    expect(overall?.prompt).toContain('【服从作品卡】');
     expect(overall?.prompt).toContain('全部人物卡');
-    expect(overall?.sources).toEqual([
-      { kind: 'template', key: 'outline_overall' },
-      { kind: 'cards', key: 'work' },
-      { kind: 'cards', key: 'character' },
-      { kind: 'cards', key: 'world' },
-    ]);
   });
 });

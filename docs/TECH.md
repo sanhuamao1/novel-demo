@@ -215,16 +215,10 @@ type Capability = {
 - 全局覆盖在 `app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并提示词 / 模型。
 - 导向能力不进常规历史；`STAGE_CAPABILITY_KEYS` 用于过滤。
 
-### 9.1.1 阶段①预生成人物卡 id
-
-- 阶段①（`map_work`）发送前由 `lib/cardIdPool.ts` 预生成 6 个普通 `makeId` 格式 id。
-- `formatCardIdHint(ids)` 生成【卡片ID分配】提示，经 `send(..., hint)` 冻结进 user 消息 `context_json.turnHint`；聊天气泡不显示。
-- 提示要求人物卡带预生成 id，作品卡用 `[[c:<卡片ID>|<姓名>]]` 引用；因此作品卡与人物卡一轮生成，采纳顺序无关。
-- `adoptCards` 对未知且未占用的 id 按新建写入（`createItem` 支持指定 id）；已存在且同书同分类才更新，跨书/跨分类退回随机 id。
-
 ### 9.2 关联内容
 
-- `CapabilitySource` 在建会话 / 存预设时解析为 `ContentRef[]`。
+- 能力不再内置默认关联（`sources` 已删除）：卡片 / 模板由 agent 通过只读工具按需检索；用户可手动 `@` 指定内容。
+- 关联内容渲染为注入块：卡片 → `分类 · 标题`，模板 → `模板 · 名称`，章节 → `当前章 · 标题`；空内容跳过，章节截断 `CONTEXT_MAX_CHARS = 12000`。
 - `listContentRefCandidates` 提供选择器数据；单文档卡在设定页合并为「文档」分组。
 - `resolveContentRefs` 渲染为注入块：卡片 → `分类 · 标题`，模板 → `模板 · 名称`，章节 → `当前章 · 标题`；空内容跳过，章节截断 `CONTEXT_MAX_CHARS = 12000`。
 

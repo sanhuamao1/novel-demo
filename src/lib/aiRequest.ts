@@ -1,7 +1,47 @@
 import { parseExtra, type ExtraBody } from './aiProviders';
 
-export type ChatRole = 'system' | 'user' | 'assistant';
-export type ChatMessage = { role: ChatRole; content: string };
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
+
+/** A function-call the model emitted (OpenAI-compatible shape). */
+export type ToolCall = {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+};
+
+/**
+ * One chat message. `content` is null for an assistant turn that only carries
+ * `tool_calls`; a `tool` turn carries the result and the `tool_call_id` it
+ * answers. Plain turns keep a string content (backward compatible).
+ */
+export type ChatMessage = {
+  role: ChatRole;
+  content: string | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+};
+
+/** A tool the model may call. `parameters` is a JSON Schema object. */
+export type ChatTool = {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
+export type ToolChoice =
+  | 'auto'
+  | 'none'
+  | 'required'
+  | { type: 'function'; function: { name: string } };
+
+/** Per-request extras threaded through to the wire body. */
+export type ChatRequestExtras = {
+  tools?: ChatTool[];
+  toolChoice?: ToolChoice;
+};
 
 export type RequestConfig = {
   base_url: string;
@@ -42,21 +82,31 @@ export function headersFor(config: RequestConfig): Record<string, string> {
   };
 }
 
-/** Merge the provider-specific `extra.body` under the core chat fields. */
+/**
+ * Merge the provider-specific `extra.body` under the core chat fields. When the
+ * caller supplies tools, `tools` + `tool_choice` ride along; `tool_choice`
+ * defaults to `auto` so the model decides whether to search.
+ */
 export function bodyFor(
   config: RequestConfig,
   messages: ChatMessage[],
   stream: boolean,
+  extras?: ChatRequestExtras,
 ): string {
   const extra: ExtraBody = { ...(parseExtra(config.extra_json).body ?? {}) };
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     ...extra,
     model: config.model,
     stream,
     temperature: config.temperature,
     max_tokens: config.max_tokens,
     messages,
-  });
+  };
+  if (extras?.tools && extras.tools.length > 0) {
+    payload.tools = extras.tools;
+    payload.tool_choice = extras.toolChoice ?? 'auto';
+  }
+  return JSON.stringify(payload);
 }
 
 export function parseModelsResponse(data: unknown): string[] {

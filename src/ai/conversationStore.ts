@@ -19,8 +19,6 @@ import {
 } from '../db/repos/aiSessions';
 import { getPreset } from '../db/repos/presets';
 import { getCategory } from '../db/repos/categories';
-import { getDocumentItem } from '../db/repos/items';
-import { getTemplate } from '../db/repos/templates';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import type { AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
 import { getDb } from '../db/db';
@@ -30,12 +28,10 @@ import {
   getCapability,
   type Capability,
 } from '../lib/capabilities';
-import { CAPABILITY, CATEGORY } from '../lib/keys';
+import { CAPABILITY } from '../lib/keys';
 import {
-  mergeContentRefs,
   parseContentRefs,
   resolveContentRefs,
-  resolveSources,
   type ContentRef,
 } from '../lib/contentRefs';
 import {
@@ -55,6 +51,12 @@ import { buildSystem, protocolForOutput, renderRelated } from './contextBuilder'
 import { resolveProvider } from './provider';
 import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
+import { runAgent, type AgentTrace } from './agentRuntime';
+import { AGENT_TOOLS } from './tools';
+import { buildWorkspaceSystem } from './workspaceContext';
+import { getThinking } from './thinkingStore';
+import { appendTrace } from '../db/repos/aiTraces';
+import { queryOne } from '../db/sql';
 
 export type ConversationDelta = {
   messageId: string;
@@ -115,11 +117,9 @@ type SessionSetup = {
 /** Build the initial capability/attachments/config for a session. */
 async function buildSetup(
   db: DB,
-  bookId: string | null,
   capabilityKey: string,
   preset: PresetRow | null,
   categoryId?: string,
-  mode: CardGenMode = 'edit',
 ): Promise<SessionSetup> {
   if (preset) {
     const config: SessionConfig = {
@@ -138,55 +138,15 @@ async function buildSetup(
     };
   }
 
-  // Generic card generation: build the instruction / attachments for the
-  // target category at setup time (works for preset and custom categories).
+  // Generic card generation: the instruction names the target category; the
+  // skeleton body / existing card are read on demand via tools, so no default
+  // associations are attached (users may still @-tag content manually).
   if (capabilityKey === CAPABILITY.card && categoryId) {
     const category = await getCategory(db, categoryId);
     if (category) {
       const isDocument = category.view === 'document';
       const instruction = buildCardInstruction(category.name, category.key, isDocument);
-      const attachments: ContentRef[] = [];
-
-      if (isDocument) {
-        // 单文档恒为「更新」：作者尚未改写时给模板结构，已改写时给自身正文。
-        // 「未写」= 正文为空，或正文仍是绑定模板的原文（建书/补建时的预填）。
-        // 互斥地附加 work/world：作品不带 work、世界观不带 world，其余两者都带。
-        const doc = await getDocumentItem(db, category.id);
-        const content = doc?.content_md.trim() ?? '';
-        const tpl = category.card_template_id
-          ? await getTemplate(db, category.card_template_id)
-          : null;
-        const templateBody = tpl?.content.trim() ?? '';
-        const authored = content.length > 0 && (templateBody === '' || content !== templateBody);
-        if (authored && doc) {
-          attachments.push({ kind: 'card', id: doc.id });
-        } else if (category.card_template_id) {
-          attachments.push({ kind: 'template', id: category.card_template_id });
-        }
-        const contextKeys = [CATEGORY.work, CATEGORY.world].filter(
-          key => key !== category.key,
-        );
-        attachments.push(
-          ...(await resolveSources(
-            db,
-            bookId,
-            contextKeys.map(key => ({ kind: 'cards' as const, key })),
-          )),
-        );
-      } else {
-        // 卡片列表：添加带模板结构，更新不带模板（当前卡经 itemId 作 @）。
-        if (mode === 'create' && category.card_template_id) {
-          attachments.push({ kind: 'template', id: category.card_template_id });
-        }
-        attachments.push(
-          ...(await resolveSources(db, bookId, [
-            { kind: 'cards', key: CATEGORY.work },
-            { kind: 'cards', key: CATEGORY.world },
-          ])),
-        );
-      }
-
-      const config: SessionConfig = { attachments, instruction, categoryId };
+      const config: SessionConfig = { attachments: [], instruction, categoryId };
       return {
         capabilityKey: CAPABILITY.card,
         presetId: null,
@@ -200,9 +160,8 @@ async function buildSetup(
   if (!capability) {
     throw new Error('未知能力');
   }
-  const attachments = await resolveSources(db, bookId, capability.sources);
   const config: SessionConfig = {
-    attachments,
+    attachments: [],
     instruction: '',
   };
   if (capability.model) {
@@ -243,7 +202,7 @@ export async function openSession(
     ? preset.capability_key
     : options.capabilityKey ?? CAPABILITY.chat;
 
-  const setup = await buildSetup(db, bookId, capabilityKey, preset, options.categoryId, options.mode);
+  const setup = await buildSetup(db, capabilityKey, preset, options.categoryId);
 
   const empty = await findEmpty(db, bookId);
   if (empty && !(await hasMessages(db, empty.id))) {
@@ -300,7 +259,7 @@ export async function openStageSession(
       return existing;
     }
   }
-  const setup = await buildSetup(db, bookId, capabilityKey, null);
+  const setup = await buildSetup(db, capabilityKey, null);
   return createSession(db, {
     bookId,
     capabilityKey: setup.capabilityKey,
@@ -320,7 +279,7 @@ export async function setSessionPreset(
 ): Promise<AiSessionRow> {
   const preset = options.presetId ? await getPreset(db, options.presetId) : null;
   const capabilityKey = preset ? preset.capability_key : options.capabilityKey ?? 'chat';
-  const setup = await buildSetup(db, session.book_id, capabilityKey, preset);
+  const setup = await buildSetup(db, capabilityKey, preset);
   await setSetup(db, session.id, setup);
   return {
     ...session,
@@ -345,7 +304,6 @@ export async function send(
   session: AiSessionRow,
   input: string,
   refs?: ContentRef[],
-  hint?: string,
 ): Promise<void> {
   const text = input.trim();
   if (!text) {
@@ -356,7 +314,7 @@ export async function send(
   }
   pendingSessions.add(session.id);
   try {
-    await sendLocked(session, text, refs, hint);
+    await sendLocked(session, text, refs);
   } finally {
     pendingSessions.delete(session.id);
   }
@@ -366,7 +324,6 @@ async function sendLocked(
   session: AiSessionRow,
   text: string,
   refs?: ContentRef[],
-  hint?: string,
 ): Promise<void> {
   const db = await getDb();
   const current = (await getSession(db, session.id)) ?? session;
@@ -377,39 +334,61 @@ async function sendLocked(
     );
   const config = parseSessionConfig(current.config_json);
   const modelOverride = mergeModelOverride(capability.model, config.model);
-  const { model, requestConfig } = await resolveProvider(db, {
+  const resolved = await resolveProvider(db, {
     sceneModel: modelOverride,
     session: current,
+    thinking: getThinking(),
   });
+  const { model, requestConfig, supportsTools } = resolved;
 
   // Freeze on the first turn: assemble once, then reuse the snapshot verbatim.
   let system: string | null;
   if (current.turn_count > 0 && current.system_snapshot !== null) {
     system = current.system_snapshot;
   } else {
-    const prompt =
+    const legacyPrompt =
       [capability.prompt, config.instruction]
         .filter(part => part && part.trim())
         .join('\n\n') || null;
-    system = await buildSystem(db, {
+    const protocol = protocolForOutput(capability.output);
+    const legacySystem =
+      legacyPrompt || protocol
+        ? await buildSystem(db, {
+            bookId: current.book_id,
+            prompt: legacyPrompt,
+            refs: [],
+            protocol,
+          })
+        : null;
+    const bookRow = current.book_id
+      ? await queryOne<{ title: string }>(db, 'SELECT title FROM books WHERE id = ?', [
+          current.book_id,
+        ])
+      : null;
+    const workspace = await buildWorkspaceSystem(db, {
       bookId: current.book_id,
-      prompt,
-      refs: [],
-      protocol: protocolForOutput(capability.output),
+      bookTitle: bookRow?.title ?? null,
+      toolsEnabled: supportsTools,
     });
+    // Tools on: keep any generation instruction, then append the workspace
+    // directory + retrieval rules. Tools off: plain conversation uses the
+    // workspace; a generator keeps its own prompt.
+    system = supportsTools
+      ? legacySystem
+        ? `${legacySystem}\n\n${workspace}`
+        : workspace
+      : legacySystem ?? workspace;
     await setSnapshot(db, current.id, system);
   }
   if (current.turn_count === 0) {
     await setTitle(db, current.id, makeTitle(text));
   }
 
-  // This turn's tags: explicit refs (or, for legacy callers on the first turn,
-  // the session's initial associations) plus the cards adopted earlier in this
-  // conversation. Adopted refs ride every turn so the model always has their
-  // ids and current bodies, even without an explicit `@`.
-  const explicitRefs =
-    refs ?? (current.turn_count === 0 ? config.attachments : []);
-  const turnRefs = mergeContentRefs(explicitRefs, config.adoptedRefs ?? []);
+  // This turn's tags: explicit `@` refs only (or, for legacy callers on the
+  // first turn, the session's initial associations). Adopted cards are NOT
+  // re-attached every turn — the agent reads them on demand via tools, keeping
+  // the persisted history and per-turn context free of injected card bodies.
+  const turnRefs = refs ?? (current.turn_count === 0 ? config.attachments : []);
   const turnBlocks = turnRefs.length
     ? await resolveContentRefs(db, current.book_id, turnRefs, {})
     : [];
@@ -427,7 +406,6 @@ async function sendLocked(
     presetId: current.preset_id,
     turnRefs,
     turnRender,
-    turnHint: hint?.trim() ?? '',
   });
   await createMessage(db, {
     sessionId: current.id,
@@ -445,10 +423,7 @@ async function sendLocked(
   });
 
   const history = await listMessages(db, current.id);
-  const messages: ChatMessage[] = [];
-  if (system) {
-    messages.push({ role: 'system', content: system });
-  }
+  const historyMessages: ChatMessage[] = [];
   for (const message of history) {
     if (message.id === assistant.id) {
       continue;
@@ -476,7 +451,7 @@ async function sendLocked(
       // Keep a model's bare cards array from being imitated next turn.
       content = canonicalReply(content);
     }
-    messages.push({ role: message.role, content });
+    historyMessages.push({ role: message.role, content });
   }
 
   const runtime: Runtime = {
@@ -491,6 +466,12 @@ async function sendLocked(
   };
   runtimes.set(current.id, runtime);
   notify(current.id, { messageId: assistant.id, content: '', status: 'streaming' });
+
+  /** Accumulated reasoning text across agent steps (persisted in meta + traces). */
+  let reasoningBuf = '';
+  let traceStep = 0;
+  /** Serializes trace writes so finalize can wait for them. */
+  let traceChain: Promise<void> = Promise.resolve();
 
   const flush = async (status: AiMessageStatus) => {
     if (runtime.buffer === runtime.lastFlushed && status === 'streaming') {
@@ -525,6 +506,7 @@ async function sendLocked(
       const meta = {
         ...baseMeta,
         type: replyType,
+        ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
       };
       await updateContent(db, assistant.id, runtime.buffer);
@@ -549,16 +531,83 @@ async function sendLocked(
     );
   };
 
+  const persistTrace = (trace: AgentTrace) => {
+    if (trace.kind === 'reasoning') {
+      reasoningBuf = reasoningBuf ? `${reasoningBuf}\n\n${trace.text}` : trace.text;
+      traceChain = traceChain
+        .then(() =>
+          appendTrace(db, {
+            sessionId: current.id,
+            messageId: assistant.id,
+            stepIndex: traceStep++,
+            kind: 'reasoning',
+            resultDigest: trace.text.slice(0, 8000),
+          }),
+        )
+        .catch(error => console.log('[Moxia] persist reasoning trace failed', error));
+      return;
+    }
+    traceChain = traceChain
+      .then(() =>
+        appendTrace(db, {
+          sessionId: current.id,
+          messageId: assistant.id,
+          stepIndex: traceStep++,
+          kind: 'tool',
+          tool: trace.name,
+          argsJson: trace.args,
+          resultDigest: trace.result.slice(0, 4000),
+        }),
+      )
+      .catch(error => console.log('[Moxia] persist tool trace failed', error));
+  };
+
+  if (supportsTools) {
+    // Agent turn: the model autonomously searches / reads, then answers. Tool
+    // results live only in the runtime's working set and are persisted to
+    // `ai_traces` for display; they are never fed back as chat history.
+    const abortRun = runAgent({
+      config: requestConfig,
+      tools: AGENT_TOOLS,
+      system,
+      history: historyMessages,
+      toolContext: { db, bookId: current.book_id },
+      onTrace: persistTrace,
+      onFinal: async content => {
+        runtime.buffer = content;
+        await traceChain;
+        runFinalize('done');
+      },
+      onError: async error => {
+        const detail = error instanceof Error ? error.message : String(error);
+        await traceChain;
+        runFinalize('error', detail);
+      },
+    });
+    runtime.abort = () => {
+      abortRun();
+      runFinalize('aborted');
+    };
+    return;
+  }
+
+  // No tools (e.g. a custom provider): plain single streaming request.
+  const plainMessages: ChatMessage[] = [];
+  if (system) {
+    plainMessages.push({ role: 'system', content: system });
+  }
+  plainMessages.push(...historyMessages);
+
   const startFallback = () => {
-    chatOnce(requestConfig, messages)
-      .then(full => {
+    chatOnce(requestConfig, plainMessages)
+      .then(result => {
         if (!runtime.streaming) {
           return;
         }
-        runtime.buffer = full;
+        runtime.buffer = result.content;
         notify(current.id, {
           messageId: assistant.id,
-          content: full,
+          content: runtime.buffer,
           status: 'streaming',
         });
         runFinalize('done');
@@ -573,9 +622,12 @@ async function sendLocked(
   try {
     sseAbort = streamChat({
       config: requestConfig,
-      messages,
+      messages: plainMessages,
       onDelta: delta => {
         runtime.buffer += delta;
+      },
+      onReasoning: delta => {
+        reasoningBuf += delta;
       },
       onDone: () => {
         runFinalize('done');

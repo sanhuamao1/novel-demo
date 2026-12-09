@@ -1,7 +1,5 @@
 import { modelsOf } from './aiProviders';
 
-export type SceneReasoningEffort = 'low' | 'high' | 'max';
-
 /** The `scenes.scene_model_json` envelope: overrides the provider defaults. */
 export type SceneModelJson = {
   /** Provider (`ai_configs.id`) the bound model belongs to. */
@@ -11,16 +9,10 @@ export type SceneModelJson = {
   temperature?: number;
   max_tokens?: number;
   top_p?: number;
-  thinking?: { type: 'enabled' | 'disabled' };
-  reasoning_effort?: SceneReasoningEffort;
 };
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-function parseReasoningEffort(value: unknown): SceneReasoningEffort | undefined {
-  return value === 'low' || value === 'high' || value === 'max' ? value : undefined;
 }
 
 /** Safely parse `scene_model_json`; malformed input becomes `{}`. */
@@ -54,14 +46,6 @@ export function parseSceneModel(raw: string | null | undefined): SceneModelJson 
   if (isFiniteNumber(source.top_p)) {
     out.top_p = Math.min(1, Math.max(0, source.top_p));
   }
-  const thinking = source.thinking as { type?: unknown } | undefined;
-  if (thinking && (thinking.type === 'enabled' || thinking.type === 'disabled')) {
-    out.thinking = { type: thinking.type };
-  }
-  const effort = parseReasoningEffort(source.reasoning_effort);
-  if (effort) {
-    out.reasoning_effort = effort;
-  }
   return out;
 }
 
@@ -81,12 +65,6 @@ export function serializeSceneModel(value: SceneModelJson): string {
   }
   if (isFiniteNumber(value.top_p)) {
     out.top_p = Math.min(1, Math.max(0, value.top_p));
-  }
-  if (value.thinking) {
-    out.thinking = { type: value.thinking.type };
-  }
-  if (value.reasoning_effort) {
-    out.reasoning_effort = value.reasoning_effort;
   }
   return JSON.stringify(out);
 }

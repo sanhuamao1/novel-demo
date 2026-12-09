@@ -10,7 +10,7 @@ import {
 import type { CategoryLite } from '../lib/adoptCards';
 import { resolveCardDraft, resolveCardIcon } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
-import type { AiMessageStatus } from '../db/types';
+import type { AiMessageStatus, AiTraceRow } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
 import { CheckIcon } from './CheckIcon';
@@ -18,6 +18,7 @@ import { CopyButton } from './CopyButton';
 import { GeneratingIndicator } from './GeneratingIndicator';
 import { MarkdownBlock } from './MarkdownView';
 import { QuestionCard } from './QuestionCard';
+import { TraceBlock } from './TraceBlock';
 
 type Props = {
   role: 'user' | 'assistant' | 'system';
@@ -49,6 +50,8 @@ type Props = {
   createLabel?: string;
   /** Read-only `@` association tags shown above a user message's text. */
   turnTags?: { key: string; label: string; color?: string }[];
+  /** Persisted agent steps (reasoning / tool calls) for this assistant reply. */
+  traces?: AiTraceRow[];
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
@@ -72,6 +75,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   createDisabled,
   createLabel,
   turnTags,
+  traces,
 }: Props) {
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
@@ -155,6 +159,7 @@ export const MessageBubble = memo(function MessageBubbleView({
           streamingBody
         ) : (
           <>
+            {traces && traces.length > 0 ? <TraceBlock traces={traces} /> : null}
             {thinking ? <ThinkingBlock text={thinking} /> : null}
             {reply && reply.type === 'question' && onAnswerQuestion ? (
           <QuestionCard

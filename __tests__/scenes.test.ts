@@ -34,8 +34,6 @@ describe('scene_model_json', () => {
       temperature: 1.4,
       max_tokens: 4096,
       top_p: 1,
-      thinking: { type: 'enabled' },
-      reasoning_effort: 'max',
     });
   });
 

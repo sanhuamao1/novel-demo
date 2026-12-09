@@ -149,41 +149,21 @@ describe('parseExtra / mergeExtra', () => {
     const merged = mergeExtra(base, {
       provider: 'custom',
       topP: '0.9',
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
     });
     expect(merged.provider).toBe('custom');
     expect(merged.headers).toEqual({ 'X-Trace': '1' });
     expect(merged.body).toEqual({ top_p: 0.9 });
   });
 
-  it('adds thinking and reasoning_effort only for DeepSeek', () => {
-    const deepseek = mergeExtra({}, {
-      provider: 'deepseek',
-      topP: '',
-      thinkingEnabled: true,
-      reasoningEffort: 'low',
+  it('preserves unmanaged body keys (e.g. chat_template_kwargs) while writing top_p', () => {
+    const base = parseExtra(
+      JSON.stringify({ body: { chat_template_kwargs: { enable_thinking: true } } }),
+    );
+    const merged = mergeExtra(base, { provider: 'agnes', topP: '0.5' });
+    expect(merged.body).toEqual({
+      chat_template_kwargs: { enable_thinking: true },
+      top_p: 0.5,
     });
-    expect(deepseek.body).toEqual({
-      thinking: { type: 'enabled' },
-      reasoning_effort: 'low',
-    });
-
-    const agnes = mergeExtra({}, {
-      provider: 'agnes',
-      topP: '',
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-    });
-    expect(agnes.body).toBeUndefined();
-
-    const disabled = mergeExtra({}, {
-      provider: 'deepseek',
-      topP: '',
-      thinkingEnabled: false,
-      reasoningEffort: 'high',
-    });
-    expect(disabled.body).toEqual({ thinking: { type: 'disabled' } });
   });
 });
 

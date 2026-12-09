@@ -4,8 +4,11 @@ export type ReasoningEffort = 'low' | 'high' | 'max';
 
 export type ExtraBody = {
   top_p?: number;
+  /** DeepSeek-style reasoning toggle. */
   thinking?: { type: 'enabled' | 'disabled' };
   reasoning_effort?: ReasoningEffort;
+  /** Agnes / Qwen-style thinking toggle (chat_template_kwargs extension). */
+  chat_template_kwargs?: { enable_thinking?: boolean };
 };
 
 /** The `extra_json` envelope stored on `ai_configs.extra_json`. */
@@ -15,6 +18,9 @@ export type ExtraJson = {
   body?: ExtraBody;
 };
 
+/** How a provider expresses "thinking / reasoning". */
+export type ThinkingField = 'deepseek' | 'chat_template' | 'none';
+
 export type ProviderPreset = {
   key: ProviderKey;
   name: string;
@@ -22,8 +28,14 @@ export type ProviderPreset = {
   /** False for `custom`; presets lock the Base URL field. */
   lockBaseUrl: boolean;
   models: string[];
-  /** Whether this provider understands `thinking` / `reasoning_effort`. */
+  /** Whether this provider supports turning thinking on at all. */
   supportsThinking: boolean;
+  /** Which request field carries the thinking toggle. */
+  thinkingField: ThinkingField;
+  /** Whether reasoning effort (low/high/max) is understood. */
+  supportsReasoningEffort: boolean;
+  /** Whether the provider supports OpenAI-style native function calling. */
+  supportsTools: boolean;
 };
 
 export const PROVIDERS: ProviderPreset[] = [
@@ -34,6 +46,9 @@ export const PROVIDERS: ProviderPreset[] = [
     lockBaseUrl: true,
     models: ['deepseek-flash', 'deepseek-v4-pro'],
     supportsThinking: true,
+    thinkingField: 'deepseek',
+    supportsReasoningEffort: true,
+    supportsTools: true,
   },
   {
     key: 'agnes',
@@ -41,7 +56,10 @@ export const PROVIDERS: ProviderPreset[] = [
     baseUrl: 'https://api.agnes-ai.cn/v1',
     lockBaseUrl: true,
     models: ['agnes-3.0-flash'],
-    supportsThinking: false,
+    supportsThinking: true,
+    thinkingField: 'chat_template',
+    supportsReasoningEffort: false,
+    supportsTools: true,
   },
   {
     key: 'custom',
@@ -50,11 +68,23 @@ export const PROVIDERS: ProviderPreset[] = [
     lockBaseUrl: false,
     models: [],
     supportsThinking: false,
+    thinkingField: 'none',
+    supportsReasoningEffort: false,
+    supportsTools: false,
   },
 ];
 
 export function getProvider(key: ProviderKey | null | undefined): ProviderPreset {
   return PROVIDERS.find(provider => provider.key === key) ?? PROVIDERS[PROVIDERS.length - 1];
+}
+
+/** Resolve a saved config's provider (explicit `extra.provider`, else by base URL). */
+export function providerOf(config: {
+  base_url: string;
+  extra_json?: string | null;
+}): ProviderPreset {
+  const key = parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url);
+  return getProvider(key);
 }
 
 /** Parse a `models_json` string into a clean, de-duplicated model id list. */
@@ -110,8 +140,7 @@ export function providerNameOf(config: {
   if (custom) {
     return custom;
   }
-  const key = parseExtra(config.extra_json).provider ?? inferProviderByBaseUrl(config.base_url);
-  return getProvider(key).name;
+  return providerOf(config).name;
 }
 
 /** Match a saved/detected Base URL back to one of the locked presets. */
@@ -163,8 +192,6 @@ export function parseExtra(extraJson: string | null | undefined): ExtraJson {
 export type ExtraFormInput = {
   provider: ProviderKey;
   topP: string;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
 };
 
 function parseTopP(value: string): number | undefined {
@@ -181,13 +208,12 @@ function parseTopP(value: string): number | undefined {
 
 /**
  * Merge the form's provider-specific settings into the stored `extra_json`,
- * keeping any pre-existing `headers` and unknown body keys intact.
+ * keeping any pre-existing `headers` and unknown body keys (e.g. thinking) intact.
  */
 export function mergeExtra(
   base: ExtraJson,
   input: ExtraFormInput,
 ): ExtraJson {
-  const preset = getProvider(input.provider);
   const body: ExtraBody = { ...(base.body ?? {}) };
 
   const topP = parseTopP(input.topP);
@@ -195,15 +221,6 @@ export function mergeExtra(
     delete body.top_p;
   } else {
     body.top_p = topP;
-  }
-
-  delete body.thinking;
-  delete body.reasoning_effort;
-  if (preset.supportsThinking) {
-    body.thinking = { type: input.thinkingEnabled ? 'enabled' : 'disabled' };
-    if (input.thinkingEnabled) {
-      body.reasoning_effort = parseReasoningEffort(input.reasoningEffort) ?? 'high';
-    }
   }
 
   const out: ExtraJson = { provider: input.provider };

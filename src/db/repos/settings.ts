@@ -7,6 +7,8 @@ export const SETTING_AI_LAST_MODEL = 'aiLastModel';
 export const SETTING_PRESETS_VERSION = 'presetsVersion';
 /** AI Tab mode: `chat` (常规) or `stage` (导向). Remembered across launches. */
 export const SETTING_AI_TAB_MODE = 'aiTabMode';
+/** AI Tab global thinking toggle (applies to every AI-Tab conversation). */
+export const SETTING_AI_THINKING = 'aiThinking';
 
 export type AiTabMode = 'chat' | 'stage';
 
@@ -102,4 +104,13 @@ export async function getAiTabMode(db: DB): Promise<AiTabMode> {
 
 export async function setAiTabMode(db: DB, mode: AiTabMode): Promise<void> {
   await setSetting(db, SETTING_AI_TAB_MODE, mode);
+}
+
+/** Global AI-Tab thinking toggle (default off). */
+export async function getAiThinking(db: DB): Promise<boolean> {
+  return (await getSetting(db, SETTING_AI_THINKING)) === '1';
+}
+
+export async function setAiThinking(db: DB, enabled: boolean): Promise<void> {
+  await setSetting(db, SETTING_AI_THINKING, enabled ? '1' : '0');
 }

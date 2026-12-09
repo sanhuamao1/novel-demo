@@ -40,10 +40,10 @@ describe('stage ① (作品 + 核心人物) prompt', () => {
     expect(STAGE1_SETUP_PROMPT).toContain('禁止写成「作品」「作品卡」「未命名」');
   });
 
-  it('passes pre-generated character ids and the ref format', () => {
-    expect(STAGE1_SETUP_PROMPT).toContain('【卡片ID】');
-    expect(STAGE1_SETUP_PROMPT).toContain('[[c:<卡片ID>|<姓名>]]');
-    expect(STAGE1_SETUP_PROMPT).toContain('不得改写或另造');
+  it('does not carry legacy card-id ref rules', () => {
+    expect(STAGE1_SETUP_PROMPT).not.toContain('【卡片ID】');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('[[c:');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('待分配');
   });
 
   it('does not include the removed stage extras', () => {
@@ -105,7 +105,7 @@ describe('stage ④ (总纲) prompt', () => {
   });
 
   it('injects the outline_overall guide', () => {
-    expect(STAGE4_OUTLINE_PROMPT).toContain('【对齐作品卡】');
+    expect(STAGE4_OUTLINE_PROMPT).toContain('对齐作品卡');
   });
 
   it('does not embed the outline body template headings', () => {

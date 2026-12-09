@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
@@ -30,17 +29,14 @@ import type { AiConfigRow } from '../../db/types';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   PROVIDERS,
-  REASONING_EFFORTS,
   getProvider,
   inferProviderByBaseUrl,
   mergeExtra,
   parseExtra,
   parseModels,
-  parseReasoningEffort,
   serializeExtra,
   type ExtraJson,
   type ProviderKey,
-  type ReasoningEffort,
 } from '../../lib/aiProviders';
 import { modelMaxOutputTokens } from '../../lib/modelLimits';
 import { listModels, testConnection } from '../../lib/sse';
@@ -65,8 +61,6 @@ type Form = {
   temperature: string;
   maxTokens: string;
   topP: string;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
 };
 
 const EMPTY_FORM: Form = {
@@ -78,8 +72,6 @@ const EMPTY_FORM: Form = {
   temperature: '0.8',
   maxTokens: '8192',
   topP: '',
-  thinkingEnabled: true,
-  reasoningEffort: 'high',
 };
 
 function nonEmptyModels(models: string[]): string[] {
@@ -108,8 +100,6 @@ function formFromConfig(config: AiConfigRow): Form {
     temperature: String(config.temperature),
     maxTokens: String(config.max_tokens),
     topP: typeof body.top_p === 'number' ? String(body.top_p) : '',
-    thinkingEnabled: body.thinking?.type !== 'disabled',
-    reasoningEffort: parseReasoningEffort(body.reasoning_effort) ?? 'high',
   };
 }
 
@@ -225,9 +215,7 @@ export function AiConfigEditScreen() {
       nonEmptyModels(current.models).join('\u0000') !==
         nonEmptyModels(original.models).join('\u0000') ||
       current.temperature.trim() !== original.temperature.trim() ||
-      current.topP.trim() !== original.topP.trim() ||
-      current.thinkingEnabled !== original.thinkingEnabled ||
-      current.reasoningEffort !== original.reasoningEffort
+      current.topP.trim() !== original.topP.trim()
     );
   }, []);
 
@@ -241,8 +229,6 @@ export function AiConfigEditScreen() {
     const extra = mergeExtra(baseExtraRef.current, {
       provider: current.provider,
       topP: current.topP,
-      thinkingEnabled: current.thinkingEnabled,
-      reasoningEffort: current.reasoningEffort,
     });
     return {
       extra,
@@ -409,7 +395,6 @@ export function AiConfigEditScreen() {
 
   const title = useMemo(() => (isNew ? '新建厂商' : '编辑厂商'), [isNew]);
   const preset = getProvider(form.provider);
-  const supportsThinking = preset.supportsThinking;
   const isCustom = form.provider === 'custom';
 
   const providerItems: ActionSheetItem[] = PROVIDERS.map(provider => {
@@ -584,39 +569,6 @@ export function AiConfigEditScreen() {
           keyboardType="decimal-pad"
         />
 
-        {supportsThinking ? (
-          <>
-            <View style={styles.defaultRow}>
-              <Text style={styles.defaultLabel}>思考模式</Text>
-              <Switch
-                value={form.thinkingEnabled}
-                onValueChange={value => updateForm({ thinkingEnabled: value })}
-                trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
-                thumbColor={colors.text}
-              />
-            </View>
-            {form.thinkingEnabled ? (
-              <>
-                <Text style={styles.label}>思考强度</Text>
-                <View style={styles.segment}>
-                  {REASONING_EFFORTS.map(effort => {
-                    const active = form.reasoningEffort === effort;
-                    return (
-                      <Pressable
-                        key={effort}
-                        onPress={() => updateForm({ reasoningEffort: effort })}
-                        style={[styles.segmentItem, active && styles.segmentItemActive]}>
-                        <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                          {effort}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </>
-            ) : null}
-          </>
-        ) : null}
 
         {testState.status !== 'idle' ? (
           <View style={styles.testRow}>
@@ -834,40 +786,6 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: fontSize.sm,
     fontWeight: '700',
-  },
-  segment: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  segmentItem: {
-    flex: 1,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-  },
-  segmentItemActive: {
-    backgroundColor: colors.accent,
-  },
-  segmentText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  segmentTextActive: {
-    color: colors.onAccent,
-  },
-  defaultRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.lg,
-    paddingVertical: spacing.xs,
-  },
-  defaultLabel: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '600',
   },
   testRow: {
     flexDirection: 'row',

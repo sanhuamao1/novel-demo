@@ -3,15 +3,7 @@ import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { ActionSheet, type ActionSheetItem } from './ActionSheet';
 import type { AiConfigRow } from '../db/types';
-import {
-  REASONING_EFFORTS,
-  getProvider,
-  inferProviderByBaseUrl,
-  modelsOf,
-  parseExtra,
-  providerNameOf,
-  type ReasoningEffort,
-} from '../lib/aiProviders';
+import { modelsOf, providerNameOf } from '../lib/aiProviders';
 import type { SceneModelJson } from '../lib/sceneModel';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -102,27 +94,13 @@ function SliderRow({
 
 /**
  * Shared model + advanced-parameter editor for capabilities and presets. Writes
- * into a `SceneModelJson`: `configId` / `model` plus optional `temperature`,
- * `top_p`, `thinking` + `reasoning_effort` overrides. Each advanced param has an
- * override switch; when off the key is removed so the provider default applies.
+ * into a `SceneModelJson`: `configId` / `model` plus optional `temperature` and
+ * `top_p` overrides. Each advanced param has an override switch; when off the
+ * key is removed so the provider default applies. Thinking is a global AI-Tab
+ * toggle now, so it is intentionally not configured here.
  */
 export function ModelOverrideEditor({ configs, value, onChange }: Props) {
   const [modelSheet, setModelSheet] = useState(false);
-
-  const selectedConfig = useMemo(
-    () => configs.find(config => config.id === value.configId) ?? null,
-    [configs, value.configId],
-  );
-
-  const supportsThinking = useMemo(() => {
-    if (!selectedConfig) {
-      return false;
-    }
-    const provider =
-      parseExtra(selectedConfig.extra_json).provider ??
-      inferProviderByBaseUrl(selectedConfig.base_url);
-    return getProvider(provider).supportsThinking;
-  }, [selectedConfig]);
 
   const modelLabel = useMemo(() => {
     if (!value.configId || !value.model) {
@@ -176,37 +154,8 @@ export function ModelOverrideEditor({ configs, value, onChange }: Props) {
     onChange(next);
   };
 
-  const setThinking = (on: boolean) => {
-    const next = { ...value };
-    if (on) {
-      next.thinking = { type: 'enabled' };
-      next.reasoning_effort = value.reasoning_effort ?? 'high';
-    } else {
-      delete next.thinking;
-      delete next.reasoning_effort;
-    }
-    onChange(next);
-  };
-
-  const setThinkingEnabled = (enabled: boolean) => {
-    const next = { ...value };
-    next.thinking = { type: enabled ? 'enabled' : 'disabled' };
-    if (enabled) {
-      next.reasoning_effort = value.reasoning_effort ?? 'high';
-    } else {
-      delete next.reasoning_effort;
-    }
-    onChange(next);
-  };
-
-  const setEffort = (effort: ReasoningEffort) => {
-    onChange({ ...value, reasoning_effort: effort });
-  };
-
   const tempOn = value.temperature !== undefined;
   const topPOn = value.top_p !== undefined;
-  const thinkingOn = value.thinking !== undefined;
-  const thinkingEnabled = value.thinking?.type === 'enabled';
 
   return (
     <View>
@@ -242,55 +191,6 @@ export function ModelOverrideEditor({ configs, value, onChange }: Props) {
         onCommit={v => setTopP(true, round2(v))}
       />
 
-      {supportsThinking ? (
-        <>
-          <View style={styles.paramHeader}>
-            <Text style={styles.label}>思考</Text>
-            <Switch
-              value={thinkingOn}
-              onValueChange={setThinking}
-              trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
-              thumbColor={colors.text}
-            />
-          </View>
-          <Text style={styles.hint}>开启后在回复前进行推理；关闭则直接作答。</Text>
-          {thinkingOn ? (
-            <>
-              <View style={styles.defaultRow}>
-                <Text style={styles.subLabel}>思考模式</Text>
-                <Switch
-                  value={thinkingEnabled}
-                  onValueChange={setThinkingEnabled}
-                  trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
-                  thumbColor={colors.text}
-                />
-              </View>
-              {thinkingEnabled ? (
-                <>
-                  <Text style={styles.subLabel}>思考强度</Text>
-                  <View style={styles.segment}>
-                    {REASONING_EFFORTS.map(effort => {
-                      const active = value.reasoning_effort === effort;
-                      return (
-                        <Pressable
-                          key={effort}
-                          onPress={() => setEffort(effort)}
-                          style={[styles.segmentItem, active && styles.segmentItemActive]}>
-                          <Text
-                            style={[styles.segmentText, active && styles.segmentTextActive]}>
-                            {effort}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </>
-              ) : null}
-            </>
-          ) : null}
-        </>
-      ) : null}
-
       <ActionSheet
         visible={modelSheet}
         items={modelItems}
@@ -306,13 +206,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
     fontWeight: '700',
     marginTop: spacing.lg,
-    marginBottom: spacing.xs,
-  },
-  subLabel: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    marginTop: spacing.sm,
     marginBottom: spacing.xs,
   },
   pickerRow: {
@@ -363,34 +256,5 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: fontSize.sm,
     fontWeight: '700',
-  },
-  defaultRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-  },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.sm,
-    padding: 2,
-  },
-  segmentItem: {
-    flex: 1,
-    paddingVertical: spacing.xs,
-    alignItems: 'center',
-    borderRadius: radius.sm,
-  },
-  segmentItemActive: {
-    backgroundColor: colors.accent,
-  },
-  segmentText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-  },
-  segmentTextActive: {
-    color: colors.onAccent,
   },
 });

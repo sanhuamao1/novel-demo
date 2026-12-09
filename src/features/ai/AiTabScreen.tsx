@@ -48,22 +48,25 @@ import {
 import { createPreset, listPresets } from '../../db/repos/presets';
 import { listCategories } from '../../db/repos/categories';
 import { listItemTitles } from '../../db/repos/items';
+import { listTracesBySession } from '../../db/repos/aiTraces';
 import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
 import type {
   AiConfigRow,
   AiMessageRow,
   AiSessionRow,
+  AiTraceRow,
   CategoryRow,
   PresetRow,
 } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { chooseModel } from '../../lib/sceneModel';
+import { providerOf } from '../../lib/aiProviders';
+import { hydrateThinking, setThinking as setThinkingGlobal, useAiThinking } from '../../ai/thinkingStore';
 import { modelContextWindow } from '../../lib/modelLimits';
 import { estimateRequestTokens } from '../../lib/tokenEstimate';
 import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
 import { CAPABILITY, OUTPUT } from '../../lib/keys';
-import { formatCardIdHint, makeStageCardIds } from '../../lib/cardIdPool';
 import {
   listContentRefCandidates,
   mergeContentRefs,
@@ -134,6 +137,9 @@ export function AiTabScreen() {
 
   const [session, setSession] = useState<AiSessionRow | null>(null);
   const [messages, setMessages] = useState<AiMessageRow[]>([]);
+  const [tracesByMessage, setTracesByMessage] = useState<Map<string, AiTraceRow[]>>(
+    new Map(),
+  );
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [presets, setPresets] = useState<PresetRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
@@ -164,6 +170,8 @@ export function AiTabScreen() {
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
   /** AI Tab view: `chat` (常规) or `stage` (导向), from the shared store. */
   const mode = useAiTabMode();
+  /** Global thinking toggle (AI-Tab only; persisted). */
+  const thinkingOn = useAiThinking();
   const [stageProgress, setStageProgress] = useState<StageProgress | null>(null);
   /** Which stage's conversation is being viewed (may differ from first-unfinished). */
   const [activeStageIndex, setActiveStageIndex] = useState(0);
@@ -217,6 +225,26 @@ export function AiTabScreen() {
     setLastUsed(last);
   }, [bookId]);
 
+  /** Load persisted agent steps (reasoning / tool calls) grouped by message id. */
+  const refreshTraces = useCallback(async (targetSessionId: string) => {
+    try {
+      const db = await getDb();
+      const rows = await listTracesBySession(db, targetSessionId);
+      const map = new Map<string, AiTraceRow[]>();
+      for (const row of rows) {
+        if (!row.message_id) {
+          continue;
+        }
+        const list = map.get(row.message_id) ?? [];
+        list.push(row);
+        map.set(row.message_id, list);
+      }
+      setTracesByMessage(map);
+    } catch (error) {
+      console.log('[Moxia] load traces failed', error);
+    }
+  }, []);
+
   /**
    * Enter a 导向 stage. Each stage keeps a single (latest) conversation: older
    * ones of the same capability are pruned. An empty stage is prefilled with
@@ -256,6 +284,7 @@ export function AiTabScreen() {
         setMessages(rows);
         setStreaming(false);
         await setUnread(db, target.id, 0);
+        await refreshTraces(target.id);
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
 
         const config = parseSessionConfig(target.config_json);
@@ -290,7 +319,7 @@ export function AiTabScreen() {
         toast.error(error instanceof Error ? error.message : '切换环节失败，请稍后重试。');
       }
     },
-    [bookId, toast],
+    [bookId, toast, refreshTraces],
   );
 
   const load = useCallback(async () => {
@@ -380,6 +409,7 @@ export function AiTabScreen() {
     setStreaming(false);
     setPendingRefs(pending);
     await setUnread(db, target.id, 0);
+    await refreshTraces(target.id);
     await loadMeta();
     setLoading(false);
     stickToBottomRef.current = true;
@@ -396,6 +426,7 @@ export function AiTabScreen() {
     bookId,
     loadMeta,
     enterStage,
+    refreshTraces,
     route.params?.presetId,
     route.params?.capabilityKey,
     route.params?.categoryId,
@@ -406,6 +437,7 @@ export function AiTabScreen() {
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
+      hydrateThinking().catch(error => console.log('[Moxia] hydrate thinking failed', error));
       load().catch(error => {
         console.log('[Moxia] load AI tab failed', error);
         setLoading(false);
@@ -458,6 +490,7 @@ export function AiTabScreen() {
               setSession(row);
             }
             setMessages(rows);
+            return refreshTraces(sessionId);
           })
           .catch(error => console.log('[Moxia] refresh session failed', error));
       }
@@ -465,14 +498,12 @@ export function AiTabScreen() {
     return () => {
       unsubscribe();
     };
-  }, [sessionId, focusTick]);
+  }, [sessionId, focusTick, refreshTraces]);
 
   const config = useMemo(
     () => parseSessionConfig(session?.config_json),
     [session?.config_json],
   );
-  /** Cards adopted in this conversation; `send()` attaches them every turn. */
-  const adoptedRefs = config.adoptedRefs ?? [];
 
   const capability = useMemo(
     () => getCapability(session?.capability_key ?? 'chat'),
@@ -566,6 +597,29 @@ export function AiTabScreen() {
     [configs, modelChoice.configId],
   );
 
+  /** Whether the resolved provider understands a thinking toggle at all. */
+  const thinkingSupported = useMemo(
+    () => (currentConfig ? providerOf(currentConfig).supportsThinking : false),
+    [currentConfig],
+  );
+
+  const thinkingChip = thinkingSupported ? (
+    <Pressable
+      onPress={() => {
+        setThinkingGlobal(!thinkingOn).catch(error =>
+          console.log('[Moxia] toggle thinking failed', error),
+        );
+      }}
+      hitSlop={8}
+      accessibilityRole="switch"
+      accessibilityLabel="思考模式"
+      style={[styles.thinkingChip, thinkingOn && styles.thinkingChipOn]}>
+      <Text style={[styles.thinkingChipText, thinkingOn && styles.thinkingChipTextOn]}>
+        思考{thinkingOn ? '开' : '关'}
+      </Text>
+    </Pressable>
+  ) : null;
+
   const presetNameById = useMemo(
     () => new Map(presets.map(preset => [preset.id, preset.name])),
     [presets],
@@ -617,13 +671,7 @@ export function AiTabScreen() {
         return;
       }
       try {
-        // Stage ①: pre-generate character-card ids so the work card can
-        // reference them in the same reply. The hint is model-only.
-        const hint =
-          mode === 'stage' && STAGES[activeStageIndex]?.key === 'setup'
-            ? formatCardIdHint(makeStageCardIds())
-            : undefined;
-        await send(session, text, refs, hint);
+        await send(session, text, refs);
         const db = await getDb();
         const [rows, row] = await Promise.all([
           listMessages(db, session.id),
@@ -644,7 +692,7 @@ export function AiTabScreen() {
         toast.error(error instanceof Error ? error.message : '请稍后重试。');
       }
     },
-    [session, bookId, streaming, toast, mode, activeStageIndex],
+    [session, bookId, streaming, toast],
   );
 
   const handleSend = useCallback(async () => {
@@ -723,7 +771,7 @@ export function AiTabScreen() {
           card,
         });
         toast.success('已采纳');
-        // Refresh the session so the composer shows the new adopted association.
+        // Refresh the session (turn/metadata) and stage progress after adopting.
         const fresh = await getSession(db, session.id);
         if (fresh) {
           setSession(current => (current && current.id === fresh.id ? fresh : current));
@@ -1042,6 +1090,7 @@ export function AiTabScreen() {
           allowedCardIds={allowedIdsByIndex[index]}
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
+          traces={tracesByMessage.get(item.id)}
           onAdoptCard={(card, cardIndex) => {
             handleAdoptCard(item.id, card, cardIndex).catch(error =>
               console.log('[Moxia] adopt card failed', error),
@@ -1079,6 +1128,7 @@ export function AiTabScreen() {
       allowedIdsByIndex,
       cardCategoryIdById,
       turnTagsByIndex,
+      tracesByMessage,
       supersededCardsIndices,
       handleAdoptCard,
       openCardDetail,
@@ -1197,6 +1247,7 @@ export function AiTabScreen() {
               }}
               onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
             />
+            {thinkingChip}
           </View>
         ) : stageReady ? (
           <View style={styles.chips}>
@@ -1212,6 +1263,7 @@ export function AiTabScreen() {
               }}
               onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
             />
+            {thinkingChip}
           </View>
         ) : null}
 
@@ -1247,28 +1299,6 @@ export function AiTabScreen() {
                     style={styles.turnChipRemove}>
                     <Text style={styles.turnChipRemoveText}>×</Text>
                   </Pressable>
-                </View>
-              );
-            })}
-            {adoptedRefs.map(ref => {
-              const key = refKey(ref);
-              if (pendingRefs.some(item => refKey(item) === key)) {
-                return null;
-              }
-              const tone = refTones.get(key);
-              const color = tone ? refToneColor(tone) : colors.textMuted;
-              return (
-                <View
-                  key={`adopted:${key}`}
-                  accessibilityLabel="会话自动关联"
-                  style={[
-                    styles.turnChip,
-                    styles.turnChipAuto,
-                    { borderColor: `${color}73`, backgroundColor: `${color}1f` },
-                  ]}>
-                  <Text style={[styles.turnChipText, { color }]} numberOfLines={1}>
-                    @{refLabels.get(key) ?? ref.id}
-                  </Text>
                 </View>
               );
             })}
@@ -1596,6 +1626,28 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '700',
   },
+  thinkingChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: 'transparent',
+  },
+  thinkingChipOn: {
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
+  thinkingChipText: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  thinkingChipTextOn: {
+    color: colors.accent,
+  },
   composer: {
     marginHorizontal: spacing.lg,
     marginTop: spacing.xs,
@@ -1632,11 +1684,6 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.md,
     paddingRight: spacing.xs,
     paddingVertical: spacing.xs,
-  },
-  /** Session-level adopted association: shown read-only (no remove button). */
-  turnChipAuto: {
-    borderStyle: 'dashed',
-    paddingRight: spacing.md,
   },
   turnChipText: {
     flexShrink: 1,

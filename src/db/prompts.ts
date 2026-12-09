@@ -118,9 +118,10 @@ export const CARD_OUTPUT_RULES =
   '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
   '- 无内容或无意义的字段整行删除。\n' +
   '【新建与更新】\n' +
-  '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd；但用户消息【卡片ID分配】指定了卡片ID的卡片，必须带 "id":"<卡片ID>"（仍按新建处理，不是更新）。\n' +
+  '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
   '- 更新已有卡片：item 必须带 id，id 取自「关联内容」标题里标注的「卡片ID」，且该卡片的分类必须与 item.categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
-  '- 只有关联内容里出现过、能确认 id 且分类一致的卡片才能更新；分类不一致或无法确定 id 时按新建处理（不带 id，除非【卡片ID分配】为该卡指定了 id）。\n';
+  '- 只有关联内容里出现过、能确认 id 且分类一致的卡片才能更新；分类不一致或无法确定 id 时按新建处理（不带 id）。\n' +
+  '- 卡片正文里涉及其他卡片时直接写其名称（纯文本），不要使用 [[c:…]] / [[t:…]] 之类的引用语法，也不要写「待分配」等占位。\n';
 
 /**
  * 结构化回复的 JSON 形状（question / cards）+ 语法约束。各输出模式共享。
@@ -132,7 +133,7 @@ export const REPLY_SCHEMA = [
   '  {"type":"question","topic":"<维度>","question":"<问题>","multiple":false,"allowCustom":true,"options":[{"label":"<选项>","desc":"<可选说明>","recommended":false}]}',
   '- cards（卡片集）形态：',
   '  {"type":"cards","items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}',
-  '  （更新已有卡：item 额外带 "id":"<卡片ID>"；按【卡片ID分配】新建时也带该 id）',
+  '  （更新已有卡：item 额外带 "id":"<卡片ID>"）',
   '- 顶层必须是单个对象，items 才是数组；禁止直接输出 [...] 数组。',
   '- 不要用 Markdown 代码围栏包裹 JSON，也不要在 JSON 前后添加解释或多余文字。',
   '- 需要输出 JSON 时直接输出 JSON 本身；禁止「信息已足够」「好的，我将生成」之类的旁白。',

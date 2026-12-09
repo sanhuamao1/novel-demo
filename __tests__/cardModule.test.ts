@@ -38,9 +38,9 @@ describe('CARD_MODULES registry', () => {
   });
 
   it('loads guides from the .md files', () => {
-    expect(getCardModule('character')?.guide).toContain('【内容深度】');
-    expect(getCardModule('work')?.guide).toContain('【标题】');
-    expect(getCardModule('outline_overall')?.guide).toContain('【对齐作品卡】');
+    expect(getCardModule('character')?.guide).toContain('内容深度控制');
+    expect(getCardModule('work')?.guide).toContain('标题规范');
+    expect(getCardModule('outline_overall')?.guide).toContain('对齐作品卡');
   });
 
   it('exposes modules by key', () => {

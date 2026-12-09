@@ -163,6 +163,21 @@ export type AiMessageRow = {
   created_at: number;
 };
 
+/** A persisted agent step (reasoning / tool call). Display only, never replayed. */
+export type AiTraceKind = 'reasoning' | 'tool';
+export type AiTraceRow = {
+  id: string;
+  session_id: string;
+  message_id: string | null;
+  step_index: number;
+  kind: AiTraceKind;
+  tool: string | null;
+  args_json: string | null;
+  result_digest: string | null;
+  status: string;
+  created_at: number;
+};
+
 /** A book plus the aggregate stats shown on the shelf. */
 export type BookWithStats = BookRow & {
   word_count: number;

@@ -12,15 +12,6 @@ export type ContentRef =
   | { kind: 'template'; id: string }
   | { kind: 'chapter'; id: string | 'current' };
 
-/**
- * Code-level default "recipe" for a capability's associations. Resolved once
- * into `ContentRef[]` at session creation / preset save time, then discarded.
- */
-export type CapabilitySource =
-  | { kind: 'template'; key: string }
-  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean }
-  | { kind: 'chapter'; current: true };
-
 export type RuntimeChapter = { title: string; content: string };
 
 export type ResolvedBlock = {
@@ -198,66 +189,8 @@ export async function resolveContentRefs(
 }
 
 /**
- * Resolve a capability's semantic defaults into concrete `ContentRef[]`.
- * `template.key` → template id; `cards.key` → every card in that category
- * (a document category naturally yields its single doc card), optionally kept
- * by `filter(contentMd)`; `chapter` → the dynamic `'current'` ref.
+ * All content refs for a book, used when picking associations.
  */
-export async function resolveSources(
-  db: DB,
-  bookId: string | null,
-  sources: CapabilitySource[],
-): Promise<ContentRef[]> {
-  const out: ContentRef[] = [];
-  const push = (ref: ContentRef) => {
-    if (!out.some(existing => refKey(existing) === refKey(ref))) {
-      out.push(ref);
-    }
-  };
-
-  for (const source of sources) {
-    if (source.kind === 'chapter') {
-      push({ kind: 'chapter', id: 'current' });
-      continue;
-    }
-    if (source.kind === 'template') {
-      const row = await queryOne<{ id: string }>(
-        db,
-        'SELECT id FROM md_templates WHERE key = ? LIMIT 1',
-        [source.key],
-      );
-      if (row) {
-        push({ kind: 'template', id: row.id });
-      }
-      continue;
-    }
-    if (!bookId) {
-      continue;
-    }
-    const category = await queryOne<{ id: string }>(
-      db,
-      'SELECT id FROM lore_categories WHERE book_id = ? AND key = ? LIMIT 1',
-      [bookId, source.key],
-    );
-    if (!category) {
-      continue;
-    }
-    const rows = await queryAll<{ id: string; content_md: string }>(
-      db,
-      'SELECT id, content_md FROM lore_items WHERE category_id = ? ORDER BY sort ASC, created_at ASC',
-      [category.id],
-    );
-    for (const row of rows) {
-      if (source.filter && !source.filter(row.content_md)) {
-        continue;
-      }
-      push({ kind: 'card', id: row.id });
-    }
-  }
-  return out;
-}
-
-/** All content refs for a book, used when picking associations. */
 export type ContentOptions = {
   bookId: string | null;
 };

@@ -453,7 +453,115 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
     await db.execute("ALTER TABLE chapters ADD COLUMN outline TEXT NOT NULL DEFAULT ''");
     await db.execute("UPDATE chapters SET status = 'draft' WHERE status = 'revise'");
   },
+  // v21: agent conversation. AI turns now run as a read-only tool loop; the
+  // intermediate steps (reasoning + tool calls) are persisted separately in
+  // `ai_traces` for display only and are NEVER fed back as chat history. The
+  // thinking toggle moved from provider/preset config to a single AI-Tab
+  // switch, so any leftover `thinking` / `reasoning_effort` body fields are
+  // stripped here (these tables survive the PRESET_VERSION wipe).
+  async (db: DB) => {
+    await db.execute(`
+      CREATE TABLE ai_traces (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+        message_id TEXT,
+        step_index INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL,
+        tool TEXT,
+        args_json TEXT,
+        result_digest TEXT,
+        status TEXT NOT NULL DEFAULT 'done',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_traces_message ON ai_traces(message_id, step_index);
+      CREATE INDEX idx_traces_session ON ai_traces(session_id, created_at);
+    `);
+    await stripThinkingFields(db);
+  },
 ];
+
+/** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */
+async function stripThinkingFields(db: DB): Promise<void> {
+  const stripBody = (body: unknown): { body: Record<string, unknown>; changed: boolean } => {
+    if (!body || typeof body !== 'object') {
+      return { body: {}, changed: false };
+    }
+    const next = { ...(body as Record<string, unknown>) };
+    let changed = false;
+    if ('thinking' in next) {
+      delete next.thinking;
+      changed = true;
+    }
+    if ('reasoning_effort' in next) {
+      delete next.reasoning_effort;
+      changed = true;
+    }
+    return { body: next, changed };
+  };
+
+  // ai_configs.extra_json.body.thinking / reasoning_effort
+  const configs = await db.execute('SELECT id, extra_json FROM ai_configs');
+  for (const raw of (configs.rows ?? []) as { id: string; extra_json: string }[]) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(raw.extra_json || '{}');
+    } catch {
+      continue;
+    }
+    const { body, changed } = stripBody(parsed.body);
+    if (!changed) {
+      continue;
+    }
+    const next = { ...parsed };
+    if (Object.keys(body).length > 0) {
+      next.body = body;
+    } else {
+      delete next.body;
+    }
+    await db.execute('UPDATE ai_configs SET extra_json = ? WHERE id = ?', [
+      JSON.stringify(next),
+      raw.id,
+    ]);
+  }
+
+  // app_settings.capabilityOverrides[*].model.thinking / reasoning_effort
+  const setting = await db.execute(
+    "SELECT value FROM app_settings WHERE key = 'capabilityOverrides'",
+  );
+  const settingRow = (setting.rows ?? [])[0] as { value: string } | undefined;
+  if (!settingRow) {
+    return;
+  }
+  let map: Record<string, { model?: Record<string, unknown> }>;
+  try {
+    map = JSON.parse(settingRow.value || '{}');
+  } catch {
+    return;
+  }
+  if (!map || typeof map !== 'object') {
+    return;
+  }
+  let touched = false;
+  for (const entry of Object.values(map)) {
+    if (entry && entry.model && typeof entry.model === 'object') {
+      const model = entry.model;
+      if ('thinking' in model) {
+        delete model.thinking;
+        touched = true;
+      }
+      if ('reasoning_effort' in model) {
+        delete model.reasoning_effort;
+        touched = true;
+      }
+    }
+  }
+  if (touched) {
+    await db.execute(
+      "UPDATE app_settings SET value = ? WHERE key = 'capabilityOverrides'",
+      [JSON.stringify(map)],
+    );
+  }
+}
 
 export async function migrate(db: DB): Promise<void> {
   const result = await db.execute('PRAGMA user_version');

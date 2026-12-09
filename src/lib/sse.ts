@@ -7,9 +7,13 @@ import {
   modelsEndpointFor,
   parseModelsResponse,
   type ChatMessage,
+  type ChatTool,
+  type RequestConfig,
+  type ToolCall,
+  type ToolChoice,
 } from './aiRequest';
 
-export type { ChatMessage, ChatRole } from './aiRequest';
+export type { ChatMessage, ChatRole, ChatTool, ToolCall, ToolChoice } from './aiRequest';
 export { bodyFor, parseModelsResponse } from './aiRequest';
 
 export type ChatConfig = Pick<
@@ -17,11 +21,28 @@ export type ChatConfig = Pick<
   'base_url' | 'api_key' | 'model' | 'temperature' | 'max_tokens' | 'extra_json'
 >;
 
+/** Full result of a (streamed or one-shot) completion. */
+export type ChatResult = {
+  /** Final assistant text (may be '' when the turn was purely tool calls). */
+  content: string;
+  /** Reasoning / thinking text streamed separately by the provider. */
+  reasoning: string;
+  /** Function calls the model asked for (empty when none). */
+  toolCalls: ToolCall[];
+  /** `finish_reason` of the final chunk (e.g. `stop`, `tool_calls`). */
+  finishReason: string | null;
+};
+
 export type StreamChatArgs = {
   config: ChatConfig;
   messages: ChatMessage[];
+  /** Native tools; when present the wire body carries `tools` + `tool_choice`. */
+  tools?: ChatTool[];
+  toolChoice?: ToolChoice;
   onDelta: (delta: string) => void;
-  onDone: () => void;
+  /** Streaming reasoning/thinking text (DeepSeek `reasoning_content` etc.). */
+  onReasoning?: (delta: string) => void;
+  onDone: (result: ChatResult) => void;
   onError: (error: Error) => void;
 };
 
@@ -66,15 +87,58 @@ export function isConnectionError(error: unknown): boolean {
   return error instanceof Error && (error as StreamError).reason === 'connection';
 }
 
-/** Extract `choices[0].delta.content` from one SSE `data:` payload. */
-function contentFromData(data: string): string | null {
+type DeltaToolCall = {
+  index?: number;
+  id?: string;
+  type?: string;
+  function?: { name?: string; arguments?: string };
+};
+
+type DeltaPayload = {
+  content?: string;
+  reasoning?: string;
+  toolCalls: DeltaToolCall[];
+  finishReason: string | null;
+};
+
+/** Parse one SSE `data:` payload into its text/reasoning/tool-call pieces. */
+function deltaFromData(data: string): DeltaPayload | null {
   try {
-    const payload = JSON.parse(data) as { choices?: { delta?: { content?: unknown } }[] };
-    const content = payload?.choices?.[0]?.delta?.content;
-    return typeof content === 'string' ? content : null;
+    const payload = JSON.parse(data) as {
+      choices?: {
+        delta?: {
+          content?: unknown;
+          reasoning_content?: unknown;
+          reasoning?: unknown;
+          tool_calls?: unknown;
+        };
+        finish_reason?: unknown;
+      }[];
+    };
+    const choice = payload?.choices?.[0];
+    if (!choice) {
+      return null;
+    }
+    const delta = choice.delta ?? {};
+    const content =
+      typeof delta.content === 'string' ? delta.content : '';
+    const reasoningRaw = delta.reasoning_content ?? delta.reasoning;
+    const reasoning = typeof reasoningRaw === 'string' ? reasoningRaw : '';
+    const toolCalls = Array.isArray(delta.tool_calls)
+      ? (delta.tool_calls as DeltaToolCall[])
+      : [];
+    const finishReason =
+      typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+    return { content, reasoning, toolCalls, finishReason };
   } catch {
     return null;
   }
+}
+
+/** Extract legacy `choices[0].delta.content` only (used for tail recovery). */
+function contentFromData(data: string): string | null {
+  const delta = deltaFromData(data);
+  return delta && delta.content ? delta.content : null;
 }
 
 /** Extract a human message from an API error body, if present. */
@@ -102,10 +166,7 @@ function errorMessageFromBody(body: string): string | null {
   return null;
 }
 
-/**
- * Rebuild the full assistant text from an entire SSE body. Used at stream end so
- * a dropped tail in incremental delivery is recovered from the raw response.
- */
+/** Rebuild the full assistant text from an entire SSE body. */
 function recoverFullContent(text: string): string {
   let out = '';
   for (const line of text.split('\n')) {
@@ -125,16 +186,73 @@ function recoverFullContent(text: string): string {
   return out;
 }
 
+/** Rebuild any tool calls present in an entire SSE body (tail recovery). */
+function recoverToolCalls(text: string): ToolCall[] {
+  const acc = new ToolCallAccumulator();
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) {
+      continue;
+    }
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') {
+      continue;
+    }
+    const delta = deltaFromData(data);
+    if (delta && delta.toolCalls.length > 0) {
+      acc.add(delta.toolCalls);
+    }
+  }
+  return acc.finish();
+}
+
+/** Accumulates streaming tool-call fragments by index into whole calls. */
+class ToolCallAccumulator {
+  private byIndex = new Map<number, { id: string; name: string; args: string }>();
+
+  add(fragments: DeltaToolCall[]): void {
+    for (const fragment of fragments) {
+      const index = typeof fragment.index === 'number' ? fragment.index : 0;
+      const entry = this.byIndex.get(index) ?? { id: '', name: '', args: '' };
+      if (typeof fragment.id === 'string' && fragment.id) {
+        entry.id = fragment.id;
+      }
+      if (fragment.function?.name) {
+        entry.name += fragment.function.name;
+      }
+      if (typeof fragment.function?.arguments === 'string') {
+        entry.args += fragment.function.arguments;
+      }
+      this.byIndex.set(index, entry);
+    }
+  }
+
+  finish(): ToolCall[] {
+    return Array.from(this.byIndex.entries())
+      .sort((a, b) => a[0] - b[0])
+      .filter(([, entry]) => entry.name)
+      .map(([index, entry]) => ({
+        id: entry.id || `call_${index}`,
+        type: 'function' as const,
+        function: { name: entry.name, arguments: entry.args },
+      }));
+  }
+}
+
 /**
  * Streams an OpenAI-compatible chat completion over XHR, parsing SSE frames
- * ourselves. On completion the full response body is re-parsed so the final
- * content is always complete (the incremental chunks are only for live UX).
- * Returns an idempotent abort.
+ * ourselves. Handles text deltas plus provider reasoning (`reasoning_content`)
+ * and native tool-call fragments. On completion the full response body is
+ * re-parsed so text and tool calls are always complete (incremental chunks are
+ * only for live UX). Returns an idempotent abort.
  */
 export function streamChat({
   config,
   messages,
+  tools,
+  toolChoice,
   onDelta,
+  onReasoning,
   onDone,
   onError,
 }: StreamChatArgs): () => void {
@@ -146,7 +264,10 @@ export function streamChat({
   let processed = 0; // chars of responseText already pulled
   let pending = ''; // unconsumed text (may hold a partial event)
   let emitted = ''; // content already delivered via onDelta
+  let reasoned = ''; // reasoning already delivered via onReasoning
   let sawDone = false;
+  let finishReason: string | null = null;
+  const toolAcc = new ToolCallAccumulator();
 
   const clearTimers = () => {
     if (firstTimer) {
@@ -187,10 +308,7 @@ export function streamChat({
   };
 
   // Any complete SSE event means the stream is alive — including heartbeats
-  // (`: ping`), role-only/usage chunks and reasoning chunks. Clear the
-  // first-token timer and reset the idle timer on that signal alone, so a slow
-  // model (or a chatty heartbeat before the first token) is never mistaken for
-  // a dead connection.
+  // (`: ping`), role-only/usage chunks and reasoning chunks.
   const touch = () => {
     if (firstTimer) {
       clearTimeout(firstTimer);
@@ -208,6 +326,15 @@ export function streamChat({
     onDelta(delta);
   };
 
+  const emitReasoning = (delta: string) => {
+    if (delta.length === 0 || !onReasoning) {
+      return;
+    }
+    touch();
+    reasoned += delta;
+    onReasoning(delta);
+  };
+
   const handleData = (data: string) => {
     const trimmed = data.trim();
     if (!trimmed) {
@@ -217,9 +344,22 @@ export function streamChat({
       sawDone = true;
       return;
     }
-    const content = contentFromData(trimmed);
-    if (content) {
-      emitDelta(content);
+    const delta = deltaFromData(trimmed);
+    if (!delta) {
+      return;
+    }
+    if (delta.finishReason) {
+      finishReason = delta.finishReason;
+    }
+    if (delta.content) {
+      emitDelta(delta.content);
+    }
+    if (delta.reasoning) {
+      emitReasoning(delta.reasoning);
+    }
+    if (delta.toolCalls.length > 0) {
+      touch();
+      toolAcc.add(delta.toolCalls);
     }
   };
 
@@ -239,8 +379,6 @@ export function streamChat({
     }
   };
 
-  // Consume every complete SSE event currently in `pending`, regardless of
-  // whether the server delimits with `\r\n\r\n`, `\n\n`, or `\r\r`.
   const drain = () => {
     let match = findEventSeparator(pending);
     while (match !== null && !sawDone) {
@@ -251,7 +389,6 @@ export function streamChat({
     }
   };
 
-  // Pull any newly received response text and process complete events.
   const pull = () => {
     if (finished || !xhr) {
       return;
@@ -265,6 +402,20 @@ export function streamChat({
     if (sawDone) {
       finishTail();
     }
+  };
+
+  const buildResult = (): ChatResult => {
+    // Prefer incremental tool calls; fall back to a body scan if any were lost.
+    let toolCalls = toolAcc.finish();
+    if (toolCalls.length === 0) {
+      toolCalls = recoverToolCalls(xhr?.responseText ?? '');
+    }
+    return {
+      content: emitted,
+      reasoning: reasoned,
+      toolCalls,
+      finishReason,
+    };
   };
 
   // Append any trailing partial event, then recover the full text from the raw
@@ -290,8 +441,9 @@ export function streamChat({
       emitted = full;
       onDelta(tail);
     }
+    const result = buildResult();
     if (finish()) {
-      onDone();
+      onDone(result);
     }
   };
 
@@ -311,7 +463,6 @@ export function streamChat({
     const status = xhr.status;
     const httpError = status !== 0 && (status < 200 || status >= 400);
     if (xhr.readyState >= 2 && httpError) {
-      // Surface the provider's own message (e.g. rate-limit / quota) when present.
       const detail = errorMessageFromBody(xhr.responseText ?? '');
       fail(
         makeError(
@@ -326,7 +477,9 @@ export function streamChat({
       pull();
     }
     if (xhr.readyState === 4 && !finished) {
-      if (emitted.length > 0 || sawDone) {
+      // A pure tool-call turn has no text; only fail when neither text nor a
+      // tool call arrived.
+      if (emitted.length > 0 || sawDone || toolAcc.finish().length > 0) {
         finishTail();
       } else {
         const detail = errorMessageFromBody(xhr.responseText ?? '');
@@ -339,7 +492,9 @@ export function streamChat({
   xhr.ontimeout = () => fail(makeError('AI 响应超时', 'timeout'));
 
   try {
-    xhr.send(bodyFor(config, messages, true));
+    xhr.send(
+      bodyFor(config, messages, true, tools && tools.length > 0 ? { tools, toolChoice } : undefined),
+    );
   } catch (error) {
     const detail = error instanceof Error ? error.message : '无法建立连接';
     throw makeError(`AI 请求失败：${detail}`, 'connection');
@@ -352,17 +507,18 @@ export function streamChat({
   };
 }
 
-/** Non-streaming fallback for endpoints that do not support SSE. */
+/** Non-streaming completion. Returns the full message (text + tool calls). */
 export async function chatOnce(
-  config: ChatConfig,
+  config: RequestConfig,
   messages: ChatMessage[],
-): Promise<string> {
+  extras?: { tools?: ChatTool[]; toolChoice?: ToolChoice },
+): Promise<ChatResult> {
   let response: Response;
   try {
     response = await fetch(endpointFor(config), {
       method: 'POST',
       headers: headersFor(config),
-      body: bodyFor(config, messages, false),
+      body: bodyFor(config, messages, false, extras),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : '网络错误';
@@ -379,15 +535,35 @@ export async function chatOnce(
   } catch {
     throw makeError('AI 返回格式异常', 'api');
   }
-  const content = (data as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]
-    ?.message?.content;
-  if (typeof content !== 'string') {
+  const choice = (data as {
+    choices?: {
+      message?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown };
+      finish_reason?: unknown;
+    }[];
+  })?.choices?.[0];
+  const message = choice?.message;
+  if (!message) {
     throw makeError('AI 返回格式异常', 'api');
   }
-  return content;
+  const content = typeof message.content === 'string' ? message.content : '';
+  const reasoningRaw = message.reasoning_content;
+  const reasoning = typeof reasoningRaw === 'string' ? reasoningRaw : '';
+  const rawCalls = Array.isArray(message.tool_calls) ? (message.tool_calls as DeltaToolCall[]) : [];
+  const toolCalls: ToolCall[] = rawCalls
+    .filter(call => call.function?.name)
+    .map((call, index) => ({
+      id: call.id || `call_${index}`,
+      type: 'function' as const,
+      function: { name: call.function?.name ?? '', arguments: call.function?.arguments ?? '' },
+    }));
+  const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : null;
+  if (content === '' && toolCalls.length === 0) {
+    throw makeError('AI 返回格式异常', 'api');
+  }
+  return { content, reasoning, toolCalls, finishReason };
 }
 
-/** Fetch the provider's model list via `GET /models` (best effort). */
+/** Best-effort model list via `GET /models`. */
 export async function listModels(config: ChatConfig): Promise<string[]> {
   const response = await fetch(modelsEndpointFor(config), {
     method: 'GET',

@@ -18,9 +18,9 @@ export async function generateIdeaSeeds(
   const { requestConfig } = await resolveProvider(db, {
     session: model ? { ai_config_id: model.configId, model: model.model } : null,
   });
-  const raw = await chatOnce(requestConfig, [
+  const { content } = await chatOnce(requestConfig, [
     { role: 'system', content: ONE_LINE_STORY_PROMPT },
     { role: 'user', content: `给我 ${count} 个不同题材的一句话故事灵感。` },
   ]);
-  return parseSeeds(raw, count);
+  return parseSeeds(content, count);
 }

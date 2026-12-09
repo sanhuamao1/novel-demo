@@ -7,7 +7,7 @@ import { CATEGORY } from './keys';
  *
  * 每个阶段声明它的产物（每个产物 = 一张卡片，引用一个卡片模块），组装器把
  * 阶段框架 + 产物规格 + 各模块的生成指引拼成提示词。正文模板不在此出现——
- * 它作为「骨架模板」由能力来源注入。新增阶段只写一份 `StageDef`。
+ * 由 agent 通过 read_template 读取。新增阶段只写一份 `StageDef`。
  */
 export type StageProduct = {
   /** categories 里的分类名，默认由 `moduleKey` 从预设分类查得。 */
@@ -33,8 +33,6 @@ export type StageDef = {
   /** 一句话角色定位。 */
   role: string;
   products: StageProduct[];
-  /** 阶段专属流程（可选），紧挨着 guides 注入。 */
-  flow?: string;
   /** 额外阶段规则（可选）。 */
   extra?: string;
 };
@@ -71,7 +69,7 @@ export function buildStagePrompt(def: StageDef): string {
   const parts = [
     `你是网文创意助手，正在「导向」${def.title}：${def.role}`,
     `【产物】按「输出要求」的 cards JSON 输出以下卡片：\n${productLines}`,
-    '【正文】按「骨架模板」中对应分类的小节与顺序填写。',
+    '【正文】先用 read_template 读取各产物分类对应的骨架（模板 key 与分类 key 相同，见本书目录），按其小节与顺序填写，不要凭记忆臆造小节；需要参考或更新已有卡片时用 read_card 读取当前正文。',
     '【对话】用户可能点选灵感，也可能直接描述想法；未采纳前可继续对话，按反馈修订卡片。',
     CARD_GENERATION_RULES,
   ];
@@ -79,9 +77,6 @@ export function buildStagePrompt(def: StageDef): string {
   const guides = collectGuides(def.products);
   if (guides) {
     parts.push(guides);
-  }
-  if (def.flow && def.flow.trim()) {
-    parts.push(def.flow.trim());
   }
   if (def.extra && def.extra.trim()) {
     parts.push(def.extra.trim());
@@ -100,11 +95,7 @@ export const STAGE1_SETUP_DEF: StageDef = {
       detail:
         '依据同一条回复中的作品卡：先判定故事是单主角还是双主角（依据作品卡的主线、关系与冲突，不要默认单主角）；主角 1–2 张（角色类型都填「主角」，双主角各自一张卡）；再加与主线紧密相关的核心角色 1–3 张（各一张卡，按作用填「配角」或「反派」）',
     },
-  ],
-  flow:
-    '【卡片ID】用户消息末尾的【卡片ID分配】列出了本轮可用的人物卡 id。\n' +
-    '- 每张人物卡都必须带 "id"，从该列表中按顺序取用，不得改写或另造 id；已有角色沿用历史中已分配的 id。\n' +
-    '- 作品卡中的人物相关部分（尤其【核心人物关系定位】）必须用 [[c:<卡片ID>|<姓名>]] 引用对应人物卡，不要写纯文本姓名。',
+  ]
 };
 
 export const STAGE1_SETUP_PROMPT = buildStagePrompt(STAGE1_SETUP_DEF);
