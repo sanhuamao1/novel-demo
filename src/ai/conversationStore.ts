@@ -44,7 +44,7 @@ import {
   type SessionConfig,
 } from '../lib/sessionConfig';
 import { parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
-import { isBrokenReply, parseReply } from '../lib/reply';
+import { canonicalReply, isBrokenReply, parseReply } from '../lib/reply';
 import {
   chatOnce,
   isConnectionError,
@@ -345,6 +345,7 @@ export async function send(
   session: AiSessionRow,
   input: string,
   refs?: ContentRef[],
+  hint?: string,
 ): Promise<void> {
   const text = input.trim();
   if (!text) {
@@ -355,7 +356,7 @@ export async function send(
   }
   pendingSessions.add(session.id);
   try {
-    await sendLocked(session, text, refs);
+    await sendLocked(session, text, refs, hint);
   } finally {
     pendingSessions.delete(session.id);
   }
@@ -365,6 +366,7 @@ async function sendLocked(
   session: AiSessionRow,
   text: string,
   refs?: ContentRef[],
+  hint?: string,
 ): Promise<void> {
   const db = await getDb();
   const current = (await getSession(db, session.id)) ?? session;
@@ -425,6 +427,7 @@ async function sendLocked(
     presetId: current.preset_id,
     turnRefs,
     turnRender,
+    turnHint: hint?.trim() ?? '',
   });
   await createMessage(db, {
     sessionId: current.id,
@@ -466,6 +469,12 @@ async function sendLocked(
       if (turn.render) {
         content = `${content}\n\n${turn.render}`;
       }
+      if (turn.hint) {
+        content = `${content}\n\n${turn.hint}`;
+      }
+    } else if (message.role === 'assistant') {
+      // Keep a model's bare cards array from being imitated next turn.
+      content = canonicalReply(content);
     }
     messages.push({ role: message.role, content });
   }

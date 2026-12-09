@@ -13,7 +13,7 @@ import {
 describe('capability registry', () => {
   it('looks up capabilities by key', () => {
     expect(getCapability('chat')?.name).toBe('默认对话');
-    expect(getCapability('map_work')?.output).toBe('auto');
+    expect(getCapability('map_work')?.output).toBe('cards_question');
     expect(getCapability('card')?.name).toBe('卡片生成');
     expect(getCapability('nope')).toBeNull();
   });
@@ -58,18 +58,24 @@ describe('capability registry', () => {
     expect(merged.model).toBe(base.model);
   });
 
-  it('wires the work skeleton into the stage-① capability', () => {
-    const idea = getCapability('map_work');
-    expect(idea?.name).toBe('导向·作品卡');
-    expect(idea?.prompt).toContain('骨架模板');
-    expect(idea?.prompt).toContain('【标题规范】');
-    expect(idea?.prompt).toContain('【主驱动判断】');
-    expect(idea?.sources).toEqual([{ kind: 'template', key: 'work' }]);
+  it('wires the work + character skeletons into the stage-① capability', () => {
+    const setup = getCapability('map_work');
+    expect(setup?.name).toBe('导向·作品与人物');
+    expect(setup?.output).toBe('cards_question');
+    expect(setup?.prompt).toContain('骨架模板');
+    expect(setup?.prompt).toContain('【标题规范】');
+    expect(setup?.prompt).toContain('【主驱动判断】');
+    expect(setup?.prompt).toContain('角色类型判断');
+    expect(setup?.sources).toEqual([
+      { kind: 'template', key: 'work' },
+      { kind: 'template', key: 'character' },
+      { kind: 'cards', key: 'work' },
+    ]);
   });
 
-  it('wires the character skeleton plus work card into the stage-② capability', () => {
+  it('keeps the retired stage-② capability for history', () => {
     const cast = getCapability('map_character');
-    expect(cast?.output).toBe('auto');
+    expect(cast?.output).toBe('cards_question');
     expect(cast?.prompt).toContain('角色类型判断');
     expect(cast?.prompt).toContain('主角 1–2 张');
     expect(cast?.sources).toEqual([
@@ -80,7 +86,8 @@ describe('capability registry', () => {
 
   it('keeps the 总纲 capability ready for the later stage', () => {
     const overall = getCapability('map_outline');
-    expect(overall?.output).toBe('auto');
+    expect(overall?.output).toBe('cards_question');
+    expect(overall?.prompt).toContain('第四阶段：全书规划');
     expect(overall?.prompt).toContain('【对齐作品卡】');
     expect(overall?.prompt).toContain('全部人物卡');
     expect(overall?.sources).toEqual([

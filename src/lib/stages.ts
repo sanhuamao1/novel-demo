@@ -13,12 +13,12 @@ import { CAPABILITY, CATEGORY } from './keys';
  * 「导向」分阶段创作流。
  *
  * 每个环节都绑定一个能力（= 一套系统提示词），环节之间天然是不同会话，从而
- * 「重置上下文」。本轮只接通①作品定位与②核心人物设计，③–⑥ `capabilityKey`
- * 为 null 表示尚未接线（UI 置灰 / 未接通）。
+ * 「重置上下文」。本轮只接通①作品与核心人物，②–⑤ `capabilityKey` 为 null
+ * 表示尚未接线（UI 置灰 / 未接通）。
  *
  * 进度不额外存状态：直接由书内数据推导（作品/总纲文档有正文、人物/篇纲有卡片等）。
  */
-export type StageKey = 'work' | 'character' | 'world' | 'event' | 'overall' | 'volume';
+export type StageKey = 'setup' | 'world' | 'event' | 'overall' | 'volume';
 
 export type StageDef = {
   key: StageKey;
@@ -37,17 +37,10 @@ export type StageDef = {
 
 export const STAGES: StageDef[] = [
   {
-    key: 'work',
-    label: '作品',
-    title: '作品定位',
+    key: 'setup',
+    label: '作品·人物',
+    title: '作品与核心人物',
     capabilityKey: CAPABILITY.map_work,
-  },
-  {
-    key: 'character',
-    label: '人物',
-    title: '核心人物设计',
-    capabilityKey: CAPABILITY.map_character,
-    kickoff: '请根据作品卡设计并生成核心人物卡。',
   },
   { key: 'world', label: '世界', title: '故事基础建设', capabilityKey: null },
   { key: 'event', label: '素材', title: '故事要素准备', capabilityKey: null },
@@ -59,14 +52,15 @@ export const STAGES: StageDef[] = [
  * Capabilities that back 导向 stages. Sessions bound to these are 导向
  * conversations and must never surface in 常规 chat history / initial pick.
  *
- * `map_outline` is kept here even though 总纲 is not wired to a stage in this
- * cut, so conversations generated before the stage was retired stay hidden.
+ * `map_character` / `map_outline` are retired stages, kept here so
+ * conversations generated before they were retired stay hidden.
  */
 export const STAGE_CAPABILITY_KEYS: string[] = Array.from(
   new Set([
     ...STAGES.map(stage => stage.capabilityKey).filter(
       (key): key is string => !!key,
     ),
+    CAPABILITY.map_character,
     CAPABILITY.map_outline,
   ]),
 );
@@ -76,8 +70,7 @@ export type StageDep = { categoryKey: string; filter?: (contentMd: string) => bo
 
 /** Which cards feed each stage (mirrors the stage capability's sources). */
 export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
-  work: [],
-  character: [{ categoryKey: CATEGORY.work }],
+  setup: [],
   world: [{ categoryKey: CATEGORY.work }, { categoryKey: CATEGORY.character }],
   event: [
     { categoryKey: CATEGORY.work },
@@ -193,8 +186,7 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
     }
   }
   return {
-    work: filled.has(CATEGORY.work),
-    character: filled.has(CATEGORY.character),
+    setup: filled.has(CATEGORY.work) && filled.has(CATEGORY.character),
     world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
     event:
       filled.has(CATEGORY.event) || narrativeKeys.some(key => filled.has(key)),
@@ -345,9 +337,16 @@ export async function createWorkFromAdopted(
     .filter(
       (item): item is { categoryId: string; title: string; contentMd: string } => item !== null,
     );
-  await adoptCards(db, { bookId, items });
+  const result = await adoptCards(db, { bookId, items });
   if (sourceSessionId) {
     await setBookId(db, sourceSessionId, bookId);
+    // Cards adopted on the global 起书 page had no book/category ids then, so
+    // the migrated session's associations must be filled in now for later turns.
+    await appendSessionAdoptedRefs(
+      db,
+      sourceSessionId,
+      result.items.map(item => ({ kind: 'card', id: item.id })),
+    );
   }
   return bookId;
 }

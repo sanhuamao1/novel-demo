@@ -28,8 +28,8 @@ export type AdoptItem = {
   /** Only consulted when the target category already has a card with this title. */
   policy?: ConflictPolicy;
   /**
-   * Card id to update in place. The caller must have validated it belongs to the
-   * session's associations; an unknown id falls back to create.
+   * Card id to update in place, or a pre-generated id for a new card. An id
+   * already used outside this book/category falls back to a fresh id.
    */
   id?: string;
 };
@@ -167,26 +167,28 @@ export async function adoptCards(
 
       // Update an existing card in place only when the id belongs to the same
       // category as the draft; a cross-category id falls through to create.
-      if (item.id) {
-        const existing = await getItem(tx, item.id);
-        if (
-          existing &&
-          existing.book_id === input.bookId &&
-          category &&
-          existing.category_id === category.id
-        ) {
-          await saveItemIn(tx, { id: item.id, title, contentMd });
-          result.overwritten += 1;
-          result.items.push({ id: item.id, categoryId: category.id, title });
-          continue;
-        }
-        // Unknown / foreign / cross-category id: treat as a new card.
+      const existingById = item.id ? await getItem(tx, item.id) : null;
+      if (
+        item.id &&
+        existingById &&
+        existingById.book_id === input.bookId &&
+        category &&
+        existingById.category_id === category.id
+      ) {
+        await saveItemIn(tx, { id: item.id, title, contentMd });
+        result.overwritten += 1;
+        result.items.push({ id: item.id, categoryId: category.id, title });
+        continue;
       }
 
       if (!category) {
         result.skipped += 1;
         continue;
       }
+
+      // Unknown id: still a new card. Use the model-supplied id when it is
+      // free; a foreign/cross-category id falls back to a fresh random id.
+      const createId = item.id && !existingById ? item.id : undefined;
 
       if (category.view === 'document') {
         const existing = await getDocumentItem(tx, category.id);
@@ -200,6 +202,7 @@ export async function adoptCards(
             categoryId: category.id,
             title,
             content: contentMd,
+            id: createId,
           });
           result.created += 1;
           result.items.push({ id: created.id, categoryId: category.id, title: created.title });
@@ -218,6 +221,7 @@ export async function adoptCards(
           categoryId: category.id,
           title: finalTitle,
           content: contentMd,
+          id: createId,
         });
         result.created += 1;
         result.items.push({
@@ -246,6 +250,7 @@ export async function adoptCards(
         categoryId: category.id,
         title: finalTitle,
         content: contentMd,
+        id: createId,
       });
       result.created += 1;
       result.items.push({ id: created.id, categoryId: category.id, title: created.title });

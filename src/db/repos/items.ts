@@ -195,9 +195,16 @@ export async function ensureDocumentItem(
 
 export async function createItem(
   db: Executor,
-  input: { bookId: string; categoryId: string; title?: string; content?: string },
+  input: {
+    bookId: string;
+    categoryId: string;
+    title?: string;
+    content?: string;
+    /** Pre-generated id (e.g. a character card referenced by a work card). */
+    id?: string;
+  },
 ): Promise<LoreItemRow> {
-  const id = makeId();
+  const id = input.id?.trim() || makeId();
   const ts = now();
   const sort = await nextSort(db, 'lore_items', 'category_id = ?', [input.categoryId]);
   const title = input.title?.trim() || '未命名';

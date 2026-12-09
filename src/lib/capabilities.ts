@@ -1,8 +1,13 @@
-import { POLISH_PROMPT, SUMMARY_PROMPT, getCardModule } from '../db/prompts';
 import {
-  STAGE1_WORK_PROMPT,
+  CARD_GENERATION_RULES,
+  POLISH_PROMPT,
+  SUMMARY_PROMPT,
+  getCardModule,
+} from '../db/prompts';
+import {
+  STAGE1_SETUP_PROMPT,
   STAGE2_CHARACTER_PROMPT,
-  STAGE5_OUTLINE_PROMPT,
+  STAGE4_OUTLINE_PROMPT,
 } from './stagePrompts';
 import type { CapabilitySource } from './contentRefs';
 import { CAPABILITY, CATEGORY, OUTPUT } from './keys';
@@ -45,6 +50,7 @@ export function buildCardInstruction(
     `你是「${categoryName}」设定助手，根据用户方向生成${target}。`,
     `categoryName 固定填「${categoryName}」。`,
     '正文按「骨架模板」中对应分类的骨架小节与顺序填写（格式细则见输出要求，不要照抄示例）。',
+    CARD_GENERATION_RULES,
     guide,
     '【输出形态】默认以卡片形式产出或修改设定；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（具体路由与格式见「输出要求」）。',
   ]
@@ -81,18 +87,23 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     key: CAPABILITY.map_work,
-    name: '导向·作品卡',
+    name: '导向·作品与人物',
     icon: 'idea',
-    prompt: STAGE1_WORK_PROMPT,
-    output: OUTPUT.auto,
-    sources: [{ kind: 'template', key: CATEGORY.work }],
+    prompt: STAGE1_SETUP_PROMPT,
+    output: OUTPUT.cards_question,
+    sources: [
+      { kind: 'template', key: CATEGORY.work },
+      { kind: 'template', key: CATEGORY.character },
+      { kind: 'cards', key: CATEGORY.work },
+    ],
   },
   {
+    // 旧阶段②，已并入阶段①；仅供历史会话读取，不再被任何阶段引用。
     key: CAPABILITY.map_character,
     name: '导向·核心人物',
     icon: 'users',
     prompt: STAGE2_CHARACTER_PROMPT,
-    output: OUTPUT.auto,
+    output: OUTPUT.cards_question,
     sources: [
       { kind: 'template', key: CATEGORY.character },
       { kind: 'cards', key: CATEGORY.work },
@@ -102,8 +113,8 @@ export const CAPABILITIES: Capability[] = [
     key: CAPABILITY.map_outline,
     name: '总纲生成',
     icon: 'list',
-    prompt: STAGE5_OUTLINE_PROMPT,
-    output: OUTPUT.auto,
+    prompt: STAGE4_OUTLINE_PROMPT,
+    output: OUTPUT.cards_question,
     sources: [
       { kind: 'template', key: CATEGORY.outline_overall },
       { kind: 'cards', key: CATEGORY.work },

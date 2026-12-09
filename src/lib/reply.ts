@@ -55,20 +55,14 @@ function stripThinking(raw: string): string {
   return afterThinkTag(withoutBlocks).trim();
 }
 
-/** Earliest index where JSON looks like it starts (`{"` or a code fence), else -1. */
+/** Earliest index where JSON looks like it starts (`{"`, `[{`, or a code fence), else -1. */
 function findFirstJsonStart(text: string): number {
-  const brace = /\{\s*"/.exec(text);
-  const fence = /```/.exec(text);
-  if (brace && fence) {
-    return Math.min(brace.index, fence.index);
-  }
-  if (brace) {
-    return brace.index;
-  }
-  if (fence) {
-    return fence.index;
-  }
-  return -1;
+  const starts = [
+    /\{\s*"/.exec(text)?.index,
+    /\[\s*\{/.exec(text)?.index,
+    /```/.exec(text)?.index,
+  ].filter((index): index is number => index !== undefined);
+  return starts.length > 0 ? Math.min(...starts) : -1;
 }
 
 function looksLikeReply(obj: Record<string, unknown>): boolean {
@@ -217,7 +211,11 @@ export function parseReply(raw: string): Reply {
     return { type: 'text', content: '' };
   }
   const data = parseLoose(text);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+  if (Array.isArray(data)) {
+    // Tolerate a bare `items` array: the model sometimes drops the envelope.
+    return normalizeCards({ items: data }) ?? { type: 'text', content: text };
+  }
+  if (!data || typeof data !== 'object') {
     return { type: 'text', content: text };
   }
   const obj = data as Record<string, unknown>;
@@ -294,7 +292,7 @@ export function splitStreamingContent(raw: string): {
  */
 export function isBrokenReply(raw: string): boolean {
   const text = (raw ?? '').trim();
-  if (!text.startsWith('{') && !text.startsWith('```')) {
+  if (!text.startsWith('{') && !text.startsWith('```') && !/^\[\s*\{/.test(text)) {
     return false;
   }
   const reply = parseReply(text);
@@ -302,6 +300,24 @@ export function isBrokenReply(raw: string): boolean {
 }
 
 export type AnswerPayload = { labels: string[]; custom?: string; skipped?: boolean };
+
+/**
+ * Canonical text for an assistant reply fed back as history. A cards reply that
+ * arrived as a bare array is re-wrapped into `{type:'cards',items}` so the model
+ * doesn't keep imitating its own non-conforming format. Anything else is left
+ * untouched.
+ */
+export function canonicalReply(content: string): string {
+  const text = (content ?? '').trim();
+  const isArrayText = text.startsWith('[') || /^```[a-zA-Z]*\s*\r?\n\s*\[/.test(text);
+  if (!isArrayText) {
+    return content;
+  }
+  const reply = parseReply(text);
+  return reply.type === 'cards'
+    ? JSON.stringify({ type: 'cards', items: reply.items })
+    : content;
+}
 
 /** Turn a question selection into the next user message. */
 export function formatAnswer(question: ReplyQuestion, payload: AnswerPayload): string {

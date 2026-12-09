@@ -178,7 +178,7 @@ async function snapshotChapter(chapterId, trigger, note?) {
 ### 8.1 解析
 
 - `lib/looseJson.ts` 提供围栏剥离、宽松 JSON 解析、顶层对象扫描，`reply.ts` / `cards.ts` 共用。
-- 卡片载荷只接受 `{ items: [...] }`；容错字段别名与截断尾部。
+- 卡片载荷只接受 `{ items: [...] }`；回复层额外容忍顶层数组（模型漏掉信封时自动包成 `items`）。容错字段别名与截断尾部。
 - `sanitizeCardMarkdown` 丢弃模型照抄的 `{{...}}` 占位行、含多个 `□` 的菜单行、空小节标题与泄漏的 `` ```guide `` 围栏。
 
 ### 8.2 采纳
@@ -202,18 +202,25 @@ type Capability = {
   name: string;
   icon: string;
   prompt: string;
-  output: 'text' | 'cards' | 'auto';
+  output: 'text' | 'cards' | 'cards_question' | 'auto';
   model?: SceneModelJson;
   sources: CapabilitySource[];
   editorAction?: boolean; // 润色 / 摘要
 };
 ```
 
-- 7 个能力是代码常量：`chat / polish / summary / card / map_work / map_character / map_outline`。
+- 7 个能力是代码常量：`chat / polish / summary / card / map_work / map_character / map_outline`。`map_character` 为旧阶段②，已并入阶段①，仅保留给历史会话。
 - `listMenuCapabilities()` → 编辑器 AI 行；`listChatPickerCapabilities()` → AI Tab 只列默认对话。
 - 分类生成统一走 `card`：`categoryId` + `mode` 决定会话装配；无模板不显示入口。
 - 全局覆盖在 `app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并提示词 / 模型。
 - 导向能力不进常规历史；`STAGE_CAPABILITY_KEYS` 用于过滤。
+
+### 9.1.1 阶段①预生成人物卡 id
+
+- 阶段①（`map_work`）发送前由 `lib/cardIdPool.ts` 预生成 6 个普通 `makeId` 格式 id。
+- `formatCardIdHint(ids)` 生成【卡片ID分配】提示，经 `send(..., hint)` 冻结进 user 消息 `context_json.turnHint`；聊天气泡不显示。
+- 提示要求人物卡带预生成 id，作品卡用 `[[c:<卡片ID>|<姓名>]]` 引用；因此作品卡与人物卡一轮生成，采纳顺序无关。
+- `adoptCards` 对未知且未占用的 id 按新建写入（`createItem` 支持指定 id）；已存在且同书同分类才更新，跨书/跨分类退回随机 id。
 
 ### 9.2 关联内容
 
@@ -233,7 +240,7 @@ assembleSystem({ prompt, related, protocol }):
 
 - 围栏自动比正文内最长反引号串多一，避免内容破坏结构。
 - 卡片块标题附 `[卡片ID: id]`，模型可据此更新已有卡。
-- `text` → 纯文本；`cards` → 强制卡片 JSON；`auto` → 按需路由。
+- `text` → 纯文本；`cards` → 强制卡片 JSON；`cards_question` → 默认出卡、方向缺失时才追问；`auto` → 按需路由。
 - **路由规则唯一写在「输出要求」**；能力提示词只表达领域倾向。
 
 ### 9.4 会话运行时
@@ -244,7 +251,7 @@ assembleSystem({ prompt, related, protocol }):
 - `openStageSession`：取该能力在本环节的最新会话，无则新建。
 - `send`：同步占位锁（`pendingSessions`）防并发重复发送。
 - 首轮：拼接「能力 prompt + 预设 instruction」+ 输出要求，冻结进 `system_snapshot`，并定标题。
-- 每轮：`@` refs 解析为 `turnRender`，冻结进 user 消息 `context_json`；历史组装时重新附回该 user 消息。
+- 每轮：`@` refs 解析为 `turnRender`，冻结进 user 消息 `context_json`；阶段①另有 `turnHint`（人物卡 id 池）；历史组装时重新附回该 user 消息。
 - 写 user 消息 → 写空 assistant（`streaming`）→ SSE；每 120ms 批量 flush。
 - 完成：解析回复类型写 `meta_json`，`turn_count+1`；非当前会话置 `unread=1`。
 - 连接错误且无内容：退化 `chatOnce` 一次性请求。
@@ -271,7 +278,7 @@ assembleSystem({ prompt, related, protocol }):
 ### 9.7 回复协议
 
 - assistant 回复解析为 `text / cards / question`；无 JSON 的纯文本视为 `text`。
-- 容错：去围栏、去 `<think>`、修复未转义引号、扫描多个完整 JSON 对象、忽略截断尾部。
+- 容错：去围栏、去 `<think>`、修复未转义引号、扫描多个完整 JSON 对象、顶层数组视作 cards、忽略截断尾部。
 - `question` 渲染为选项卡，回答转成下一句 user 消息。
 - `splitStreamingContent` 区分思考文本与 JSON 开始；`isBrokenReply` 剔除历史坏回复。
 

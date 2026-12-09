@@ -13,7 +13,7 @@ type Props = {
 };
 
 /**
- * 「导向」六段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
+ * 「导向」五段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
  * 接通且已完成/已解锁的段落可点击切换。
  */
 export function StageBar({ stages, currentIndex, activeIndex, onSelect }: Props) {

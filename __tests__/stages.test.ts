@@ -8,6 +8,7 @@ import {
   STAGE_DEPS,
   appendSessionAdoptedRefs,
   collectAdoptedCards,
+  deriveStageProgress,
   hasWorkCard,
   markCardAdopted,
   nextEnabledIndex,
@@ -29,10 +30,9 @@ function makeDb(handler: Handler): DB {
 }
 
 describe('stage wiring', () => {
-  it('exposes the six-stage flow from docs/stage.md', () => {
+  it('exposes the five-stage flow', () => {
     expect(STAGES.map(stage => stage.key)).toEqual([
-      'work',
-      'character',
+      'setup',
       'world',
       'event',
       'overall',
@@ -40,33 +40,29 @@ describe('stage wiring', () => {
     ]);
   });
 
-  it('① has no kickoff (never auto-runs); ② is wired with one', () => {
-    expect(STAGES[0].key).toBe('work');
+  it('① merges work + characters, has no kickoff and is wired', () => {
+    expect(STAGES[0].key).toBe('setup');
+    expect(STAGES[0].label).toBe('作品·人物');
+    expect(STAGES[0].capabilityKey).toBe('map_work');
     expect(STAGES[0].kickoff).toBeUndefined();
     expect(stageEnabled(STAGES[0])).toBe(true);
-    expect(STAGES[1].key).toBe('character');
-    expect(STAGES[1].capabilityKey).toBe('map_character');
-    expect(STAGES[1].kickoff).toBeTruthy();
   });
 
-  it('only ①② are enabled in this cut', () => {
-    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual([
-      'work',
-      'character',
-    ]);
+  it('only ① is enabled in this cut', () => {
+    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual(['setup']);
   });
 
   it('nextEnabledIndex skips disabled stages', () => {
-    expect(nextEnabledIndex(0)).toBe(1);
-    expect(nextEnabledIndex(1)).toBeNull();
+    expect(nextEnabledIndex(0)).toBeNull();
     expect(nextEnabledIndex(-1)).toBe(0);
   });
 
-  it('② depends on the work card only', () => {
-    expect(STAGE_DEPS.character.map(dep => dep.categoryKey)).toEqual(['work']);
+  it('② depends on the work and character cards', () => {
+    expect(STAGE_DEPS.setup).toEqual([]);
+    expect(STAGE_DEPS.world.map(dep => dep.categoryKey)).toEqual(['work', 'character']);
   });
 
-  it('⑤ depends on work + world + all characters + events', () => {
+  it('④ depends on work + world + all characters + events', () => {
     expect(STAGE_DEPS.overall.map(dep => dep.categoryKey)).toEqual([
       'work',
       'character',
@@ -75,6 +71,31 @@ describe('stage wiring', () => {
     ]);
     const characterDep = STAGE_DEPS.overall.find(dep => dep.categoryKey === 'character');
     expect(characterDep?.filter).toBeUndefined();
+  });
+});
+
+describe('deriveStageProgress', () => {
+  const makeProgressDb = (filled: Record<string, string>) =>
+    makeDb((sql: string) => {
+      if (!sql.includes('lore_categories')) {
+        return [];
+      }
+      return Object.entries(filled).map(([key, content_md]) => ({ key, content_md }));
+    });
+
+  it('keeps ① open until both work and character cards exist', async () => {
+    const progress = await deriveStageProgress(makeProgressDb({ work: '正文' }), 'b1');
+    expect(progress.stages[0].done).toBe(false);
+    expect(progress.currentIndex).toBe(0);
+  });
+
+  it('completes ① when work and character cards both exist', async () => {
+    const progress = await deriveStageProgress(
+      makeProgressDb({ work: '正文', character: '正文' }),
+      'b1',
+    );
+    expect(progress.stages[0].done).toBe(true);
+    expect(progress.currentIndex).toBe(1);
   });
 });
 

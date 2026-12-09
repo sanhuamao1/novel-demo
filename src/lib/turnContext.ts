@@ -14,9 +14,11 @@ export type TurnContext = {
   refs: ContentRef[];
   /** Frozen rendered related-content Markdown, captured at send time. */
   render: string;
+  /** Hidden model-only instruction, appended after `render` in history. */
+  hint: string;
 };
 
-const EMPTY: TurnContext = { refs: [], render: '' };
+const EMPTY: TurnContext = { refs: [], render: '', hint: '' };
 
 /** Parse `context_json` into turn associations; malformed input yields empty. */
 export function parseTurnContext(raw: string | null | undefined): TurnContext {
@@ -37,7 +39,8 @@ export function parseTurnContext(raw: string | null | undefined): TurnContext {
     ? parseContentRefs(JSON.stringify(source.turnRefs))
     : [];
   const render = typeof source.turnRender === 'string' ? source.turnRender : '';
-  return { refs, render };
+  const hint = typeof source.turnHint === 'string' ? source.turnHint : '';
+  return { refs, render, hint };
 }
 
 /** Card ids referenced by a turn (used for the 新建 / 更新 whitelist). */

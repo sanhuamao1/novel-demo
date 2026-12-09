@@ -3,6 +3,7 @@ import {
   CARD_OUTPUT_RULES,
   MODE_AUTO,
   MODE_CARDS,
+  MODE_CARDS_QUESTION,
   MODE_TEXT,
   REPLY_SCHEMA,
 } from '../db/prompts';
@@ -113,16 +114,24 @@ export function assembleSystem(input: SystemAssemblyInput): string | null {
 /**
  * Output-protocol text for a capability's output mode. All structured modes
  * share `REPLY_SCHEMA`; they differ only in the routing/forcing instruction.
- *   - text  → plain text only (polish / summary)
- *   - cards → must emit one cards JSON (generators / idea)
- *   - auto  → route text / question / cards by need (chat / presets)
+ *   - text          → plain text only (polish / summary)
+ *   - cards         → must emit one cards JSON (generators / idea)
+ *   - cards_question → must emit cards, may ask one question when the direction
+ *                     is genuinely missing (导向 stages)
+ *   - auto          → route text / question / cards by need (chat / presets)
  */
 export function protocolForOutput(output: CapabilityOutput): string | null {
   if (output === OUTPUT.text) {
     return MODE_TEXT;
   }
   const shared = `${REPLY_SCHEMA}\n\n${CARD_OUTPUT_RULES}`;
-  return output === OUTPUT.cards ? `${shared}\n\n${MODE_CARDS}` : `${shared}\n\n${MODE_AUTO}`;
+  if (output === OUTPUT.cards) {
+    return `${shared}\n\n${MODE_CARDS}`;
+  }
+  if (output === OUTPUT.cards_question) {
+    return `${shared}\n\n${MODE_CARDS_QUESTION}`;
+  }
+  return `${shared}\n\n${MODE_AUTO}`;
 }
 
 export type BuildSystemArgs = {

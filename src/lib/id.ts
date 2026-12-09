@@ -10,3 +10,12 @@ export function makeId(length: number = 12): string {
   }
   return out;
 }
+
+/** Generate `count` distinct ids (same format as `makeId`). */
+export function makeIds(count: number): string[] {
+  const ids = new Set<string>();
+  while (ids.size < count) {
+    ids.add(makeId());
+  }
+  return Array.from(ids);
+}

@@ -1,4 +1,4 @@
-import { getCardModule } from '../db/prompts';
+import { CARD_GENERATION_RULES, getCardModule } from '../db/prompts';
 import { PRESET_CATEGORIES } from '../db/presets';
 import { CATEGORY } from './keys';
 
@@ -28,11 +28,13 @@ function categoryNameOf(moduleKey: string): string {
 }
 
 export type StageDef = {
-  /** 阶段序号标题，如「第一阶段：作品定位」。 */
+  /** 阶段序号标题，如「第一阶段：作品与核心人物」。 */
   title: string;
   /** 一句话角色定位。 */
   role: string;
   products: StageProduct[];
+  /** 阶段专属流程（可选），紧挨着 guides 注入。 */
+  flow?: string;
   /** 额外阶段规则（可选）。 */
   extra?: string;
 };
@@ -68,14 +70,18 @@ export function buildStagePrompt(def: StageDef): string {
 
   const parts = [
     `你是网文创意助手，正在「导向」${def.title}：${def.role}`,
-    `【产物】输出一个 cards JSON，包含：\n${productLines}`,
-    '【正文】严格按「骨架模板」里对应骨架的小节与顺序填写；只写小节内容，删除括号提示与候选，不写选择理由、不写框架解释。',
+    `【产物】按「输出要求」的 cards JSON 输出以下卡片：\n${productLines}`,
+    '【正文】按「骨架模板」中对应分类的小节与顺序填写。',
     '【对话】用户可能点选灵感，也可能直接描述想法；未采纳前可继续对话，按反馈修订卡片。',
+    CARD_GENERATION_RULES,
   ];
 
   const guides = collectGuides(def.products);
   if (guides) {
     parts.push(guides);
+  }
+  if (def.flow && def.flow.trim()) {
+    parts.push(def.flow.trim());
   }
   if (def.extra && def.extra.trim()) {
     parts.push(def.extra.trim());
@@ -83,16 +89,27 @@ export function buildStagePrompt(def: StageDef): string {
   return parts.join('\n') + '\n';
 }
 
-/** 阶段①：作品定位，只生成作品卡。 */
-export const STAGE1_DEF: StageDef = {
-  title: '第一阶段：作品定位',
-  role: '根据用户的灵感生成作品卡，定义作品的类型、驱动、核心冲突、卖点与篇幅；本阶段不生成人物、世界设定或剧情。',
-  products: [{ moduleKey: CATEGORY.work }],
+/** 阶段①：作品定位与核心人物，一次生成作品卡 + 核心人物卡。 */
+export const STAGE1_SETUP_DEF: StageDef = {
+  title: '第一阶段：作品与核心人物',
+  role: '根据用户的灵感同时生成作品卡与核心人物卡：先定作品定位，再据此设计主角与真正推动主线的核心角色；本阶段不生成世界设定或剧情。',
+  products: [
+    { moduleKey: CATEGORY.work },
+    {
+      moduleKey: CATEGORY.character,
+      detail:
+        '依据同一条回复中的作品卡：先判定故事是单主角还是双主角（依据作品卡的主线、关系与冲突，不要默认单主角）；主角 1–2 张（角色类型都填「主角」，双主角各自一张卡）；再加与主线紧密相关的核心角色 1–3 张（各一张卡，按作用填「配角」或「反派」）',
+    },
+  ],
+  flow:
+    '【卡片ID】用户消息末尾的【卡片ID分配】列出了本轮可用的人物卡 id。\n' +
+    '- 每张人物卡都必须带 "id"，从该列表中按顺序取用，不得改写或另造 id；已有角色沿用历史中已分配的 id。\n' +
+    '- 作品卡中的人物相关部分（尤其【核心人物关系定位】）必须用 [[c:<卡片ID>|<姓名>]] 引用对应人物卡，不要写纯文本姓名。',
 };
 
-export const STAGE1_WORK_PROMPT = buildStagePrompt(STAGE1_DEF);
+export const STAGE1_SETUP_PROMPT = buildStagePrompt(STAGE1_SETUP_DEF);
 
-/** 阶段②：基于作品卡设计核心人物。 */
+/** 旧阶段②：核心人物设计，已并入阶段①；保留给历史会话读取。 */
 export const STAGE2_CHARACTER_DEF: StageDef = {
   title: '第二阶段：核心人物设计',
   role: '基于作品卡，判定单主角还是双主角，生成主角与真正推动主线的核心角色卡。',
@@ -113,9 +130,9 @@ export const STAGE2_CHARACTER_DEF: StageDef = {
 
 export const STAGE2_CHARACTER_PROMPT = buildStagePrompt(STAGE2_CHARACTER_DEF);
 
-/** 阶段⑤：基于作品卡、世界观与全部人物卡生成总纲（本次暂未接入进度条）。 */
-export const STAGE5_OUTLINE_DEF: StageDef = {
-  title: '第五阶段：全书规划',
+/** 阶段④：基于作品卡、世界观与全部人物卡生成总纲（本次暂未接入进度条）。 */
+export const STAGE4_OUTLINE_DEF: StageDef = {
+  title: '第四阶段：全书规划',
   role: '基于已有的作品卡、世界观与全部人物卡（主角/配角/反派），自行选择最合适的叙事框架，生成全书总纲。',
   products: [
     {
@@ -130,4 +147,4 @@ export const STAGE5_OUTLINE_DEF: StageDef = {
     '【粒度】总纲只写宏观因果与阶段结果，具体场景、对话、倒计时、道具操作留给篇纲。',
 };
 
-export const STAGE5_OUTLINE_PROMPT = buildStagePrompt(STAGE5_OUTLINE_DEF);
+export const STAGE4_OUTLINE_PROMPT = buildStagePrompt(STAGE4_OUTLINE_DEF);

@@ -98,6 +98,13 @@ describe('assembleSystem', () => {
     expect(cards).toContain('卡片格式');
     expect(cards).toContain('必须输出一个 cards JSON');
     expect(cards).not.toContain('按用户需求选择输出形态');
+    // cards_question → cards by default, one question only when the direction is missing.
+    const cardsQuestion = protocolForOutput('cards_question') ?? '';
+    expect(cardsQuestion).toContain('卡片格式');
+    expect(cardsQuestion).toContain('必须输出一个 cards JSON');
+    expect(cardsQuestion).toContain('question JSON 追问最关键的一点');
+    expect(cardsQuestion).not.toContain('其余情况用自然语言回答');
+    expect(cardsQuestion).toContain('禁止直接输出 [...] 数组');
   });
 });
 

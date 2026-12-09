@@ -63,6 +63,7 @@ import { estimateRequestTokens } from '../../lib/tokenEstimate';
 import { protocolForOutput } from '../../ai/contextBuilder';
 import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
 import { CAPABILITY, OUTPUT } from '../../lib/keys';
+import { formatCardIdHint, makeStageCardIds } from '../../lib/cardIdPool';
 import {
   listContentRefCandidates,
   mergeContentRefs,
@@ -299,7 +300,7 @@ export function AiTabScreen() {
     }
     const db = await getDb();
 
-    // 导向 mode: always land on the first stage (作品卡). Each stage is its own
+    // 导向 mode: always land on the first stage (作品·人物). Each stage is its own
     // session group; the user advances manually via the bar or the next-stage
     // button under an adopted draft.
     await hydrateMode();
@@ -616,7 +617,13 @@ export function AiTabScreen() {
         return;
       }
       try {
-        await send(session, text, refs);
+        // Stage ①: pre-generate character-card ids so the work card can
+        // reference them in the same reply. The hint is model-only.
+        const hint =
+          mode === 'stage' && STAGES[activeStageIndex]?.key === 'setup'
+            ? formatCardIdHint(makeStageCardIds())
+            : undefined;
+        await send(session, text, refs, hint);
         const db = await getDb();
         const [rows, row] = await Promise.all([
           listMessages(db, session.id),
@@ -637,7 +644,7 @@ export function AiTabScreen() {
         toast.error(error instanceof Error ? error.message : '请稍后重试。');
       }
     },
-    [session, bookId, streaming, toast],
+    [session, bookId, streaming, toast, mode, activeStageIndex],
   );
 
   const handleSend = useCallback(async () => {

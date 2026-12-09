@@ -3,55 +3,68 @@
  */
 
 import {
-  STAGE1_DEF,
-  STAGE1_WORK_PROMPT,
+  STAGE1_SETUP_DEF,
+  STAGE1_SETUP_PROMPT,
   STAGE2_CHARACTER_DEF,
   STAGE2_CHARACTER_PROMPT,
-  STAGE5_OUTLINE_DEF,
-  STAGE5_OUTLINE_PROMPT,
+  STAGE4_OUTLINE_DEF,
+  STAGE4_OUTLINE_PROMPT,
 } from '../src/lib/stagePrompts';
 
-describe('stage ① (作品卡) prompt', () => {
-  it('only targets the 作品 category', () => {
-    expect(STAGE1_WORK_PROMPT).toContain('「作品」');
-    expect(STAGE1_WORK_PROMPT).not.toContain('「人物」');
-    expect(STAGE1_WORK_PROMPT).not.toContain('「世界观」');
-    expect(STAGE1_WORK_PROMPT).not.toContain('「组织」');
-    expect(STAGE1_WORK_PROMPT).not.toContain('「地点」');
-    expect(STAGE1_WORK_PROMPT).toContain('cards JSON');
+describe('stage ① (作品 + 核心人物) prompt', () => {
+  it('targets both the 作品 and 人物 categories', () => {
+    expect(STAGE1_SETUP_PROMPT).toContain('「作品」');
+    expect(STAGE1_SETUP_PROMPT).toContain('「人物」');
+    expect(STAGE1_SETUP_PROMPT).toContain('cards JSON');
   });
 
-  it('leaves routing and section guidance to the skeleton and output rules', () => {
-    // 骨架与 MODE_AUTO 已经覆盖这些约束，阶段 extra 不再重复。
-    expect(STAGE1_WORK_PROMPT).not.toContain('【核心方向】');
-    expect(STAGE1_WORK_PROMPT).not.toContain('【阶段边界】');
-    // 追问机制由运行时 MODE_AUTO 承担，阶段提示词不再重复。
-    expect(STAGE1_WORK_PROMPT).not.toContain('【提问】');
-    expect(STAGE1_WORK_PROMPT).not.toContain('一次只问一个最关键维度');
+  it('keeps the protagonist / core-cast counts', () => {
+    expect(STAGE1_SETUP_PROMPT).toContain('主角 1–2 张');
+    expect(STAGE1_SETUP_PROMPT).toContain('核心角色 1–3 张');
+    expect(STAGE1_SETUP_PROMPT).toContain('单主角还是双主角');
   });
 
-  it('injects the work guide', () => {
-    expect(STAGE1_WORK_PROMPT).toContain('【标题规范】');
-    expect(STAGE1_WORK_PROMPT).toContain('【主驱动判断】');
+  it('injects the shared generation rules exactly once', () => {
+    expect(STAGE1_SETUP_PROMPT.split('【通用生成原则】')).toHaveLength(2);
+  });
+
+  it('injects both generation guides', () => {
+    expect(STAGE1_SETUP_PROMPT).toContain('【标题规范】');
+    expect(STAGE1_SETUP_PROMPT).toContain('【主驱动判断】');
+    expect(STAGE1_SETUP_PROMPT).toContain('角色类型判断');
+    expect(STAGE1_SETUP_PROMPT).toContain('内容深度控制');
   });
 
   it('tells the model the work card title is the book title', () => {
-    expect(STAGE1_WORK_PROMPT).toContain('作品卡的 title 写这本书的正式书名');
-    expect(STAGE1_WORK_PROMPT).toContain('禁止写成「作品」「作品卡」「未命名」');
+    expect(STAGE1_SETUP_PROMPT).toContain('作品卡的 title 写这本书的正式书名');
+    expect(STAGE1_SETUP_PROMPT).toContain('禁止写成「作品」「作品卡」「未命名」');
+  });
+
+  it('passes pre-generated character ids and the ref format', () => {
+    expect(STAGE1_SETUP_PROMPT).toContain('【卡片ID】');
+    expect(STAGE1_SETUP_PROMPT).toContain('[[c:<卡片ID>|<姓名>]]');
+    expect(STAGE1_SETUP_PROMPT).toContain('不得改写或另造');
+  });
+
+  it('does not include the removed stage extras', () => {
+    expect(STAGE1_SETUP_PROMPT).not.toContain('【产出顺序】');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('【关系】');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('【阶段边界】');
   });
 
   it('includes the stage title and role', () => {
-    expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.title);
-    expect(STAGE1_WORK_PROMPT).toContain(STAGE1_DEF.role);
+    expect(STAGE1_SETUP_PROMPT).toContain(STAGE1_SETUP_DEF.title);
+    expect(STAGE1_SETUP_PROMPT).toContain(STAGE1_SETUP_DEF.role);
   });
 
   it('does not embed any body template headings', () => {
     // Templates come from the skeleton injection, never the stage prompt.
-    expect(STAGE1_WORK_PROMPT).not.toContain('## 一、基础标识');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('## 一、基础标识');
+    expect(STAGE1_SETUP_PROMPT).not.toContain('## 一、角色封面');
   });
 });
 
-describe('stage ② (核心人物) prompt', () => {
+describe('legacy stage ② (核心人物) prompt', () => {
   it('targets only the 人物 category with its title and role', () => {
     expect(STAGE2_CHARACTER_PROMPT).toContain('「人物」');
     expect(STAGE2_CHARACTER_PROMPT).not.toContain('「作品」一张');
@@ -78,20 +91,28 @@ describe('stage ② (核心人物) prompt', () => {
   it('does not embed the character body template', () => {
     expect(STAGE2_CHARACTER_PROMPT).not.toContain('## 一、角色封面');
   });
+
+  it('does not carry stage-① card-id rules', () => {
+    expect(STAGE2_CHARACTER_PROMPT).not.toContain('【卡片ID】');
+  });
 });
 
-describe('stage ⑤ (总纲) prompt', () => {
+describe('stage ④ (总纲) prompt', () => {
   it('targets the 总纲 category with its title and role', () => {
-    expect(STAGE5_OUTLINE_PROMPT).toContain('「总纲」');
-    expect(STAGE5_OUTLINE_PROMPT).toContain(STAGE5_OUTLINE_DEF.title);
-    expect(STAGE5_OUTLINE_PROMPT).toContain(STAGE5_OUTLINE_DEF.role);
+    expect(STAGE4_OUTLINE_PROMPT).toContain('「总纲」');
+    expect(STAGE4_OUTLINE_PROMPT).toContain(STAGE4_OUTLINE_DEF.title);
+    expect(STAGE4_OUTLINE_PROMPT).toContain(STAGE4_OUTLINE_DEF.role);
   });
 
   it('injects the outline_overall guide', () => {
-    expect(STAGE5_OUTLINE_PROMPT).toContain('【对齐作品卡】');
+    expect(STAGE4_OUTLINE_PROMPT).toContain('【对齐作品卡】');
   });
 
   it('does not embed the outline body template headings', () => {
-    expect(STAGE5_OUTLINE_PROMPT).not.toContain('## 一、核心坐标');
+    expect(STAGE4_OUTLINE_PROMPT).not.toContain('## 一、核心坐标');
+  });
+
+  it('does not carry stage-① card-id rules', () => {
+    expect(STAGE4_OUTLINE_PROMPT).not.toContain('【卡片ID】');
   });
 });

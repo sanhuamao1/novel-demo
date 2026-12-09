@@ -3,6 +3,7 @@
  */
 
 import {
+  canonicalReply,
   extractThinking,
   formatAnswer,
   isBrokenReply,
@@ -133,6 +134,32 @@ describe('parseReply', () => {
     });
   });
 
+  it('parses a bare cards array (model dropped the envelope)', () => {
+    const reply = parseReply(
+      JSON.stringify([
+        { categoryName: '作品', title: '作品甲', contentMd: '正文' },
+        { categoryName: '人物', title: '角色乙', contentMd: '正文' },
+      ]),
+    );
+    expect(reply.type).toBe('cards');
+    if (reply.type === 'cards') {
+      expect(reply.items.map(card => card.title)).toEqual(['作品甲', '角色乙']);
+    }
+  });
+
+  it('parses a fenced bare cards array', () => {
+    const reply = parseReply('```json\n[{"title":"甲","contentMd":"正文"}]\n```');
+    expect(reply.type).toBe('cards');
+    if (reply.type === 'cards') {
+      expect(reply.items[0].title).toBe('甲');
+    }
+  });
+
+  it('falls back to text for a non-card array', () => {
+    const raw = JSON.stringify([{ label: 'A' }, { label: 'B' }]);
+    expect(parseReply(raw)).toEqual({ type: 'text', content: raw });
+  });
+
   it('returns empty text for empty input', () => {
     expect(parseReply('')).toEqual({ type: 'text', content: '' });
     expect(parseReply('   ')).toEqual({ type: 'text', content: '' });
@@ -202,6 +229,10 @@ describe('extractThinking / parseReplyWithMeta', () => {
     expect(extractThinking(JSON.stringify({ type: 'text', content: 'hi' }))).toBe('');
     expect(extractThinking('普通一句话')).toBe('');
   });
+
+  it('does not treat the opening bracket of a cards array as reasoning', () => {
+    expect(extractThinking('[{"title":"甲","contentMd":"正文"}]')).toBe('');
+  });
 });
 
 describe('splitStreamingContent', () => {
@@ -227,6 +258,12 @@ describe('splitStreamingContent', () => {
     const split = splitStreamingContent('<think>推理一下</think>先说结论');
     expect(split.jsonStarted).toBe(false);
     expect(split.thinking).toBe('推理一下先说结论');
+  });
+
+  it('flags jsonStarted on a bare array opening without treating `[` as reasoning', () => {
+    const split = splitStreamingContent('[\n  {"categoryName":"作品","title":"甲"');
+    expect(split.jsonStarted).toBe(true);
+    expect(split.thinking).toBe('');
   });
 });
 
@@ -277,8 +314,35 @@ describe('isBrokenReply', () => {
     ).toBe(false);
   });
 
+  it('flags a truncated bare cards array', () => {
+    expect(isBrokenReply('[{"title":"甲","contentMd":"正文"')).toBe(true);
+  });
+
+  it('does not flag a complete bare cards array', () => {
+    expect(isBrokenReply(JSON.stringify([{ title: '甲', contentMd: '正文' }]))).toBe(false);
+  });
+
   it('does not flag plain text', () => {
     expect(isBrokenReply('你好，这是普通回答。')).toBe(false);
+  });
+});
+
+describe('canonicalReply', () => {
+  it('re-wraps a bare cards array into the cards envelope', () => {
+    const out = canonicalReply(JSON.stringify([{ title: '甲', contentMd: '正文' }]));
+    expect(JSON.parse(out)).toEqual({
+      type: 'cards',
+      items: [{ categoryName: '', title: '甲', contentMd: '正文' }],
+    });
+  });
+
+  it('leaves text and already-canonical replies unchanged', () => {
+    expect(canonicalReply('你好')).toBe('你好');
+    const envelope = JSON.stringify({
+      type: 'cards',
+      items: [{ categoryName: '', title: '甲', contentMd: '正文' }],
+    });
+    expect(canonicalReply(envelope)).toBe(envelope);
   });
 });
 

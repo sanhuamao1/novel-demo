@@ -40,5 +40,6 @@ export const CAPABILITY = {
 export const OUTPUT = {
   text: 'text',
   cards: 'cards',
+  cards_question: 'cards_question',
   auto: 'auto',
 } as const;

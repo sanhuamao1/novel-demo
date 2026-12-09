@@ -11,9 +11,9 @@ import { extractJsonObjects, stripFence, tryParseJson } from './looseJson';
 
 export type ParsedCard = {
   /**
-   * Existing card id the model wants to update. Only valid when it matches one
-   * of the session's associated cards; otherwise the card is treated as new.
-   * Absent = create a new card.
+   * Existing card id to update, or a pre-generated id for a new card (stage ①).
+   * An id that is not an existing card is written as a new card at adopt time.
+   * Absent = create a new card with a generated id.
    */
   id?: string;
   /** Category name as returned by the model (resolved to a real id at adopt time). */

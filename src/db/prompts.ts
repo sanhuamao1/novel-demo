@@ -94,6 +94,19 @@ export const POLISH_PROMPT =
 export const SUMMARY_PROMPT =
   '你是小说编辑，用 1–2 句话概括本章关键情节与人物状态，只输出摘要正文。';
 
+/**
+ * 跨卡片通用的生成约束。各卡片模块的 guide 入口（阶段装配 / 单卡生成）
+ * 共享这一段，只注入一次，避免每份 guide 重复同一批原则。
+ */
+export const CARD_GENERATION_RULES =
+  '【通用生成原则】\n' +
+  '- 不擅自添加用户未确定的设定。\n' +
+  '- 信息不足时标注待定，必要时询问最关键的缺失信息。\n' +
+  '- 不为填满字段而制造内容，不为追求丰富度扩大规模。\n' +
+  '- 不把未确定的推测写成既定事实。\n' +
+  '- 用户已确定的核心创意优先保留，不擅自推翻。\n' +
+  '- 不强制所有卡片备某类元素，按实际需要决定。';
+
 /** 卡片正文的通用输出约定（人物/地点/组织/物品/访谈共用，运行时按 role 注入）。 */
 export const CARD_OUTPUT_RULES =
   '【卡片格式】\n' +
@@ -105,12 +118,12 @@ export const CARD_OUTPUT_RULES =
   '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
   '- 无内容或无意义的字段整行删除。\n' +
   '【新建与更新】\n' +
-  '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
+  '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd；但用户消息【卡片ID分配】指定了卡片ID的卡片，必须带 "id":"<卡片ID>"（仍按新建处理，不是更新）。\n' +
   '- 更新已有卡片：item 必须带 id，id 取自「关联内容」标题里标注的「卡片ID」，且该卡片的分类必须与 item.categoryName 一致；contentMd 写更新后的【完整正文】，不是补丁或片段。\n' +
-  '- 只有关联内容里出现过、能确认 id 且分类一致的卡片才能更新；分类不一致或无法确定 id 时按新建处理（不带 id）。\n';
+  '- 只有关联内容里出现过、能确认 id 且分类一致的卡片才能更新；分类不一致或无法确定 id 时按新建处理（不带 id，除非【卡片ID分配】为该卡指定了 id）。\n';
 
 /**
- * 结构化回复的 JSON 形状（question / cards）+ 语法约束。三种输出模式共享。
+ * 结构化回复的 JSON 形状（question / cards）+ 语法约束。各输出模式共享。
  * 解析器契约，勿改结构。
  */
 export const REPLY_SCHEMA = [
@@ -119,7 +132,8 @@ export const REPLY_SCHEMA = [
   '  {"type":"question","topic":"<维度>","question":"<问题>","multiple":false,"allowCustom":true,"options":[{"label":"<选项>","desc":"<可选说明>","recommended":false}]}',
   '- cards（卡片集）形态：',
   '  {"type":"cards","items":[{"categoryName":"<分类名称>","title":"<标题>","contentMd":"<Markdown 正文>"}]}',
-  '  （更新已有卡：item 额外带 "id":"<卡片ID>"，见卡片格式规则）',
+  '  （更新已有卡：item 额外带 "id":"<卡片ID>"；按【卡片ID分配】新建时也带该 id）',
+  '- 顶层必须是单个对象，items 才是数组；禁止直接输出 [...] 数组。',
   '- 不要用 Markdown 代码围栏包裹 JSON，也不要在 JSON 前后添加解释或多余文字。',
   '- 需要输出 JSON 时直接输出 JSON 本身；禁止「信息已足够」「好的，我将生成」之类的旁白。',
   '- JSON 的结构符号（冒号、逗号、括号、引号）一律用英文半角；中文全角标点只能出现在字符串内容里。',
@@ -130,9 +144,17 @@ export const REPLY_SCHEMA = [
 export const MODE_TEXT =
   '本次只输出纯文本正文，不要输出 JSON（question / cards）。';
 
-/** 强制出卡模式（生成器 / 导向）：必须输出单个 cards JSON。 */
+/** 强制出卡模式（纯生成器）：必须输出单个 cards JSON。 */
 export const MODE_CARDS =
   '本次必须输出一个 cards JSON（type=cards），不要输出自然语言、question 或前后说明。';
+
+/** 生成 + 追问模式（导向阶段）：默认出卡，方向缺失时才允许追问一个关键点。 */
+export const MODE_CARDS_QUESTION = [
+  '本次是卡片生成任务，按以下规则选择输出形态：',
+  '- 方向明确时必须输出一个 cards JSON（{"type":"cards","items":[...]}），不要输出纯文本说明或前后旁白。',
+  '- 只有核心方向确实缺失、或与用户已给信息矛盾时，才用一个 question JSON 追问最关键的一点；方向明确则直接生成。',
+  '- 用户要求修订时，仍输出完整的 cards JSON。',
+].join('\n');
 
 /** 自动路由模式（默认对话 / 预设）：按需求在 text / question / cards 间选择。 */
 export const MODE_AUTO = [

@@ -43,9 +43,12 @@ export function estimateRequestTokens(
     }
     let text = message.content;
     if (message.role === 'user') {
-      const render = parseTurnContext(message.context_json ?? null).render;
-      if (render) {
-        text = `${text}\n\n${render}`;
+      const turn = parseTurnContext(message.context_json ?? null);
+      if (turn.render) {
+        text = `${text}\n\n${turn.render}`;
+      }
+      if (turn.hint) {
+        text = `${text}\n\n${turn.hint}`;
       }
     }
     used += estimateTokens(text) + 4;

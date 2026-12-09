@@ -172,11 +172,12 @@ type FrozenContext = {
   presetId: string | null;
   turnRefs: ContentRef[];   // 本轮 @ 的关联
   turnRender: string;       // 本轮关联内容 Markdown 快照
+  turnHint: string;         // 仅模型可见的本轮提示（如阶段①人物卡 id 池）
 };
 
 // 统一回复协议
 type CardItem = {
-  id?: string;              // 有合法 id = 更新已有卡
+  id?: string;              // 更新已有卡；阶段①预生成 id 的新卡也带 id
   categoryName: string;
   title: string;
   contentMd: string;
@@ -237,8 +238,8 @@ type TextReply = { type: 'text'; content: string };
 | `polish` | 润色 | text | 无（用选区） |
 | `summary` | 生成摘要 | text | `chapter:current` |
 | `card` | 卡片生成 | auto | 运行时按入口 / 分类构造 |
-| `map_work` | 导向·作品卡 | auto | `template:work` |
-| `map_character` | 导向·核心人物 | auto | `template:character` + `cards:work` |
+| `map_work` | 导向·作品与人物 | auto | `template:work` + `template:character` + `cards:work` |
+| `map_character` | 导向·核心人物 | auto | 旧导向②，已并入①；仅历史会话保留 |
 | `map_outline` | 总纲生成 | auto | `template:outline_overall` + `cards:work` + `cards:character` + `cards:world` |
 
 - `card` 为单一通用能力：分类页「AI 生成」携带 `categoryId` 与 mode（`create` / `edit`）。
