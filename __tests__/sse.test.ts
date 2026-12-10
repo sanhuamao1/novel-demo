@@ -3,6 +3,7 @@
  */
 
 import { streamChat, type ChatConfig, type ChatMessage } from '../src/lib/sse';
+import * as wireLog from '../src/ai/wireLog';
 
 const config: ChatConfig = {
   base_url: 'https://example.test/v1',
@@ -284,6 +285,35 @@ describe('streamChat SSE parsing', () => {
     const xhr = MockXHR.last!;
     xhr.emit(4, '');
     expect(error).toBeTruthy();
+  });
+
+  it('captures the exact request body + response when wired', () => {
+    wireLog.enable();
+    try {
+      wireLog.beginTurn('s1');
+      let content = '';
+      streamChat({
+        config,
+        messages,
+        wire: { sessionId: 's1' },
+        onDelta: () => {},
+        onDone: result => {
+          content = result.content;
+        },
+        onError: e => {
+          throw e;
+        },
+      });
+      const xhr = MockXHR.last!;
+      xhr.emit(4, frame('OK') + DONE_FRAME);
+      const [entry] = wireLog.getEntries('s1');
+      expect(entry.body).toContain('"messages"');
+      expect(entry.toolsEnabled).toBe(false);
+      expect(entry.response?.result?.content).toBe('OK');
+      expect(content).toBe('OK');
+    } finally {
+      wireLog.disable();
+    }
   });
 
   it('reports streamed tool-call name fragments early via onToolCallName', () => {

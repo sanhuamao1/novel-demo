@@ -36,6 +36,8 @@ export type AgentRunArgs = {
   history: ChatMessage[];
   /** Tool executor context (db + book scope). */
   toolContext: ToolContext;
+  /** Optional wire-capture scope (developer inspector); omitted = not logged. */
+  wire?: { sessionId: string };
   maxSteps?: number;
   /** Rough prompt budget; exceeding it forces a final, tool-less answer. */
   maxTokensBudget?: number;
@@ -194,6 +196,7 @@ function streamStep(
     onToolCallName?: (nameFragment: string) => void;
   },
   registerAbort: (abort: () => void) => void,
+  wire?: { sessionId: string },
 ): Promise<ChatResult> {
   return new Promise<ChatResult>((resolve, reject) => {
     let sawOutput = false;
@@ -201,6 +204,7 @@ function streamStep(
       config,
       messages,
       tools: tools ?? undefined,
+      wire,
       onDelta: delta => {
         sawOutput = true;
         handlers.onTextDelta?.(delta);
@@ -213,7 +217,7 @@ function streamStep(
       onDone: resolve,
       onError: error => {
         if (isConnectionError(error) && !sawOutput) {
-          chatOnce(config, messages, tools ? { tools } : undefined)
+          chatOnce(config, messages, tools ? { tools, wire } : { wire })
             .then(resolve)
             .catch(reject);
           return;
@@ -286,6 +290,7 @@ export function runAgent(args: AgentRunArgs): () => void {
             onToolCallName: args.onToolCallName,
           },
           registerAbort,
+          args.wire,
         );
         if (cancelled) {
           return;

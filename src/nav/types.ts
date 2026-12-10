@@ -78,4 +78,5 @@ export type SettingsStackParamList = {
   CapabilityEdit: { capabilityKey: string };
   AiConfigList: undefined;
   AiConfigEdit: { configId?: string };
+  AiWire: undefined;
 };

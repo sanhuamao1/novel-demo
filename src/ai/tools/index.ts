@@ -2,7 +2,6 @@ import type { DB } from '@op-engineering/op-sqlite';
 import type { ChatTool } from '../../lib/aiRequest';
 import { extractAttributes, readSections, sectionTitles } from '../../lib/cardAttributes';
 import { CONTEXT_MAX_CHARS } from '../../lib/contentRefs';
-import { ASK_QUESTION_RULE } from '../../db/prompts';
 import { escapeLike, queryAll, queryOne } from '../../db/sql';
 
 /**
@@ -36,7 +35,7 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'search_cards',
-    '按关键词/分类检索卡片，只返回精简索引（id、标题、分类、关键属性、正文字数），不含正文。默认按标题优先匹配，标题无命中才回退到正文，适合按名称定位某张卡（如改名）；需要按正文内容搜时传 in="body"，标题与正文都搜传 in="both"。先用它定位候选，再对命中的 id 调 read_card 读正文。参数都可省略。',
+    '按关键词/分类检索卡片，只返回精简索引。默认按标题优先匹配，标题无命中才回退到正文，适合按名称定位某张卡（如改名）；需要按正文内容搜时传 in="body"，标题与正文都搜传 in="both"。先用它定位候选，再对命中的 id 调 read_card 读正文。参数都可省略。',
     {
       type: 'object',
       properties: {
@@ -66,7 +65,7 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
     {
       type: 'object',
       properties: {
-        id: { type: 'string', description: '卡片 id（来自 search_cards / list_cards）' },
+        id: { type: 'string', description: '卡片 id（必须来自已返回的检索结果，比如来自 search_cards / list_cards）' },
         sections: {
           type: 'array',
           description: '要读取的小节标题（可模糊匹配）；省略=全文',
@@ -111,7 +110,7 @@ export function isTerminalTool(name: string): name is TerminalToolName {
 export const TERMINAL_TOOLS: ChatTool[] = [
   tool(
     'emit_cards',
-    '产出卡片时调用：把要新建或修改的卡片作为参数提交。出卡只能调用本工具，把卡片作为参数提交；不要输出任何 JSON 文本。\n' +
+    '产出卡片时调用：把要新建或修改的卡片作为参数提交。\n' +
       '【卡片格式】\n' +
       '- 一张卡片只对应一个实体。\n' +
       '- categoryName 用分类名称本身，title 只写名称本身。\n' +
@@ -119,7 +118,6 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '- 模板里每个字段的（括号提示）只是填写说明，不是正文：删除括号内容，写成「字段：值」。\n' +
       '- 单选字段只写选中的一项；多选字段用「、」连接，不罗列全部候选。\n' +
       '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
-      '- 卡片正文里涉及其他卡片时直接写其名称（纯文本），不要使用 [[c:…]] / [[t:…]] 之类的引用语法，也不要写「待分配」等占位。\n' +
       '- 无内容或无意义的字段整行删除。\n' +
       '【新建与更新】\n' +
       '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
@@ -148,7 +146,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'ask_question',
-    `需要用户从选项中做选择时调用：提出一个问题并给出候选选项。一次只问一个问题；若有多处待确认，只问最关键的一个，其余等用户回答后再问，不要把多个问题塞进同一张卡。\n\n${ASK_QUESTION_RULE}`,
+    `提出一个问题并给出候选选项，一次只问一个问题，不要把多个问题塞进同一张卡。`,
     {
       type: 'object',
       properties: {

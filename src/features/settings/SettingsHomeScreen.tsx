@@ -128,6 +128,20 @@ export function SettingsHomeScreen() {
     },
   ];
 
+  if (__DEV__) {
+    sections.push({
+      title: '开发',
+      items: [
+        {
+          key: 'aiWire',
+          label: '请求检查器',
+          icon: 'test',
+          onPress: () => navigation.navigate('AiWire'),
+        },
+      ],
+    });
+  }
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>

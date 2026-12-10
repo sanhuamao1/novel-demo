@@ -8,6 +8,8 @@ import {
   mergeContentRefs,
   parseContentRefs,
   refKey,
+  renderAdoptedIndex,
+  resolveAdoptedIndex,
   resolveContentRefs,
   serializeContentRefs,
 } from '../src/lib/contentRefs';
@@ -135,4 +137,48 @@ describe('resolveContentRefs', () => {
     expect(await resolveContentRefs(db, 'b2', [{ kind: 'card', id: 'c1' }])).toEqual([]);
   });
 });
+
+describe('adopted card index', () => {
+  it('renders nothing for an empty list', () => {
+    expect(renderAdoptedIndex([])).toBe('');
+  });
+
+  it('renders explicit category/title/id pointers (no body)', () => {
+    expect(
+      renderAdoptedIndex([
+        { category: '作品', title: '长夜', id: 'c1' },
+        { category: '人物', title: '贺临川', id: 'c2' },
+      ]),
+    ).toBe(
+      [
+        '[本会话已采纳卡片]',
+        '- category=作品 title=长夜 id=c1',
+        '- category=人物 title=贺临川 id=c2',
+      ].join('\n'),
+    );
+  });
+
+  it('resolves only card refs, de-duplicates by id, drops other books', async () => {
+    const db = makeDb((_sql, params) => {
+      const id = params[0];
+      if (id === 'c1') {
+        return [{ book_id: 'b1', title: '长夜', category_name: '作品' }];
+      }
+      if (id === 'c2') {
+        return [{ book_id: 'b2', title: '别书', category_name: '人物' }];
+      }
+      return [];
+    });
+    expect(
+      await resolveAdoptedIndex(db, 'b1', [
+        { kind: 'card', id: 'c1' },
+        { kind: 'card', id: 'c1' },
+        { kind: 'card', id: 'c2' },
+        { kind: 'template', id: 't1' },
+        { kind: 'card', id: 'missing' },
+      ]),
+    ).toEqual([{ category: '作品', title: '长夜', id: 'c1' }]);
+  });
+});
+
 

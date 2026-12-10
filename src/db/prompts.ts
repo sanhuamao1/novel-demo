@@ -134,9 +134,3 @@ export const POLISH_PROMPT =
 /** 章节摘要（全局场景，一次性）。 */
 export const SUMMARY_PROMPT =
   '你是小说编辑，用 1–2 句话概括本章关键情节与人物状态，只输出摘要正文。';
-
-/** 需要用户做选择时，走 ask_question 工具（而非正文 JSON）。 */
-export const ASK_QUESTION_RULE =
-  '【追问方式】\n' +
-  '- 需要用户从选项里做选择时，调用 ask_question 工具给出问题与候选；不要输出 question JSON 文本。\n' +
-  '- 只有核心方向确实缺失、或与用户已给信息矛盾时才追问最关键的一点。';

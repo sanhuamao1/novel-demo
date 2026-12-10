@@ -115,7 +115,7 @@ type ContentRef =
 // ai_sessions.config_json
 type SessionConfig = {
   attachments: ContentRef[]; // 会话创建时的默认关联
-  adoptedRefs?: ContentRef[]; // 会话中采纳/更新过的卡片，后续轮自动附加
+  adoptedRefs?: ContentRef[]; // 会话中采纳/更新过的卡片；后续轮以其 category/title/id 指针索引附加到 user 消息（不含正文）
   instruction: string;      // 补充指令（导向阶段在此注入阶段 instruction）
   model?: SceneModelJson;   // 预设级模型覆盖
 };

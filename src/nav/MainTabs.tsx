@@ -6,6 +6,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AiTabScreen } from '../features/ai/AiTabScreen';
+import { AiWireScreen } from '../features/debug/AiWireScreen';
 import { ChapterEditorScreen } from '../features/chapters/ChapterEditorScreen';
 import { ChapterListScreen } from '../features/chapters/ChapterListScreen';
 import { VersionDiffScreen } from '../features/chapters/VersionDiffScreen';
@@ -92,6 +93,7 @@ function SettingsStackScreen() {
       <SettingsStack.Screen name="CapabilityEdit" component={CapabilityEditScreen} />
       <SettingsStack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <SettingsStack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />
+      <SettingsStack.Screen name="AiWire" component={AiWireScreen} />
     </SettingsStack.Navigator>
   );
 }

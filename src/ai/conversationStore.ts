@@ -26,6 +26,8 @@ import { CAPABILITY } from '../lib/keys';
 import { getStageInstruction } from '../lib/stages';
 import {
   parseContentRefs,
+  renderAdoptedIndex,
+  resolveAdoptedIndex,
   resolveContentRefs,
   type ContentRef,
 } from '../lib/contentRefs';
@@ -52,6 +54,7 @@ import { buildWorkspaceSystem } from './workspaceContext';
 import { getThinking } from './thinkingStore';
 import { appendTrace } from '../db/repos/aiTraces';
 import { queryOne } from '../db/sql';
+import * as wireLog from './wireLog';
 
 export type LiveStep = {
   kind: 'tool';
@@ -454,8 +457,10 @@ async function sendLocked(
 
   // This turn's tags: explicit `@` refs only (or, for legacy callers on the
   // first turn, the session's initial associations). Adopted cards are NOT
-  // re-attached every turn — the agent reads them on demand via tools, keeping
-  // the persisted history and per-turn context free of injected card bodies.
+  // re-attached as bodies — instead a compact {category,title,id} index of the
+  // session's adopted cards is appended to this turn's user message (see
+  // below), so the model can target them by id while its bodies stay out of
+  // history and are read on demand via tools.
   const turnRefs = refs ?? (current.turn_count === 0 ? config.attachments : []);
   const turnBlocks = turnRefs.length
     ? await resolveContentRefs(db, current.book_id, turnRefs, {})
@@ -514,6 +519,24 @@ async function sendLocked(
       }
     }
     historyMessages.push({ role: message.role, content });
+  }
+
+  // Attach a compact index of the session's adopted cards to THIS turn's user
+  // message (the last user entry). Pointers only — bodies stay out of history
+  // and are read on demand via tools.
+  const adoptedIndex = await resolveAdoptedIndex(db, current.book_id, config.adoptedRefs ?? []);
+  const adoptedIndexText = renderAdoptedIndex(adoptedIndex);
+  if (adoptedIndexText) {
+    for (let i = historyMessages.length - 1; i >= 0; i -= 1) {
+      const entry = historyMessages[i];
+      if (entry.role === 'user') {
+        historyMessages[i] = {
+          ...entry,
+          content: `${entry.content ?? ''}\n\n${adoptedIndexText}`,
+        };
+        break;
+      }
+    }
   }
 
   const runtime: Runtime = {
@@ -576,6 +599,7 @@ async function sendLocked(
       return;
     }
     runtime.streaming = false;
+    wireLog.endTurn(current.id);
     if (runtime.flushTimer) {
       clearInterval(runtime.flushTimer);
       runtime.flushTimer = null;
@@ -661,12 +685,14 @@ async function sendLocked(
     // Live UI rules: transition text between retrieval steps is hidden (the
     // steps + final answer are what the user sees); a step's text survives only
     // when the step turns out to be the final answer (no tool call followed).
+    wireLog.beginTurn(current.id);
     const abortRun = runAgent({
       config: requestConfig,
       tools: AGENT_TOOLS,
       system,
       history: historyMessages,
       toolContext: { db, bookId: current.book_id },
+      wire: { sessionId: current.id },
       onStepStart: () => {
         runtime.live.text = '';
         runtime.live.phase = null;
@@ -727,6 +753,7 @@ async function sendLocked(
   }
 
   // No tools (e.g. a custom provider): plain single streaming request.
+  wireLog.beginTurn(current.id);
   const plainMessages: ChatMessage[] = [];
   if (system) {
     plainMessages.push({ role: 'system', content: system });
@@ -734,7 +761,7 @@ async function sendLocked(
   plainMessages.push(...historyMessages);
 
   const startFallback = () => {
-    chatOnce(requestConfig, plainMessages)
+    chatOnce(requestConfig, plainMessages, { wire: { sessionId: current.id } })
       .then(result => {
         if (!runtime.streaming) {
           return;
@@ -760,6 +787,7 @@ async function sendLocked(
     sseAbort = streamChat({
       config: requestConfig,
       messages: plainMessages,
+      wire: { sessionId: current.id },
       onDelta: delta => {
         runtime.buffer += delta;
         runtime.live.text = runtime.buffer;

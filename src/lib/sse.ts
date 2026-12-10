@@ -1,4 +1,5 @@
 import type { AiConfigRow } from '../db/types';
+import * as wireLog from '../ai/wireLog';
 import {
   bodyFor,
   endpointFor,
@@ -39,6 +40,8 @@ export type StreamChatArgs = {
   /** Native tools; when present the wire body carries `tools` + `tool_choice`. */
   tools?: ChatTool[];
   toolChoice?: ToolChoice;
+  /** Optional wire-capture scope (developer inspector); omitted = not logged. */
+  wire?: { sessionId: string };
   onDelta: (delta: string) => void;
   /** Streaming reasoning/thinking text (DeepSeek `reasoning_content` etc.). */
   onReasoning?: (delta: string) => void;
@@ -257,6 +260,7 @@ export function streamChat({
   messages,
   tools,
   toolChoice,
+  wire,
   onDelta,
   onReasoning,
   onToolCallName,
@@ -267,6 +271,8 @@ export function streamChat({
   let firstTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let xhr: XMLHttpRequest | null = null;
+  let requestId = -1;
+  const startedAt = Date.now();
 
   let processed = 0; // chars of responseText already pulled
   let pending = ''; // unconsumed text (may hold a partial event)
@@ -303,6 +309,15 @@ export function streamChat({
 
   const fail = (error: StreamError) => {
     if (finish()) {
+      if (requestId >= 0) {
+        wireLog.recordResponse(requestId, {
+          raw: xhr?.responseText ?? '',
+          status: error.xhrStatus ?? (xhr?.status || null),
+          ms: Date.now() - startedAt,
+          result: null,
+          error: error.message,
+        });
+      }
       onError(error);
     }
   };
@@ -463,6 +478,15 @@ export function streamChat({
     }
     const result = buildResult();
     if (finish()) {
+      if (requestId >= 0) {
+        wireLog.recordResponse(requestId, {
+          raw: xhr?.responseText ?? '',
+          status: xhr?.status ?? null,
+          ms: Date.now() - startedAt,
+          result,
+          error: null,
+        });
+      }
       onDone(result);
     }
   };
@@ -512,12 +536,35 @@ export function streamChat({
   xhr.ontimeout = () => fail(makeError('AI 响应超时', 'timeout'));
 
   try {
-    xhr.send(
-      bodyFor(config, messages, true, tools && tools.length > 0 ? { tools, toolChoice } : undefined),
+    const body = bodyFor(
+      config,
+      messages,
+      true,
+      tools && tools.length > 0 ? { tools, toolChoice } : undefined,
     );
+    if (wire) {
+      requestId = wireLog.recordRequest({
+        sessionId: wire.sessionId,
+        url: endpointFor(config),
+        headers: headersFor(config),
+        body,
+        toolsEnabled: !!(tools && tools.length > 0),
+      });
+    }
+    xhr.send(body);
   } catch (error) {
     const detail = error instanceof Error ? error.message : '无法建立连接';
-    throw makeError(`AI 请求失败：${detail}`, 'connection');
+    const failure = makeError(`AI 请求失败：${detail}`, 'connection');
+    if (requestId >= 0) {
+      wireLog.recordResponse(requestId, {
+        raw: '',
+        status: null,
+        ms: Date.now() - startedAt,
+        result: null,
+        error: failure.message,
+      });
+    }
+    throw failure;
   }
 
   firstTimer = setTimeout(() => fail(makeError('AI 响应超时', 'timeout')), FIRST_TOKEN_TIMEOUT);
@@ -531,29 +578,66 @@ export function streamChat({
 export async function chatOnce(
   config: RequestConfig,
   messages: ChatMessage[],
-  extras?: { tools?: ChatTool[]; toolChoice?: ToolChoice },
+  extras?: { tools?: ChatTool[]; toolChoice?: ToolChoice; wire?: { sessionId: string } },
 ): Promise<ChatResult> {
+  const startedAt = Date.now();
+  const body = bodyFor(config, messages, false, extras);
+  let requestId = -1;
+  if (extras?.wire) {
+    requestId = wireLog.recordRequest({
+      sessionId: extras.wire.sessionId,
+      url: endpointFor(config),
+      headers: headersFor(config),
+      body,
+      toolsEnabled: !!(extras.tools && extras.tools.length > 0),
+    });
+  }
+
+  const recordError = (error: Error, status: number | null, raw: string) => {
+    if (requestId >= 0) {
+      wireLog.recordResponse(requestId, {
+        raw,
+        status,
+        ms: Date.now() - startedAt,
+        result: null,
+        error: error.message,
+      });
+    }
+    return error;
+  };
+
   let response: Response;
   try {
     response = await fetch(endpointFor(config), {
       method: 'POST',
       headers: headersFor(config),
-      body: bodyFor(config, messages, false, extras),
+      body,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : '网络错误';
-    throw makeError(`AI 请求失败：${message}`, 'connection');
+    throw recordError(makeError(`AI 请求失败：${message}`, 'connection'), null, '');
+  }
+
+  let raw = '';
+  try {
+    raw = await response.text();
+  } catch {
+    raw = '';
   }
 
   if (!response.ok) {
-    throw makeError(`AI 请求失败（HTTP ${response.status}）`, 'connection', response.status);
+    throw recordError(
+      makeError(`AI 请求失败（HTTP ${response.status}）`, 'connection', response.status),
+      response.status,
+      raw,
+    );
   }
 
   let data: unknown;
   try {
-    data = await response.json();
+    data = JSON.parse(raw);
   } catch {
-    throw makeError('AI 返回格式异常', 'api');
+    throw recordError(makeError('AI 返回格式异常', 'api'), response.status, raw);
   }
   const choice = (data as {
     choices?: {
@@ -563,7 +647,7 @@ export async function chatOnce(
   })?.choices?.[0];
   const message = choice?.message;
   if (!message) {
-    throw makeError('AI 返回格式异常', 'api');
+    throw recordError(makeError('AI 返回格式异常', 'api'), response.status, raw);
   }
   const content = typeof message.content === 'string' ? message.content : '';
   const reasoningRaw = message.reasoning_content;
@@ -578,7 +662,16 @@ export async function chatOnce(
     }));
   const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : null;
   if (content === '' && toolCalls.length === 0) {
-    throw makeError('AI 返回格式异常', 'api');
+    throw recordError(makeError('AI 返回格式异常', 'api'), response.status, raw);
+  }
+  if (requestId >= 0) {
+    wireLog.recordResponse(requestId, {
+      raw,
+      status: response.status,
+      ms: Date.now() - startedAt,
+      result: { content, reasoning, toolCalls, finishReason },
+      error: null,
+    });
   }
   return { content, reasoning, toolCalls, finishReason };
 }

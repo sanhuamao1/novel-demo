@@ -188,6 +188,60 @@ export async function resolveContentRefs(
   return out;
 }
 
+/** A lightweight pointer to an adopted card (no body). */
+export type RefIndexEntry = { category: string; title: string; id: string };
+
+/**
+ * Resolve adopted card refs into a lightweight `{category,title,id}` index.
+ *
+ * Only `card` refs are resolved; missing / cross-book / non-card entries are
+ * skipped. Titles and categories are read fresh from the DB each turn so the
+ * index never drifts from the underlying card, and **no body** is ever
+ * included — this is a navigation list, not a content dump.
+ */
+export async function resolveAdoptedIndex(
+  db: DB,
+  bookId: string | null,
+  refs: ContentRef[],
+): Promise<RefIndexEntry[]> {
+  const out: RefIndexEntry[] = [];
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    if (ref.kind !== 'card' || seen.has(ref.id)) {
+      continue;
+    }
+    const row = await queryOne<{ title: string; category_name: string; book_id: string }>(
+      db,
+      `SELECT i.title AS title, i.book_id AS book_id, c.name AS category_name
+         FROM lore_items i
+         JOIN lore_categories c ON c.id = i.category_id
+        WHERE i.id = ?`,
+      [ref.id],
+    );
+    if (!row || (bookId && row.book_id !== bookId)) {
+      continue;
+    }
+    seen.add(ref.id);
+    out.push({ category: row.category_name, title: row.title, id: ref.id });
+  }
+  return out;
+}
+
+/**
+ * Render the adopted-card index as a compact text block (empty when none).
+ * Each line is an explicit `category=… title=… id=…` pointer so the model can
+ * target the card by id without re-reading its body.
+ */
+export function renderAdoptedIndex(entries: RefIndexEntry[]): string {
+  if (entries.length === 0) {
+    return '';
+  }
+  const lines = entries.map(
+    entry => `- category=${entry.category} title=${entry.title} id=${entry.id}`,
+  );
+  return ['[本会话已采纳卡片]', ...lines].join('\n');
+}
+
 /**
  * All content refs for a book, used when picking associations.
  */

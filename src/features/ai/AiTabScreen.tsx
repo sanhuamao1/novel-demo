@@ -930,45 +930,6 @@ export function AiTabScreen() {
         </Pressable>
       </View>
 
-      <View style={styles.stageBarWrap}>
-        <View style={styles.stageBarInner}>
-          <StageBar
-            items={[
-              { key: '__chat__', label: '对话', done: false, enabled: true },
-              ...(stageProgress?.stages ?? []).map(s => ({
-                key: s.key,
-                label: s.label,
-                done: s.done,
-                enabled: s.enabled,
-              })),
-            ]}
-            activeKey={mode === 'stage' && currentStage ? currentStage.key : '__chat__'}
-            onSelect={key => {
-              if (key === '__chat__') {
-                selectView(0).catch(error => console.log('[Moxia] switch view failed', error));
-                return;
-              }
-              const idx = STAGES.findIndex(s => s.key === key);
-              if (idx >= 0) {
-                selectView(idx + 1).catch(error =>
-                  console.log('[Moxia] switch stage failed', error),
-                );
-              }
-            }}
-          />
-        </View>
-        {stageReady && currentStage ? (
-          <Pressable
-            onPress={() => setConfirmReset(true)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="重置本环节"
-            style={styles.stageReset}>
-            <ResetIcon color={colors.textMuted} size={18} />
-          </Pressable>
-        ) : null}
-      </View>
-
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loading ? (
           <View style={styles.center}>
@@ -1003,6 +964,57 @@ export function AiTabScreen() {
             scrollEventThrottle={16}
           />
         )}
+
+        {!loading ? (
+          <View style={styles.viewSelector}>
+            <Pressable
+              onPress={() => {
+                selectView(0).catch(error =>
+                  console.log('[Moxia] switch view failed', error),
+                );
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="对话"
+              style={[styles.chatBox, activeView === 0 && styles.chatBoxActive]}>
+              <Text style={[styles.chatBoxText, activeView === 0 && styles.chatBoxTextActive]}>
+                对话
+              </Text>
+            </Pressable>
+            <View style={styles.stagesBox}>
+              <View style={styles.stageBarInner}>
+                <StageBar
+                  items={(stageProgress?.stages ?? [])
+                    .filter(stage => stage.enabled)
+                    .map(stage => ({
+                      key: stage.key,
+                      label: stage.label,
+                      done: stage.done,
+                      enabled: stage.enabled,
+                    }))}
+                  activeKey={mode === 'stage' && currentStage ? currentStage.key : ''}
+                  onSelect={key => {
+                    const idx = STAGES.findIndex(s => s.key === key);
+                    if (idx >= 0) {
+                      selectView(idx + 1).catch(error =>
+                        console.log('[Moxia] switch stage failed', error),
+                      );
+                    }
+                  }}
+                />
+              </View>
+              {stageReady && currentStage ? (
+                <Pressable
+                  onPress={() => setConfirmReset(true)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="重置本环节"
+                  style={styles.stageReset}>
+                  <ResetIcon color={colors.textMuted} size={18} />
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
 
         {mode === 'chat' || stageReady ? (
           <View style={styles.chips}>
@@ -1196,12 +1208,41 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 20,
   },
-  stageBarWrap: {
+  viewSelector: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.xs,
+  },
+  chatBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    backgroundColor: colors.surfaceAlt,
+  },
+  chatBoxActive: {
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
+  chatBoxText: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+  },
+  chatBoxTextActive: {
+    color: colors.accent,
+  },
+  stagesBox: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,

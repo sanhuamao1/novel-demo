@@ -99,7 +99,7 @@ src/
 - `lazy: false`、`freezeOnBlur: false`：切 Tab 不卸载、不重置。
 - 作品切换用 `key={bookId}` 重挂载整个 Tab 容器。
 - 底部 Tab 栏只在各栈一级页与 `ItemPreview` 显示；更深页面隐藏，并自行补 `insets.bottom`。
-- AI Tab 的 `tabBarHideOnKeyboard: false`；单一 AI 页，顶部 `StageBar` 在「对话」与企业阶段会话间切换。
+- AI Tab 的 `tabBarHideOnKeyboard: false`；单一 AI 页，模型选择器上方用「对话」盒 + `StageBar` 盒并排，在两个容器间互斥切换（仅显示已启用阶段）。
 
 ## 6. 章节编辑与快照
 
@@ -190,7 +190,7 @@ async function snapshotChapter(chapterId, trigger, note?) {
 - 采纳循环包在单事务中；`saveItemIn(tx, ...)` 写入，失败整体回滚。
 - 逐卡采纳同时用事务化 `updateMessageMeta` 写 `adoptedEntries` / `adoptedIndices`。
 - 起书页只记 meta；「创建作品」用 `collectAdoptedCards` 汇总后建书。
-- `adoptCards` 返回实际写入的卡片（`AdoptResult.items`）；`adoptCardFromDraft` 统一「写库 → 记 `adoptedRefs` → 标记已采纳」，列表与详情页共用。`sendLocked` 每轮把 `config.adoptedRefs` 与显式 `@` refs 合并为 `turnRefs`，采纳卡无需再次 `@` 即可被模型更新。
+- `adoptCards` 返回实际写入的卡片（`AdoptResult.items`）；`adoptCardFromDraft` 统一「写库 → 记 `adoptedRefs` → 标记已采纳」，列表与详情页共用。`sendLocked` 每轮把 `config.adoptedRefs` 解析为 `category/title/id` 指针索引（`resolveAdoptedIndex` / `renderAdoptedIndex`）追加到当轮 user 消息，只给指针不给正文——采纳卡无需再次 `@` 即可被模型按 id 更新，正文仍按需 `read_card` 读取。
 
 ## 9. AI 子系统
 

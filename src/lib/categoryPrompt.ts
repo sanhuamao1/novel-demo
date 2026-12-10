@@ -41,8 +41,7 @@ export function buildCardGenerationPrompt(input: CardGenerationInput): string {
     lines.push(`更新已有${target}前先用 read_card 读取它的当前正文，避免覆盖未知内容。`);
   }
   lines.push(
-    `用 emit_cards 提交，categoryName 填「${input.categoryName}」，正文里不要出现 ` +
-      '```guide 代码块。',
+    `用 emit_cards 提交，categoryName 填「${input.categoryName}」 ` 
   );
   return lines.join('\n');
 }
