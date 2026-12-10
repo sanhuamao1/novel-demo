@@ -61,7 +61,6 @@ export function buildCardInstruction(
     templateHint,
     CARD_GENERATION_RULES,
     guide,
-    '【产出方式】要出卡就调用 emit_cards 工具；仅当用户只是讨论、征求意见、解释设定，或需要做选择时才例外（需要选择时调用 ask_question）。',
   ]
     .filter(part => part && part.trim())
     .join('\n');

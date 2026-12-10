@@ -71,7 +71,6 @@ export function buildStagePrompt(def: StageDef): string {
     `你是网文创意助手，正在「导向」${def.title}：${def.role}`,
     `【产物】调用 emit_cards 工具产出以下卡片（卡片作为该工具的参数提交）：\n${productLines}`,
     '【正文】先用 read_template 读取下列各产物的骨架模板，模板 key 已在产物行标注（如 work、character），直接按该 key 读取；按其小节与顺序填写，不要凭记忆臆造小节；需要参考或更新已有卡片时用 read_card 读取当前正文。',
-    '【对话】用户可能点选灵感，也可能直接描述想法；未采纳前可继续对话，按反馈修订卡片；需要用户做选择时调用 ask_question。',
     CARD_GENERATION_RULES,
   ];
 

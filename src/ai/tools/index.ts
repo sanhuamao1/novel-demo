@@ -2,6 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import type { ChatTool } from '../../lib/aiRequest';
 import { extractAttributes, readSections, sectionTitles } from '../../lib/cardAttributes';
 import { CONTEXT_MAX_CHARS } from '../../lib/contentRefs';
+import { ASK_QUESTION_RULE } from '../../db/prompts';
 import { escapeLike, queryAll, queryOne } from '../../db/sql';
 
 /**
@@ -107,7 +108,19 @@ export function isTerminalTool(name: string): name is TerminalToolName {
 export const TERMINAL_TOOLS: ChatTool[] = [
   tool(
     'emit_cards',
-    '产出卡片时调用：把要新建或修改的卡片作为参数提交。这是唯一的出卡方式。新建卡片不带 id；更新已有卡必须带其真实 id（取自检索结果），且分类与 categoryName 一致。正文 contentMd 写完整正文，按该分类骨架模板的小节与顺序填写。',
+    '产出卡片时调用：把要新建或修改的卡片作为参数提交。出卡只能调用本工具，把卡片作为参数提交；不要输出任何 JSON 文本。\n' +
+      '【卡片格式】\n' +
+      '- 一张卡片只对应一个实体。\n' +
+      '- categoryName 用分类名称本身，title 只写名称本身。\n' +
+      '- 正文只含模板里的小节，顺序照模板，不增删、不合并小节。\n' +
+      '- 模板里每个字段的（括号提示）只是填写说明，不是正文：删除括号内容，写成「字段：值」。\n' +
+      '- 单选字段只写选中的一项；多选字段用「、」连接，不罗列全部候选。\n' +
+      '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
+      '- 无内容或无意义的字段整行删除。\n' +
+      '【新建与更新】\n' +
+      '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
+      '- 更新已有卡片：item 必须带 id；contentMd 写更新后的【完整正文】。\n' +
+      '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准；无法确认 id 时按新建处理（不带 id）。',
     {
       type: 'object',
       properties: {
@@ -131,7 +144,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'ask_question',
-    '需要用户从选项中做选择时调用：提出一个问题并给出候选选项。',
+    `需要用户从选项中做选择时调用：提出一个问题并给出候选选项。一次只问一个问题；若有多处待确认，只问最关键的一个，其余等用户回答后再问，不要把多个问题塞进同一张卡。\n\n${ASK_QUESTION_RULE}`,
     {
       type: 'object',
       properties: {

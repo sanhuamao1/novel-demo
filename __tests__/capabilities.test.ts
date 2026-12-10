@@ -9,13 +9,16 @@ import {
   listChatPickerCapabilities,
   listMenuCapabilities,
 } from '../src/lib/capabilities';
-import { CARD_OUTPUT_RULES } from '../src/db/prompts';
+import { TERMINAL_TOOLS } from '../src/ai/tools';
 
 describe('card output rules', () => {
+  const emitCards = TERMINAL_TOOLS.find(item => item.function.name === 'emit_cards');
+  const description = emitCards?.function.description ?? '';
+
   it('tells the model to write names as plain text, not [[c:…]] placeholders', () => {
-    expect(CARD_OUTPUT_RULES).toContain('直接写其名称');
-    expect(CARD_OUTPUT_RULES).toContain('待分配');
-    expect(CARD_OUTPUT_RULES).not.toContain('【卡片ID分配】');
+    expect(description).toContain('直接写其名称');
+    expect(description).toContain('待分配');
+    expect(description).not.toContain('【卡片ID分配】');
   });
 });
 

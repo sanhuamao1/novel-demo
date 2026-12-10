@@ -40,7 +40,6 @@ import {
   type SessionConfig,
 } from '../lib/sessionConfig';
 import { parseSceneModel, type SceneModelJson } from '../lib/sceneModel';
-import { ASK_QUESTION_RULE, CARD_OUTPUT_RULES } from '../db/prompts';
 import {
   chatOnce,
   isConnectionError,
@@ -448,14 +447,10 @@ async function sendLocked(
       bookTitle: bookRow?.title ?? null,
       toolsEnabled: supportsTools,
     });
-    // Output rules for card/question production follow the agent's tools.
-    const outputRules =
-      supportsTools && capability.kind === 'agent'
-        ? `${CARD_OUTPUT_RULES}\n\n${ASK_QUESTION_RULE}`
-        : '';
+    // Output rules for card/question production live in the terminal tools'
+    // descriptions (emit_cards / ask_question); no separate injection needed.
     system = [
       legacySystem,
-      outputRules || null,
       workspace,
     ]
       .filter((part): part is string => !!part && !!part.trim())
