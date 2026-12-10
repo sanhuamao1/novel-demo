@@ -1,67 +1,68 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { StageStatus } from '../lib/stages';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
+export type StageBarItem = {
+  key: string;
+  label: string;
+  done: boolean;
+  enabled: boolean;
+};
+
 type Props = {
-  stages: StageStatus[];
-  /** First unfinished stage; `stages.length` when all are done. */
-  currentIndex: number;
-  /** The stage actually being viewed (highlighted); defaults to `currentIndex`. */
-  activeIndex?: number;
-  /** Tapping a wired stage switches to it. */
-  onSelect?: (index: number) => void;
+  items: StageBarItem[];
+  /** The currently selected item's key (highlighted). */
+  activeKey: string;
+  /** Tapping an enabled item selects it. */
+  onSelect?: (key: string) => void;
 };
 
 /**
- * 「导向」五段进度条。每段显示序号或 ✓，当前段高亮；未接通的环节置灰。
- * 接通且已完成/已解锁的段落可点击切换。
+ * A horizontal view selector for the AI tab: 对话 + the 导向 stages. Done stages
+ * show ✓; disabled (not-yet-wired) stages are greyed and not tappable.
  */
-export function StageBar({ stages, currentIndex, activeIndex, onSelect }: Props) {
-  const active = activeIndex ?? currentIndex;
+export function StageBar({ items, activeKey, onSelect }: Props) {
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.bar}>
-      {stages.map((stage, index) => {
-        const done = stage.done;
-        const isActive = index === active;
-        const locked = !stage.enabled;
+      {items.map((item, index) => {
+        const isActive = item.key === activeKey;
+        const locked = !item.enabled;
         const pressable = !!onSelect && !locked;
         return (
-          <View key={stage.key} style={styles.segment}>
+          <View key={item.key} style={styles.segment}>
             <Pressable
               disabled={!pressable}
-              onPress={() => onSelect?.(index)}
+              onPress={() => onSelect?.(item.key)}
               style={[
                 styles.chip,
-                done && styles.chipDone,
+                item.done && styles.chipDone,
                 isActive && styles.chipActive,
-                isActive && !done && styles.chipCurrent,
                 locked && styles.chipLocked,
               ]}>
               <Text
                 style={[
                   styles.num,
-                  done && styles.numDone,
+                  item.done && styles.numDone,
                   isActive && styles.numActive,
                   locked && styles.numLocked,
                 ]}>
-                {done ? '✓' : index + 1}
+                {item.done ? '✓' : index + 1}
               </Text>
               <Text
                 style={[
                   styles.label,
-                  done && styles.labelDone,
+                  item.done && styles.labelDone,
                   isActive && styles.labelActive,
                   locked && styles.labelLocked,
                 ]}
                 numberOfLines={1}>
-                {stage.label}
+                {item.label}
               </Text>
             </Pressable>
-            {index < stages.length - 1 ? (
-              <View style={[styles.link, done && styles.linkDone]} />
+            {index < items.length - 1 ? (
+              <View style={[styles.link, item.done && styles.linkDone]} />
             ) : null}
           </View>
         );

@@ -478,6 +478,13 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
     `);
     await stripThinkingFields(db);
   },
+  // v22: 导向 stages become plain tagged sessions instead of a "capability".
+  // `stage_key` marks a stage conversation (`'setup'|'world'|…`); NULL = a normal
+  // chat. Stage sessions carry their own instruction and are hidden from the
+  // regular conversation list. `capability_key` stays but is always 'chat'.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE ai_sessions ADD COLUMN stage_key TEXT');
+  },
 ];
 
 /** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */

@@ -41,12 +41,11 @@ import {
   type LiveStreamState,
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
-import { setMode } from '../../ai/aiTabModeStore';
 import { chooseModel } from '../../lib/sceneModel';
 import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/question';
 import type { ParsedCard } from '../../lib/cards';
-import { CAPABILITY } from '../../lib/keys';
 import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
+import { setAiTabStage } from '../../db/repos/settings';
 import type { RootStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -131,7 +130,7 @@ export function BookIdeaScreen() {
       target = await getSession(db, resolvedSessionIdRef.current);
     }
     if (!target) {
-      target = await openSession(null, { capabilityKey: CAPABILITY.map_work });
+      target = await openSession(null, { stageKey: 'setup' });
     }
     resolvedSessionIdRef.current = target.id;
     const [rows, cards, traceRows] = await Promise.all([
@@ -416,7 +415,7 @@ export function BookIdeaScreen() {
       }
       setCreating(true);
       const bookId = await createWorkFromAdopted(db, cards, session.id);
-      await setMode('stage');
+      await setAiTabStage(db, 'setup');
       await selectBook(bookId);
       navigation.reset({ index: 0, routes: [{ name: 'Main', params: { tab: 'Ai' } }] });
     } catch (error) {

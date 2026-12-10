@@ -3,7 +3,7 @@
  */
 
 import type { DB } from '@op-engineering/op-sqlite';
-import { findLatestByCapability, setBookId } from '../src/db/repos/aiSessions';
+import { findLatestByStage, setBookId } from '../src/db/repos/aiSessions';
 
 type FakeRow = Record<string, unknown>;
 type Handler = (sql: string, params: unknown[]) => FakeRow[];
@@ -19,20 +19,27 @@ function makeDb(handler: Handler): { db: DB; calls: { sql: string; params: unkno
   return { db, calls };
 }
 
-describe('findLatestByCapability', () => {
-  it('scopes by book + capability and orders by recency', async () => {
+describe('findLatestByStage', () => {
+  it('scopes by book + stage_key and orders by recency', async () => {
     const { db, calls } = makeDb(() => [
-      { id: 's1', book_id: 'b1', capability_key: 'map_outline', turn_count: 1 },
+      { id: 's1', book_id: 'b1', stage_key: 'setup', turn_count: 1 },
     ]);
-    const row = await findLatestByCapability(db, 'b1', 'map_outline');
+    const row = await findLatestByStage(db, 'b1', 'setup');
     expect(row?.id).toBe('s1');
-    expect(calls[0].sql).toContain('capability_key = ?');
-    expect(calls[0].params).toEqual(['b1', 'map_outline']);
+    expect(calls[0].sql).toContain('stage_key = ?');
+    expect(calls[0].params).toEqual(['b1', 'setup']);
   });
 
   it('returns null when there is no matching session', async () => {
     const { db } = makeDb(() => []);
-    expect(await findLatestByCapability(db, 'b1', 'map_outline')).toBeNull();
+    expect(await findLatestByStage(db, 'b1', 'setup')).toBeNull();
+  });
+
+  it('supports the global scope (bookId null)', async () => {
+    const { db, calls } = makeDb(() => []);
+    await findLatestByStage(db, null, 'setup');
+    expect(calls[0].sql).toContain('book_id IS NULL');
+    expect(calls[0].params).toEqual(['setup']);
   });
 });
 

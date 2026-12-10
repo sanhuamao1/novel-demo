@@ -8,8 +8,9 @@
  * 仅骨架正文改动时，才需要 bump `PRESET_VERSION` 触发重播种。
  *
  * 卡片骨架统一放在 `src/db/skeletons/*.md`：每份 `.md` = 正文模板 + 末尾
- * ```` ```guide ```` 围栏内的生成指引。`SKELETON_PROMPTS` 与 `getCardModule`
- * 都由 `CARD_MODULES` 派生——新增卡片只加一份 md + 一行 `cardModule`。
+ * ```` ```guide ```` 围栏内的生成指引。`SKELETON_PROMPTS` 把正文与 guide 一起
+ * 入库到 `md_templates`，`read_template` 读回即可拿到生成指引；`getCardModule`
+ * 仍按 key 取用两半（供代码侧参考）。新增卡片只加一份 md + 一行 `cardModule`。
  * 单段长提示词（如「一句话故事」种子）放在 `src/db/prompts/*.md`。
  */
 
@@ -91,11 +92,22 @@ export const CARD_MODULES: CardModule[] = [
   cardModule(CATEGORY.narrative_theme, '主题线', narrativeThemeMd),
 ];
 
-/** 15 份骨架模板正文（`kind='skeleton'`），由 `CARD_MODULES` 派生。 */
+/** Reassemble a module's full text (body template + ```guide block when present). */
+function moduleContent(module: CardModule): string {
+  return module.guide
+    ? `${module.template}\n\n\`\`\`guide\n${module.guide}\n\`\`\``
+    : module.template;
+}
+
+/**
+ * 15 份骨架模板（`kind='skeleton'`），由 `CARD_MODULES` 派生。正文模板连同
+ * 末尾 ```` ```guide ```` 生成指引一起入库——`read_template` 读回即可拿到生成
+ * 指引，模型再据其撰写；`emit_cards` / `cards.ts` 会在正文侧剥掉 guide。
+ */
 export const SKELETON_PROMPTS: SkeletonPrompt[] = CARD_MODULES.map(module => ({
   key: module.key,
   name: module.name,
-  content: module.template,
+  content: moduleContent(module),
 }));
 
 const MODULE_BY_KEY = new Map(CARD_MODULES.map(module => [module.key, module]));
@@ -122,19 +134,6 @@ export const POLISH_PROMPT =
 /** 章节摘要（全局场景，一次性）。 */
 export const SUMMARY_PROMPT =
   '你是小说编辑，用 1–2 句话概括本章关键情节与人物状态，只输出摘要正文。';
-
-/**
- * 跨卡片通用的生成约束。各卡片模块的 guide 入口（阶段装配 / 单卡生成）
- * 共享这一段，只注入一次，避免每份 guide 重复同一批原则。
- */
-export const CARD_GENERATION_RULES =
-  '【通用生成原则】\n' +
-  '- 不擅自添加用户未确定的设定。\n' +
-  '- 信息不足时标注待定，必要时询问最关键的缺失信息。\n' +
-  '- 不为填满字段而制造内容，不为追求丰富度扩大规模。\n' +
-  '- 不把未确定的推测写成既定事实。\n' +
-  '- 用户已确定的核心创意优先保留，不擅自推翻。\n' +
-  '- 不强制所有卡片备某类元素，按实际需要决定。';
 
 /** 需要用户做选择时，走 ask_question 工具（而非正文 JSON）。 */
 export const ASK_QUESTION_RULE =

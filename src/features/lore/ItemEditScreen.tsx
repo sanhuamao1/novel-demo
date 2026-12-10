@@ -29,6 +29,7 @@ import {
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import type { Sel } from '../../lib/refs';
 import { uniqueRefs } from '../../lib/refs';
+import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import { useAutosave } from '../../hooks/useAutosave';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import type { ItemEditParams, TabParamList } from '../../nav/types';
@@ -238,21 +239,19 @@ export function ItemEditScreen() {
     });
   }, [autosave.cancel, autosave.flush, navigation]);
 
-  /** Jump to the AI Tab. Single-document self is handled in buildSetup, so only
-   * card-list edits pass their itemId (as the current @ association). */
+  /** Jump to the AI Tab with a category generation prompt pre-filled. */
   const handleOpenAi = useCallback(() => {
     autosave.cancel();
     autosave.flush().finally(() => {
       const cat = categoryRef.current;
-      if (!cat?.id || !cat.card_template_id) {
+      if (!cat?.id) {
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
           ?.navigate('Ai', {});
         return;
       }
-      const target = {
-        categoryId: cat.id,
-        mode: 'edit' as const,
+      const target: NonNullable<TabParamList['Ai']> = {
+        prefill: buildCategoryGeneratePrefill(cat, 'edit'),
         ...(cat.view === 'document' ? {} : { itemId: itemRef.current?.id }),
       };
       navigation

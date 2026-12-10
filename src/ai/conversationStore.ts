@@ -8,7 +8,7 @@ import {
 import {
   createSession,
   findEmpty,
-  findLatestByCapability,
+  findLatestByStage,
   getSession,
   hasMessages,
   setSetup,
@@ -18,17 +18,12 @@ import {
   touch,
 } from '../db/repos/aiSessions';
 import { getPreset } from '../db/repos/presets';
-import { getCategory } from '../db/repos/categories';
 import { getCapabilityOverride } from '../db/repos/capabilityOverrides';
 import type { AiMessageStatus, AiSessionRow, PresetRow } from '../db/types';
 import { getDb } from '../db/db';
-import {
-  applyCapabilityOverride,
-  buildCardInstruction,
-  getCapability,
-  type Capability,
-} from '../lib/capabilities';
+import { applyCapabilityOverride, getCapability, type Capability } from '../lib/capabilities';
 import { CAPABILITY } from '../lib/keys';
+import { getStageInstruction } from '../lib/stages';
 import {
   parseContentRefs,
   resolveContentRefs,
@@ -137,14 +132,14 @@ function mergeModelOverride(
   return { ...(base ?? {}), ...(over ?? {}) };
 }
 
-/** Fresh live state; card generation starts expecting cards, everything else text. */
-function initialLive(capabilityKey: string): LiveStreamState {
+/** Fresh live state; every turn streams text + steps. */
+function initialLive(): LiveStreamState {
   return {
     phase: null,
     reasoning: '',
     text: '',
     steps: [],
-    pendingKind: capabilityKey === CAPABILITY.card ? 'cards' : 'text',
+    pendingKind: 'text',
   };
 }
 
@@ -189,19 +184,21 @@ function looksLikeToolMarkup(text: string): boolean {
 
 type SessionSetup = {
   capabilityKey: string;
+  stageKey: string | null;
   presetId: string | null;
   configJson: string;
-  categoryId: string | null;
 };
 
-/** Build the initial capability/attachments/config for a session. */
-async function buildSetup(
-  db: DB,
-  capabilityKey: string,
-  preset: PresetRow | null,
-  categoryId?: string,
-): Promise<SessionSetup> {
-  if (preset) {
+type BuildSetupInput = {
+  capabilityKey?: string;
+  stageKey?: string | null;
+  preset?: PresetRow | null;
+};
+
+/** Build the initial capability/stage/config for a session. */
+async function buildSetup(_db: DB, input: BuildSetupInput): Promise<SessionSetup> {
+  if (input.preset) {
+    const preset = input.preset;
     const config: SessionConfig = {
       attachments: parseContentRefs(preset.attachments_json),
       instruction: preset.instruction,
@@ -212,31 +209,29 @@ async function buildSetup(
     }
     return {
       capabilityKey: preset.capability_key,
+      stageKey: null,
       presetId: preset.id,
       configJson: serializeSessionConfig(config),
-      categoryId: null,
     };
   }
 
-  // Generic card generation: the instruction names the target category; the
-  // skeleton body / existing card are read on demand via tools, so no default
-  // associations are attached (users may still @-tag content manually).
-  if (capabilityKey === CAPABILITY.card && categoryId) {
-    const category = await getCategory(db, categoryId);
-    if (category) {
-      const isDocument = category.view === 'document';
-      const instruction = buildCardInstruction(category.name, category.key, isDocument);
-      const config: SessionConfig = { attachments: [], instruction, categoryId };
-      return {
-        capabilityKey: CAPABILITY.card,
-        presetId: null,
-        configJson: serializeSessionConfig(config),
-        categoryId,
-      };
-    }
+  // Stage session: plain chat behaviour + the stage's instruction.
+  const stageKey = input.stageKey ?? null;
+  if (stageKey) {
+    const config: SessionConfig = {
+      attachments: [],
+      instruction: getStageInstruction(stageKey),
+    };
+    return {
+      capabilityKey: CAPABILITY.chat,
+      stageKey,
+      presetId: null,
+      configJson: serializeSessionConfig(config),
+    };
   }
 
-  const capability = getCapability(capabilityKey) ?? getCapability('chat');
+  // Default chat (or another built-in capability).
+  const capability = getCapability(input.capabilityKey ?? CAPABILITY.chat) ?? getCapability('chat');
   if (!capability) {
     throw new Error('未知能力');
   }
@@ -249,27 +244,23 @@ async function buildSetup(
   }
   return {
     capabilityKey: capability.key,
+    stageKey: null,
     presetId: null,
     configJson: serializeSessionConfig(config),
-    categoryId: null,
   };
 }
 
-/** Card-generation entry semantics: 添加 (create) vs 更新 (edit). */
-export type CardGenMode = 'create' | 'edit';
-
 export type OpenSessionOptions = {
   capabilityKey?: string;
+  /** Open/reuse a 导向 stage session with this tag. */
+  stageKey?: string;
   presetId?: string | null;
-  categoryId?: string;
-  mode?: CardGenMode;
 };
 
 /**
- * Open a session bound to a capability/preset/category, reusing the book's empty
- * session when possible. Reuse only happens when the binding (capability, preset
- * and — for card generation — category) matches; otherwise a new session is
- * created (different category ⇒ different session).
+ * Open a session bound to a capability/preset/stage, reusing an empty regular
+ * chat when possible. Stage sessions reuse their `stage_key`'s latest
+ * conversation instead.
  */
 export async function openSession(
   bookId: string | null,
@@ -278,74 +269,70 @@ export async function openSession(
   const db = await getDb();
   const desiredPresetId = options.presetId ?? null;
   const preset = desiredPresetId ? await getPreset(db, desiredPresetId) : null;
-  const capabilityKey = preset
-    ? preset.capability_key
-    : options.capabilityKey ?? CAPABILITY.chat;
+  const setup = await buildSetup(db, {
+    capabilityKey: preset ? preset.capability_key : options.capabilityKey,
+    stageKey: preset ? null : options.stageKey,
+    preset,
+  });
 
-  const setup = await buildSetup(db, capabilityKey, preset, options.categoryId);
+  // Stage sessions are singletons per (book, stage_key).
+  if (setup.stageKey) {
+    const existing = await findLatestByStage(db, bookId, setup.stageKey);
+    if (existing) {
+      return existing;
+    }
+    return createSession(db, sessionInput(bookId, setup));
+  }
 
   const empty = await findEmpty(db, bookId);
   if (empty && !(await hasMessages(db, empty.id))) {
-    const emptyCategoryId = parseSessionConfig(empty.config_json).categoryId ?? null;
     const same =
       empty.capability_key === setup.capabilityKey &&
-      (empty.preset_id ?? null) === setup.presetId &&
-      emptyCategoryId === setup.categoryId;
+      (empty.preset_id ?? null) === setup.presetId;
     if (same) {
       return empty;
-    }
-    // Different binding: a card session (or a mismatched category) starts fresh
-    // instead of mutating another category's empty conversation in place.
-    if (setup.categoryId !== null || emptyCategoryId !== null) {
-      return createSession(db, {
-        bookId,
-        capabilityKey: setup.capabilityKey,
-        presetId: setup.presetId,
-        configJson: setup.configJson,
-      });
     }
     await setSetup(db, empty.id, setup);
     return {
       ...empty,
       capability_key: setup.capabilityKey,
+      stage_key: setup.stageKey,
       preset_id: setup.presetId,
       config_json: setup.configJson,
     };
   }
 
-  return createSession(db, {
+  return createSession(db, sessionInput(bookId, setup));
+}
+
+function sessionInput(bookId: string | null, setup: SessionSetup) {
+  return {
     bookId,
     capabilityKey: setup.capabilityKey,
+    stageKey: setup.stageKey,
     presetId: setup.presetId,
     configJson: setup.configJson,
-  });
+  };
 }
 
 /**
- * Open a 导向 stage's session: reuse that capability's most recent session in
- * the book, or create a fresh one when none exists (or `forceNew` is set). This
- * keeps each stage bound to its own capability conversation, instead of every
- * stage racing over the book's single empty session.
+ * Open a 导向 stage's session: reuse the stage's most recent conversation in the
+ * book, or create a fresh one when none exists (or `forceNew` is set).
  */
 export async function openStageSession(
   db: DB,
   bookId: string,
-  capabilityKey: string,
+  stageKey: string,
   options: { forceNew?: boolean } = {},
 ): Promise<AiSessionRow> {
   if (!options.forceNew) {
-    const existing = await findLatestByCapability(db, bookId, capabilityKey);
+    const existing = await findLatestByStage(db, bookId, stageKey);
     if (existing) {
       return existing;
     }
   }
-  const setup = await buildSetup(db, capabilityKey, null);
-  return createSession(db, {
-    bookId,
-    capabilityKey: setup.capabilityKey,
-    presetId: setup.presetId,
-    configJson: setup.configJson,
-  });
+  const setup = await buildSetup(db, { stageKey });
+  return createSession(db, sessionInput(bookId, setup));
 }
 
 /**
@@ -358,12 +345,16 @@ export async function setSessionPreset(
   options: OpenSessionOptions,
 ): Promise<AiSessionRow> {
   const preset = options.presetId ? await getPreset(db, options.presetId) : null;
-  const capabilityKey = preset ? preset.capability_key : options.capabilityKey ?? 'chat';
-  const setup = await buildSetup(db, capabilityKey, preset);
+  const setup = await buildSetup(db, {
+    capabilityKey: preset ? preset.capability_key : options.capabilityKey,
+    stageKey: preset ? null : options.stageKey,
+    preset,
+  });
   await setSetup(db, session.id, setup);
   return {
     ...session,
     capability_key: setup.capabilityKey,
+    stage_key: setup.stageKey,
     preset_id: setup.presetId,
     config_json: setup.configJson,
   };
@@ -535,7 +526,7 @@ async function sendLocked(
     flushTimer: null,
     turnCount: current.turn_count,
     result: null,
-    live: initialLive(current.capability_key),
+    live: initialLive(),
     lastLiveSig: '',
   };
   runtimes.set(current.id, runtime);

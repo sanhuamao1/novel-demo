@@ -65,6 +65,7 @@ import {
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
+import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import type { RelDir, Relation, RelationConfig } from '../../lib/relations';
 import {
   addRelationText,
@@ -128,7 +129,7 @@ export function CategoryListScreen() {
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorTarget, setGeneratorTarget] = useState<{
-    categoryId: string;
+    prefill: string;
   } | null>(null);
   const [view, setView] = useState<ViewMode>('cards');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -298,7 +299,7 @@ export function CategoryListScreen() {
     setCategory(cat);
     setRelationText(cat?.relations_text ?? '');
     setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
-    setGeneratorTarget(cat && cat.card_template_id ? { categoryId: cat.id } : null);
+    setGeneratorTarget(cat ? { prefill: buildCategoryGeneratePrefill(cat) } : null);
     if (cat && resolvedId) {
       setItems(await listByCategory(db, resolvedId));
     } else {
@@ -607,7 +608,7 @@ export function CategoryListScreen() {
     },
     {
       key: 'ai',
-      label: generatorTarget ? 'AI 生成' : 'AI 生成（未绑定模板）',
+      label: 'AI 生成',
       disabled: !generatorTarget,
       onPress: () => {
         if (!generatorTarget) {
@@ -615,7 +616,7 @@ export function CategoryListScreen() {
         }
         navigation
           .getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', { ...generatorTarget, mode: 'create' });
+          ?.navigate('Ai', { prefill: generatorTarget.prefill });
       },
     },
   ];

@@ -12,6 +12,8 @@ export type CreateSessionInput = {
   /** `null` = global scope (book-idea sessions, not tied to a book). */
   bookId: string | null;
   capabilityKey?: string;
+  /** 导向 stage tag; null = a normal chat session. */
+  stageKey?: string | null;
   presetId?: string | null;
   configJson?: string;
   title?: string;
@@ -37,7 +39,7 @@ export async function findEmpty(
   return queryOne<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE ${scope.sql} AND turn_count = 0${excludeSql}
+      WHERE ${scope.sql} AND stage_key IS NULL AND turn_count = 0${excludeSql}
       ORDER BY created_at DESC, id DESC
       LIMIT 1`,
     [...scope.params, ...excludeCapabilityKeys],
@@ -52,21 +54,23 @@ export async function createSession(
   const ts = now();
   const title = input.title?.trim() || '未命名会话';
   const capabilityKey = input.capabilityKey ?? 'chat';
+  const stageKey = input.stageKey ?? null;
   const presetId = input.presetId ?? null;
   const configJson = input.configJson ?? '{}';
   await run(
     db,
     `INSERT INTO ai_sessions
-       (id, book_id, capability_key, preset_id, config_json, ai_config_id, model,
+       (id, book_id, capability_key, stage_key, preset_id, config_json, ai_config_id, model,
         title, system_snapshot, pinned, unread, draft, turn_count, baseline_at,
         last_message_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, 0, 0, '', 0, 0, NULL, ?, ?)`,
-    [id, input.bookId, capabilityKey, presetId, configJson, title, ts, ts],
+     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, 0, 0, '', 0, 0, NULL, ?, ?)`,
+    [id, input.bookId, capabilityKey, stageKey, presetId, configJson, title, ts, ts],
   );
   return {
     id,
     book_id: input.bookId,
     capability_key: capabilityKey,
+    stage_key: stageKey,
     preset_id: presetId,
     config_json: configJson,
     ai_config_id: null,
@@ -84,13 +88,13 @@ export async function createSession(
   };
 }
 
-/** Sessions shown in a switcher: only those that have sent at least a turn. */
+/** Sessions shown in a switcher: only regular chats that sent at least a turn. */
 export async function listSessions(db: DB, bookId: string | null): Promise<AiSessionRow[]> {
   const scope = scopeClause(bookId);
   return queryAll<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE ${scope.sql} AND turn_count > 0
+      WHERE ${scope.sql} AND stage_key IS NULL AND turn_count > 0
       ORDER BY pinned DESC, last_message_at DESC, created_at DESC`,
     scope.params,
   );
@@ -110,21 +114,22 @@ export async function getSession(db: DB, id: string): Promise<AiSessionRow | nul
 }
 
 /**
- * The most recent session in a book bound to a capability. Used by the 导向
- * stage flow: each stage shows its capability's latest conversation.
+ * The most recent session in a book bound to a stage tag. Each 导向 stage shows
+ * its `stage_key`'s latest conversation. `bookId` may be null (global 起书).
  */
-export async function findLatestByCapability(
+export async function findLatestByStage(
   db: DB,
-  bookId: string,
-  capabilityKey: string,
+  bookId: string | null,
+  stageKey: string,
 ): Promise<AiSessionRow | null> {
+  const scope = scopeClause(bookId);
   return queryOne<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE book_id = ? AND capability_key = ? AND preset_id IS NULL
+      WHERE ${scope.sql} AND stage_key = ? AND preset_id IS NULL
       ORDER BY COALESCE(last_message_at, created_at) DESC, created_at DESC
       LIMIT 1`,
-    [bookId, capabilityKey],
+    [...scope.params, stageKey],
   );
 }
 
@@ -194,14 +199,17 @@ export async function updateSessionConfig(
 export async function setSetup(
   db: DB,
   id: string,
-  setup: { capabilityKey: string; presetId: string | null; configJson: string },
+  setup: { capabilityKey: string; stageKey?: string | null; presetId: string | null; configJson: string },
 ): Promise<void> {
+  const hasStage = setup.stageKey !== undefined;
   await run(
     db,
     `UPDATE ai_sessions
-        SET capability_key = ?, preset_id = ?, config_json = ?, updated_at = ?
+        SET capability_key = ?, preset_id = ?, config_json = ?${hasStage ? ', stage_key = ?' : ''}, updated_at = ?
       WHERE id = ?`,
-    [setup.capabilityKey, setup.presetId, setup.configJson, now(), id],
+    hasStage
+      ? [setup.capabilityKey, setup.presetId, setup.configJson, setup.stageKey ?? null, now(), id]
+      : [setup.capabilityKey, setup.presetId, setup.configJson, now(), id],
   );
 }
 
@@ -251,30 +259,30 @@ export async function deleteSession(db: DB, id: string): Promise<void> {
 }
 
 /**
- * Delete every 导向 stage conversation of a capability in a book except one.
- * Each stage keeps a single (latest) conversation; older ones are pruned.
+ * Delete every conversation of a stage in a book except one. Each stage keeps a
+ * single (latest) conversation; older ones are pruned.
  */
-export async function deleteOtherSessionsByCapability(
+export async function deleteOtherSessionsByStage(
   db: DB,
   bookId: string,
-  capabilityKey: string,
+  stageKey: string,
   keepId: string,
 ): Promise<void> {
   await run(
     db,
-    'DELETE FROM ai_sessions WHERE book_id = ? AND capability_key = ? AND id != ?',
-    [bookId, capabilityKey, keepId],
+    'DELETE FROM ai_sessions WHERE book_id = ? AND stage_key = ? AND id != ?',
+    [bookId, stageKey, keepId],
   );
 }
 
-/** Delete all conversations of a capability in a book (used by stage reset). */
-export async function deleteSessionsByCapability(
+/** Delete all conversations of a stage in a book (used by stage reset). */
+export async function deleteSessionsByStage(
   db: DB,
   bookId: string,
-  capabilityKey: string,
+  stageKey: string,
 ): Promise<void> {
-  await run(db, 'DELETE FROM ai_sessions WHERE book_id = ? AND capability_key = ?', [
+  await run(db, 'DELETE FROM ai_sessions WHERE book_id = ? AND stage_key = ?', [
     bookId,
-    capabilityKey,
+    stageKey,
   ]);
 }

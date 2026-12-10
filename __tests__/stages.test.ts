@@ -43,7 +43,8 @@ describe('stage wiring', () => {
   it('① merges work + characters, has no kickoff and is wired', () => {
     expect(STAGES[0].key).toBe('setup');
     expect(STAGES[0].label).toBe('作品·人物');
-    expect(STAGES[0].capabilityKey).toBe('map_work');
+    expect(STAGES[0].enabled).toBe(true);
+    expect(STAGES[0].instruction).toContain('read_template');
     expect(STAGES[0].kickoff).toBeUndefined();
     expect(stageEnabled(STAGES[0])).toBe(true);
   });
@@ -51,7 +52,7 @@ describe('stage wiring', () => {
   it('② is the world-building stage and is wired', () => {
     expect(STAGES[1].key).toBe('world');
     expect(STAGES[1].label).toBe('世界');
-    expect(STAGES[1].capabilityKey).toBe('map_world');
+    expect(STAGES[1].enabled).toBe(true);
     expect(STAGES[1].kickoff).toBeDefined();
     expect(stageEnabled(STAGES[1])).toBe(true);
   });

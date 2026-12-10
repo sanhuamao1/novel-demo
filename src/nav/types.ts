@@ -28,11 +28,10 @@ export type TabParamList = {
   Outline: undefined;
   Lore: undefined;
   Ai: {
-    capabilityKey?: string;
-    presetId?: string;
+    /** Pre-filled input text (e.g. a category card-generation prompt). */
+    prefill?: string;
+    /** Card to @-associate on open (card-list edit → AI). */
     itemId?: string;
-    categoryId?: string;
-    mode?: 'create' | 'edit';
   } | undefined;
   Settings: undefined;
 };

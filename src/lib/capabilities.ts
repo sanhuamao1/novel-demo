@@ -1,15 +1,4 @@
-import {
-  CARD_GENERATION_RULES,
-  POLISH_PROMPT,
-  SUMMARY_PROMPT,
-  getCardModule,
-} from '../db/prompts';
-import {
-  STAGE1_SETUP_PROMPT,
-  STAGE2_CHARACTER_PROMPT,
-  STAGE4_OUTLINE_PROMPT,
-  STAGE_WORLD_PROMPT,
-} from './stagePrompts';
+import { POLISH_PROMPT, SUMMARY_PROMPT } from '../db/prompts';
 import { CAPABILITY } from './keys';
 import type { SceneModelJson } from './sceneModel';
 /**
@@ -18,9 +7,11 @@ import type { SceneModelJson } from './sceneModel';
  * plain one-shot text action (`kind`), and its default model overrides. It
  * carries NO default associations — the agent retrieves cards on demand.
  *
- *   - agent → conversation/agent loop with retrieval + terminal tools
- *             (chat / 导向 stages / card generation)
+ *   - agent → conversation/agent loop with retrieval + terminal tools (chat)
  *   - text  → plain streaming text action, no tools (polish / summary)
+ *
+ * 导向 stages are NOT capabilities anymore: they are plain chat sessions tagged
+ * with a `stage_key` and a per-stage instruction (see `lib/stages.ts`).
  *
  * Users customize by: (a) saving a preset, and (b) advanced global overrides of
  * `prompt` / `model` stored in app_settings.
@@ -37,34 +28,6 @@ export type Capability = {
   /** Offered in the editor AI bar (plain text one-shots: polish / summary). */
   editorAction?: boolean;
 };
-
-/**
- * Build the card-generation instruction for one category at session setup.
- * Category name + its skeleton's generation guide are injected so a single
- * generic `card` capability can generate for any (preset or custom) category.
- * The skeleton body itself is not injected — the agent reads the template (and,
- * when updating, the existing card) via its read-only tools.
- */
-export function buildCardInstruction(
-  categoryName: string,
-  moduleKey: string | null,
-  isDocument: boolean,
-): string {
-  const guide = moduleKey ? getCardModule(moduleKey)?.guide ?? '' : '';
-  const target = isDocument ? '文档' : '卡片';
-  const templateHint = moduleKey
-    ? `正文先用 read_template 读取「${moduleKey}」骨架（模板 key 与分类 key 相同），按其小节与顺序填写（格式细则见下方卡片格式，不要照抄示例）；更新已有${target}前先用 read_card 读取其当前正文。`
-    : `正文按对应分类骨架的小节与顺序填写（格式细则见下方卡片格式，不要照抄示例）；更新已有${target}前先读取其当前正文。`;
-  return [
-    `你是「${categoryName}」设定助手，根据用户方向生成${target}。`,
-    `categoryName 固定填「${categoryName}」。`,
-    templateHint,
-    CARD_GENERATION_RULES,
-    guide,
-  ]
-    .filter(part => part && part.trim())
-    .join('\n');
-}
 
 export const CAPABILITIES: Capability[] = [
   {
@@ -90,42 +53,6 @@ export const CAPABILITIES: Capability[] = [
     prompt: SUMMARY_PROMPT,
     kind: 'text',
   },
-  {
-    key: CAPABILITY.map_work,
-    name: '导向·作品与人物',
-    icon: 'idea',
-    prompt: STAGE1_SETUP_PROMPT,
-    kind: 'agent',
-  },
-  {
-    key: CAPABILITY.map_world,
-    name: '导向·故事基础建设',
-    icon: 'globe',
-    prompt: STAGE_WORLD_PROMPT,
-    kind: 'agent',
-  },
-  {
-    // 旧阶段②，已并入阶段①；仅供历史会话读取，不再被任何阶段引用。
-    key: CAPABILITY.map_character,
-    name: '导向·核心人物',
-    icon: 'users',
-    prompt: STAGE2_CHARACTER_PROMPT,
-    kind: 'agent',
-  },
-  {
-    key: CAPABILITY.map_outline,
-    name: '总纲生成',
-    icon: 'list',
-    prompt: STAGE4_OUTLINE_PROMPT,
-    kind: 'agent',
-  },
-  {
-    key: CAPABILITY.card,
-    name: '卡片生成',
-    icon: 'ai',
-    prompt: '',
-    kind: 'agent',
-  },
 ];
 
 const BY_KEY = new Map(CAPABILITIES.map(capability => [capability.key, capability]));
@@ -144,14 +71,6 @@ export function isKnownCapability(key: string | null | undefined): boolean {
 /** Editor AI bar actions (plain text one-shots). */
 export function listMenuCapabilities(): Capability[] {
   return CAPABILITIES.filter(capability => capability.editorAction);
-}
-
-/**
- * Capabilities offered in the AI-Tab 能力/预设 picker: only the default chat.
- * Card generation is reached from a category's 「AI 生成」, not this picker.
- */
-export function listChatPickerCapabilities(): Capability[] {
-  return CAPABILITIES.filter(capability => capability.key === CAPABILITY.chat);
 }
 
 /**

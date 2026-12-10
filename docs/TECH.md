@@ -54,7 +54,7 @@ src/
     db.ts        单例、PRAGMA、迁移、PRESET_VERSION 同步
     migrations.ts 权威 DDL + SCHEMA_VERSION
     presets.ts   15 个分类 + 15 份骨架 + PRESET_VERSION
-    prompts.ts   骨架正文、能力提示词、回复协议
+    prompts.ts   骨架正文（含 ```guide）、单段提示词、追问规则
     seed.ts      冷启动播种骨架
     createBook.ts 建书事务
     sql.ts       queryAll / queryOne / run / nextSort / updateById / escapeLike
@@ -62,14 +62,14 @@ src/
                  settings aiConfigs aiSessions aiMessages capabilityOverrides
   lib/           id / hash / wordcount / refs / relations / graphLayout
                  looseJson / cards / cardModule / reply / contentRefs
-                 capabilities / sceneModel / tokenEstimate / aiProviders
+                 capabilities / categoryPrompt / sceneModel / tokenEstimate / aiProviders
                  sse / aiRequest / stages / adoptCards
-  ai/            conversationStore / provider / contextBuilder
+  ai/            conversationStore / provider / contextBuilder / tools
                  polishRuntime / summaryRuntime / ideaSeedsRuntime
   hooks/         useAutosave / useUnsavedChangesGuard / useMarkdownEditor / useCardActions
   features/      shelf chapters outline lore templates settings ai
   components/    通用 UI：BottomSheet / Toast / Dialog / MarkdownView
-                 MessageBubble / RelationGraph / ContentRefPicker / ModelPicker
+                 MessageBubble / RelationGraph / ContentRefPicker / ModelPicker / StageBar
 ```
 
 ## 4. 数据层
@@ -99,7 +99,7 @@ src/
 - `lazy: false`、`freezeOnBlur: false`：切 Tab 不卸载、不重置。
 - 作品切换用 `key={bookId}` 重挂载整个 Tab 容器。
 - 底部 Tab 栏只在各栈一级页与 `ItemPreview` 显示；更深页面隐藏，并自行补 `insets.bottom`。
-- AI Tab 的 `tabBarHideOnKeyboard: false`；再次点击 AI 图标在常规 / 导向间切换。
+- AI Tab 的 `tabBarHideOnKeyboard: false`；单一 AI 页，顶部 `StageBar` 在「对话」与企业阶段会话间切换。
 
 ## 6. 章节编辑与快照
 
@@ -202,22 +202,26 @@ type Capability = {
   name: string;
   icon: string;
   prompt: string;
-  output: 'text' | 'cards' | 'cards_question' | 'auto';
+  kind: 'agent' | 'text';
   model?: SceneModelJson;
-  sources: CapabilitySource[];
   editorAction?: boolean; // 润色 / 摘要
 };
 ```
 
-- 8 个能力是代码常量：`chat / polish / summary / card / map_work / map_world / map_character / map_outline`。`map_character` 为旧阶段②，已并入阶段①，仅保留给历史会话。
-- `listMenuCapabilities()` → 编辑器 AI 行；`listChatPickerCapabilities()` → AI Tab 只列默认对话。
-- 分类生成统一走 `card`：`categoryId` + `mode` 决定会话装配；无模板不显示入口。
+- 3 个能力是代码常量：`chat / polish / summary`（`lib/capabilities.ts`）。
+- `listMenuCapabilities()` → 编辑器 AI 行（polish / summary）。
 - 全局覆盖在 `app_settings.capabilityOverrides`，由 `applyCapabilityOverride` 合并提示词 / 模型。
-- 导向能力不进常规历史；`STAGE_CAPABILITY_KEYS` 用于过滤。
+
+### 9.1.1 导向阶段（stage_key 会话）
+
+- `lib/stages.ts` 的 `StageDef` 含 `key / label / title / enabled / instruction / kickoff`。阶段会话 = `ai_sessions.stage_key` 标记的普通 chat 会话，`buildSetup` 把 `instruction` 写进 `config.instruction`。
+- `openStageSession`：按 `stage_key` 取最新会话，无则新建；`deleteSessionsByStage` 做重置。
+- 阶段会话不进常规历史：`listSessions` / `findEmpty` 过滤 `stage_key IS NULL`。
+- 卡片生成：分类入口用 `lib/categoryPrompt.ts` 生成提示词，作为路由参数 `prefill` 预填进默认对话；`read_template` 支持按 `id` 读取自定义分类绑定的模板。
 
 ### 9.2 关联内容
 
-- 能力不再内置默认关联（`sources` 已删除）：卡片 / 模板由 agent 通过只读工具按需检索；用户可手动 `@` 指定内容。
+- 能力不内置默认关联：卡片 / 模板由 agent 通过只读工具按需检索；用户可手动 `@` 指定内容。
 - 关联内容渲染为注入块：卡片 → `分类 · 标题`，模板 → `模板 · 名称`，章节 → `当前章 · 标题`；空内容跳过，章节截断 `CONTEXT_MAX_CHARS = 12000`。
 - `listContentRefCandidates` 提供选择器数据；单文档卡在设定页合并为「文档」分组。
 - `resolveContentRefs` 渲染为注入块：卡片 → `分类 · 标题`，模板 → `模板 · 名称`，章节 → `当前章 · 标题`；空内容跳过，章节截断 `CONTEXT_MAX_CHARS = 12000`。
@@ -225,27 +229,24 @@ type Capability = {
 ### 9.3 system 组装
 
 ```
-assembleSystem({ prompt, related, protocol }):
-  1. 能力 / 预设正文
-  2. ## 关联内容   ← cards / chapters
-  3. ## 骨架模板   ← templates
-  4. ## 输出要求   ← protocolForOutput(output)
+send() 首轮:
+  system = buildSystem([capability.prompt + config.instruction]) + workspace
 ```
 
-- 围栏自动比正文内最长反引号串多一，避免内容破坏结构。
-- 卡片块标题附 `[卡片ID: id]`，模型可据此更新已有卡。
-- `text` → 纯文本；`cards` → 强制卡片 JSON；`cards_question` → 默认出卡、方向缺失时才追问；`auto` → 按需路由。
-- **路由规则唯一写在「输出要求」**；能力提示词只表达领域倾向。
+- 能力（chat）本身 prompt 为空；导向阶段的 `instruction` 经 `config.instruction` 注入；workspace = `RULES_TOOLS` + 本书目录 JSON。
+- 卡片格式 / 追问规则随 `emit_cards` / `ask_question` 工具 description 下发（见 9.7）。
+- 骨架 `content` 含正文 + ```guide，`read_template` 读回；`emit_cards` 要求剥离 ```guide，`cards.ts` 再兜底。
 
 ### 9.4 会话运行时
 
 `conversationStore` 是模块级 store，跨 Tab 存活；`subscribe` 推送流式增量。
 
-- `openSession`：优先复用本书尚未发消息的空会话；无分类绑定的空会话可原地重绑，卡片会话分类不同则新建。
-- `openStageSession`：取该能力在本环节的最新会话，无则新建。
+- `openSession`：优先复用本书尚未发消息的普通空会话；`stageKey` 传入时按该阶段取/建会话。
+- `openStageSession`：取该 `stage_key` 在本环节的最新会话，无则新建。
 - `send`：同步占位锁（`pendingSessions`）防并发重复发送。
-- 首轮：拼接「能力 prompt + 预设 instruction」+ 输出要求，冻结进 `system_snapshot`，并定标题。
-- 每轮：`@` refs 解析为 `turnRender`，冻结进 user 消息 `context_json`；阶段①另有 `turnHint`（人物卡 id 池）；历史组装时重新附回该 user 消息。
+- 首轮：拼接「chat prompt(空) + 会话 instruction」+ workspace，冻结进 `system_snapshot`，并定标题。
+- 每轮：`@` refs 解析为 `turnRender`，冻结进 user 消息 `context_json`；历史组装时重新附回该 user 消息。
+- agent 循环通过 `emit_cards` / `ask_question` 终端工具拿到结构化结果；其余为文本。
 - 写 user 消息 → 写空 assistant（`streaming`）→ SSE；每 120ms 批量 flush。
 - 完成：解析回复类型写 `meta_json`，`turn_count+1`；非当前会话置 `unread=1`。
 - 连接错误且无内容：退化 `chatOnce` 一次性请求。
@@ -260,8 +261,7 @@ assembleSystem({ prompt, related, protocol }):
 ### 9.5 预设
 
 - 按书保存：`name / instruction / attachments_json / model_json`；`capability_key` 固定 `chat`。
-- 保存时冻结「能力提示词 + 会话补充指令 + 弹框提示词」与实际模型。
-- AI Tab 可「保存当前为预设」；设置页可列表、新建、编辑、删除。
+- 保存时冻结当前提示词与实际模型；预设的查看与编辑在设置页。
 
 ### 9.6 一次性动作
 
@@ -271,10 +271,10 @@ assembleSystem({ prompt, related, protocol }):
 
 ### 9.7 回复协议
 
-- assistant 回复解析为 `text / cards / question`；无 JSON 的纯文本视为 `text`。
-- 容错：去围栏、去 `<think>`、修复未转义引号、扫描多个完整 JSON 对象、顶层数组视作 cards、忽略截断尾部。
+- agent 通过终端工具输出结构化结果：`emit_cards`（卡片）/ `ask_question`（提问，一次只问一个问题），其余为纯文本。工具调用在 `agentRuntime` 拦截并结束回合，`agentResult.ts` 转成 `text / cards / question`。
+- 容错：去围栏、去 `<think>`、修复未转义引号；文本形式的工具调用（部分网关）由 `parseTextToolCalls` 兜底解析。
 - `question` 渲染为选项卡，回答转成下一句 user 消息。
-- `splitStreamingContent` 区分思考文本与 JSON 开始；`isBrokenReply` 剔除历史坏回复。
+- `splitStreamingContent` 区分思考文本与正文；`isBrokenReply` 剔除历史坏回复。
 
 ### 9.8 请求层
 
@@ -295,4 +295,4 @@ npm run lint
 npm test
 ```
 
-- 单测覆盖纯函数：hash / wordcount / diff / refs / relations / graphLayout / cards / reply / contentRefs / capabilities / adoptCards / stages / sse。
+- 单测覆盖纯函数：hash / wordcount / diff / refs / relations / graphLayout / cards / reply / contentRefs / capabilities / categoryPrompt / adoptCards / stages / sse。

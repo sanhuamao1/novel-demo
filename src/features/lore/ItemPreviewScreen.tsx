@@ -28,6 +28,7 @@ import {
 import { getRelationsText } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { relationsOfItem } from '../../lib/relations';
+import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -182,18 +183,12 @@ export function ItemPreviewScreen() {
   }, [category, navigation]);
 
   const handleOpenAi = useCallback(() => {
-    // Tag the card currently on screen so the AI tab opens with it as an `@`
-    // association (deduped there). Card generation only when the category is
-    // bound to a template (the generic capability parametrises by category).
+    // Pre-fill a card-gen prompt naming this category + its skeleton, and tag the
+    // card currently on screen (deduped in the AI tab) as an `@` association.
     const cat = category;
-    // A single-document category with a bound template is fully handled by
-    // `buildSetup` (template when unwritten, the doc card once edited), so don't
-    // tag the card again — that would duplicate the skeleton on unwritten docs.
-    const docHandledByTemplate = cat?.view === 'document' && !!cat.card_template_id;
-    const target = {
-      itemId: docHandledByTemplate ? undefined : item?.id,
-      categoryId: cat?.id && cat.card_template_id ? cat.id : undefined,
-      mode: 'edit' as const,
+    const target: NonNullable<TabParamList['Ai']> = {
+      prefill: cat ? buildCategoryGeneratePrefill(cat, 'edit') : undefined,
+      itemId: item?.id,
     };
     navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai', target);
   }, [category, item?.id, navigation]);

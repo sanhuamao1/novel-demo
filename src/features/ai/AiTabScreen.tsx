@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -25,7 +23,6 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { StageBar } from '../../components/StageBar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
-import { BottomSheet } from '../../components/BottomSheet';
 import { ModelPicker } from '../../components/ModelPicker';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
@@ -36,19 +33,22 @@ import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import {
-  deleteOtherSessionsByCapability,
-  deleteSessionsByCapability,
-  findEmpty,
+  deleteOtherSessionsByStage,
+  deleteSessionsByStage,
   getSession,
-  listSessions,
   setModel,
   setUnread,
   updateSessionConfig,
 } from '../../db/repos/aiSessions';
-import { createPreset, listPresets } from '../../db/repos/presets';
+import { listPresets } from '../../db/repos/presets';
 import { listCategories } from '../../db/repos/categories';
 import { listTracesBySession } from '../../db/repos/aiTraces';
-import { getLastUsedModel, setLastUsedModel } from '../../db/repos/settings';
+import {
+  getAiTabStage,
+  getLastUsedModel,
+  setAiTabStage,
+  setLastUsedModel,
+} from '../../db/repos/settings';
 import type {
   AiConfigRow,
   AiMessageRow,
@@ -63,13 +63,11 @@ import { providerOf } from '../../lib/aiProviders';
 import { hydrateThinking, setThinking as setThinkingGlobal, useAiThinking } from '../../ai/thinkingStore';
 import { modelContextWindow } from '../../lib/modelLimits';
 import { estimateRequestTokens } from '../../lib/tokenEstimate';
-import { getCapability, listChatPickerCapabilities } from '../../lib/capabilities';
-import { CAPABILITY } from '../../lib/keys';
+import { getCapability } from '../../lib/capabilities';
 import {
   listContentRefCandidates,
   mergeContentRefs,
   refKey,
-  serializeContentRefs,
   type ContentRef,
 } from '../../lib/contentRefs';
 import { parseTurnContext } from '../../lib/turnContext';
@@ -80,7 +78,6 @@ import {
   nextEnabledIndex,
   stageDepsChanged,
   STAGES,
-  STAGE_CAPABILITY_KEYS,
   type StageProgress,
 } from '../../lib/stages';
 import { refToneColor, type RefTone } from '../../lib/refTone';
@@ -95,30 +92,10 @@ import {
   openStageSession,
   send,
   setActiveSession,
-  setSessionPreset,
   subscribe,
   type LiveStreamState,
 } from '../../ai/conversationStore';
-import { SessionSwitcherSheet } from './SessionSwitcherSheet';import { getMode, hydrateMode, useAiTabMode } from '../../ai/aiTabModeStore';
-
-async function pickInitialSession(
-  bookId: string,
-  excludeCapabilityKeys: string[],
-): Promise<AiSessionRow> {
-  const db = await getDb();
-  const empty = await findEmpty(db, bookId, excludeCapabilityKeys);
-  if (empty) {
-    return empty;
-  }
-  const excluded = new Set(excludeCapabilityKeys);
-  const sessions = (await listSessions(db, bookId)).filter(
-    session => !excluded.has(session.capability_key),
-  );
-  if (sessions.length > 0) {
-    return sessions[0];
-  }
-  return openSession(bookId);
-}
+import { SessionSwitcherSheet } from './SessionSwitcherSheet';
 
 export function AiTabScreen() {
   const insets = useSafeAreaInsets();
@@ -128,7 +105,6 @@ export function AiTabScreen() {
   const toast = useToast();
   const inputRef = useRef<TextInputInstance | null>(null);
   const listRef = useRef<FlatList<AiMessageRow>>(null);
-  const presetChipRef = useRef<ComponentRef<typeof Pressable>>(null);
   /** True while the viewport is pinned to the bottom (so new content auto-follows). */
   const stickToBottomRef = useRef(true);
   /** Latest route params, read inside `load` without re-triggering it. */
@@ -159,34 +135,28 @@ export function AiTabScreen() {
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
   const [switcher, setSwitcher] = useState(false);
-  const [presetSheet, setPresetSheet] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  /** Binding chosen while a conversation is already active (awaits confirm). */
-  const [pendingBinding, setPendingBinding] = useState<{
-    capabilityKey?: string;
-    presetId?: string | null;
-  } | null>(null);
-  const [namingPreset, setNamingPreset] = useState(false);
-  const [presetDraftName, setPresetDraftName] = useState('');
-  const [presetDraftPrompt, setPresetDraftPrompt] = useState('');
   const [focusTick, setFocusTick] = useState(0);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
-  /** AI Tab view: `chat` (常规) or `stage` (导向), from the shared store. */
-  const mode = useAiTabMode();
   /** Global thinking toggle (AI-Tab only; persisted). */
   const thinkingOn = useAiThinking();
   const [stageProgress, setStageProgress] = useState<StageProgress | null>(null);
-  /** Which stage's conversation is being viewed (may differ from first-unfinished). */
-  const [activeStageIndex, setActiveStageIndex] = useState(0);
-  /** Mirrors `activeStageIndex` for use inside async callbacks. */
-  const activeStageIndexRef = useRef(0);
-  activeStageIndexRef.current = activeStageIndex;
-  /** False until the stage mode has landed once; later focuses just refresh. */
-  const stageInitializedRef = useRef(false);
+  /** Selected view: 0 = default chat; 1.. = STAGES[view - 1]. */
+  const [activeView, setActiveView] = useState(0);
+  /** Mirrors `activeView` for use inside async callbacks. */
+  const activeViewRef = useRef(0);
+  activeViewRef.current = activeView;
+  /** False until the view has landed once; later focuses just refresh. */
+  const viewInitializedRef = useRef(false);
   /** Stage whose existing conversation went stale; prompts to regenerate. */
   const [staleIndex, setStaleIndex] = useState<number | null>(null);
   /** Whether the reset confirmation is showing. */
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const stageIndex = activeView - 1;
+  const currentStage = stageIndex >= 0 ? stageProgress?.stages[stageIndex] ?? null : null;
+  const mode: 'chat' | 'stage' = stageIndex >= 0 ? 'stage' : 'chat';
+  const stageReady = mode === 'stage' && !!currentStage && currentStage.enabled;
 
   const loadMeta = useCallback(async () => {
     if (!bookId) {
@@ -253,71 +223,72 @@ export function AiTabScreen() {
    * taps send. An existing conversation whose upstream cards changed asks
    * whether to reset.
    */
-  const enterStage = useCallback(
+  const selectView = useCallback(
     async (
-      index: number,
+      viewIndex: number,
       options: { forceNew?: boolean; refreshOnly?: boolean } = {},
-    ) => {
+    ): Promise<AiSessionRow | null> => {
       if (!bookId) {
-        return;
+        return null;
       }
-      const stage = STAGES[index] ?? null;
-      const previous = activeStageIndexRef.current;
-      setActiveStageIndex(index);
+      const sIndex = viewIndex - 1;
+      const stage = sIndex >= 0 ? STAGES[sIndex] ?? null : null;
+      const previous = activeViewRef.current;
+      setActiveView(viewIndex);
       setStaleIndex(null);
-      if (!stage || !stage.capabilityKey) {
-        setSession(null);
-        setMessages([]);
-        setStreaming(false);
-        setPendingRefs([]);
-        setInput('');
-        return;
+      if (stage && !stage.enabled) {
+        setActiveView(previous);
+        return null;
       }
       try {
         const db = await getDb();
-        const target = await openStageSession(db, bookId, stage.capabilityKey, {
-          forceNew: options.forceNew,
-        });
-        // Enforce "one conversation per stage": drop older ones.
-        await deleteOtherSessionsByCapability(db, bookId, stage.capabilityKey, target.id);
+        let target: AiSessionRow;
+        if (!stage) {
+          target = await openSession(bookId);
+        } else {
+          target = await openStageSession(db, bookId, stage.key, {
+            forceNew: options.forceNew,
+          });
+          // Enforce "one conversation per stage": drop older ones.
+          await deleteOtherSessionsByStage(db, bookId, stage.key, target.id);
+        }
         const rows = await listMessages(db, target.id);
         setSession(target);
         setMessages(rows);
         setStreaming(false);
         await setUnread(db, target.id, 0);
         await refreshTraces(target.id);
+        await setAiTabStage(db, stage ? stage.key : '');
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
-
-        const config = parseSessionConfig(target.config_json);
 
         // Returning to the tab: keep the current input/tags untouched.
         if (options.refreshOnly) {
-          return;
+          return target;
         }
 
+        const config = parseSessionConfig(target.config_json);
+
         // Existing conversation + changed upstream cards → ask before resetting.
-        if (!options.forceNew && target.turn_count > 0 && stage.kickoff) {
+        if (stage && !options.forceNew && target.turn_count > 0 && stage.kickoff) {
           const stale = await stageDepsChanged(db, bookId, stage.key, target.baseline_at);
           if (stale) {
-            setStaleIndex(index);
-            return;
+            setStaleIndex(sIndex);
+            return target;
           }
         }
 
-        // Empty stage: prefill the prompt + initial associations, never auto-send.
-        // Adopted cards are attached by `send()` from the session config, so the
-        // input only ever holds this turn's explicit `@` tags.
         setPendingRefs(target.turn_count === 0 ? config.attachments : []);
         if (target.turn_count === 0) {
-          setInput(stage.kickoff ?? '');
+          setInput(stage?.kickoff ?? '');
           requestAnimationFrame(() => inputRef.current?.focus());
         } else {
           setInput('');
         }
+        return target;
       } catch (error) {
-        // Never fail silently: surface the real reason and undo the highlight.
-        setActiveStageIndex(previous);
+        setActiveView(previous);
         toast.error(error instanceof Error ? error.message : '切换环节失败，请稍后重试。');
+        return null;
       }
     },
     [bookId, toast, refreshTraces],
@@ -329,111 +300,63 @@ export function AiTabScreen() {
       return;
     }
     const db = await getDb();
+    const progress = await deriveStageProgress(db, bookId);
+    setStageProgress(progress);
+    await loadMeta();
 
-    // 导向 mode: always land on the first stage (作品·人物). Each stage is its own
-    // session group; the user advances manually via the bar or the next-stage
-    // button under an adopted draft.
-    await hydrateMode();
-    if (getMode() === 'stage') {
-      const progress = await deriveStageProgress(db, bookId);
-      setStageProgress(progress);
-      await loadMeta();
-      if (!stageInitializedRef.current) {
-        stageInitializedRef.current = true;
-        await enterStage(0);
-      } else {
-        // Returning to the tab (e.g. from a card detail page): keep the stage.
-        await enterStage(activeStageIndexRef.current, { refreshOnly: true });
-      }
-      setLoading(false);
-      stickToBottomRef.current = true;
-      return;
-    }
-
-    setStageProgress(null);
-    const presetId = route.params?.presetId ?? null;
-    const capabilityKey = route.params?.capabilityKey ?? null;
-    const categoryId = route.params?.categoryId ?? null;
-    const cardMode = route.params?.mode ?? 'edit';
     const itemId = paramsRef.current?.itemId ?? null;
-    let target: AiSessionRow;
-    if (categoryId) {
-      target = await openSession(bookId, {
-        capabilityKey: CAPABILITY.card,
-        categoryId,
-        mode: cardMode,
-      });
-    } else if (presetId || capabilityKey) {
-      target = await openSession(bookId, {
-        capabilityKey: capabilityKey ?? undefined,
-        presetId,
-      });
+    const prefill = paramsRef.current?.prefill ?? null;
+
+    let view: number;
+    let refreshOnly = false;
+    if (viewInitializedRef.current) {
+      view = activeViewRef.current;
+      refreshOnly = !prefill && !itemId;
     } else {
-      target = await pickInitialSession(bookId, STAGE_CAPABILITY_KEYS);
-      // The reused empty session may be bound to another mode's capability
-      // (e.g. 导向's `idea`); reset it to plain chat before use.
-      if (
-        target.turn_count === 0 &&
-        target.preset_id === null &&
-        target.capability_key !== 'chat'
-      ) {
-        target = await setSessionPreset(db, target, { capabilityKey: 'chat' });
+      viewInitializedRef.current = true;
+      if (prefill || itemId) {
+        // Opening the AI tab from a category card action always lands on chat.
+        view = 0;
+      } else {
+        const savedKey = await getAiTabStage(db);
+        const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
+        view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
       }
     }
-    const rows = await listMessages(db, target.id);
 
-    // Tag the card the user opened the AI tab from (deduped). On an empty
-    // session this is persisted so a params-clearing reload keeps it; on an
-    // active session it only applies to this turn.
-    const targetConfig = parseSessionConfig(target.config_json);
-    const baseRefs = target.turn_count === 0 ? targetConfig.attachments : [];
-    let pending = baseRefs;
-    let resolved = target;
-    if (itemId) {
-      const cardRef: ContentRef = { kind: 'card', id: itemId };
-      if (!baseRefs.some(ref => refKey(ref) === refKey(cardRef))) {
-        pending = [...baseRefs, cardRef];
-        if (target.turn_count === 0) {
-          const updated = await updateSessionConfig(db, target.id, config => ({
-            ...config,
-            attachments: mergeContentRefs(config.attachments, [cardRef]),
-          }));
-          if (updated) {
-            resolved = { ...target, config_json: updated.configJson };
+    const current = await selectView(view, { refreshOnly });
+
+    // Apply one-shot route params (pre-filled prompt / @-tagged card).
+    if (current && (prefill || itemId)) {
+      const cfg = parseSessionConfig(current.config_json);
+      let pending = current.turn_count === 0 ? cfg.attachments : [];
+      if (itemId) {
+        const cardRef: ContentRef = { kind: 'card', id: itemId };
+        if (!pending.some(ref => refKey(ref) === refKey(cardRef))) {
+          pending = [...pending, cardRef];
+          if (current.turn_count === 0) {
+            const updated = await updateSessionConfig(db, current.id, config => ({
+              ...config,
+              attachments: mergeContentRefs(config.attachments, [cardRef]),
+            }));
+            if (updated) {
+              setSession({ ...current, config_json: updated.configJson });
+            }
           }
         }
       }
+      setPendingRefs(pending);
+      if (prefill) {
+        setInput(prefill);
+      }
+    }
+    if (prefill || itemId) {
+      navigation.setParams({ prefill: undefined, itemId: undefined });
     }
 
-    setSession(resolved);
-    setMessages(rows);
-    setStreaming(false);
-    setPendingRefs(pending);
-    await setUnread(db, target.id, 0);
-    await refreshTraces(target.id);
-    await loadMeta();
     setLoading(false);
     stickToBottomRef.current = true;
-    if (presetId || capabilityKey || itemId || categoryId) {
-      navigation.setParams({
-        presetId: undefined,
-        capabilityKey: undefined,
-        itemId: undefined,
-        categoryId: undefined,
-        mode: undefined,
-      });
-    }
-  }, [
-    bookId,
-    loadMeta,
-    enterStage,
-    refreshTraces,
-    route.params?.presetId,
-    route.params?.capabilityKey,
-    route.params?.categoryId,
-    route.params?.mode,
-    navigation,
-  ]);
+  }, [bookId, loadMeta, selectView, navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -519,8 +442,6 @@ export function AiTabScreen() {
     () => getCapability(session?.capability_key ?? 'chat'),
     [session?.capability_key],
   );
-
-  const locked = useMemo(() => messages.some(message => message.role === 'user'), [messages]);
 
   // Read-only `@` tags per message (labels from current data, id fallback).
   const turnTagsByIndex = useMemo(
@@ -615,9 +536,6 @@ export function AiTabScreen() {
   );
 
   const currentModel = modelChoice.model;
-  const presetLabel = session?.preset_id
-    ? presetNameById.get(session.preset_id) ?? '预设'
-    : capability?.name ?? '默认对话';
 
   // Approximate share of the model's context window the next request will use:
   // the (frozen) system prompt plus all history, with each user turn's `@`
@@ -713,33 +631,6 @@ export function AiTabScreen() {
     }
   }, [session]);
 
-  /** Reload after switching mode so each mode loads its own session. */
-  const reload = useCallback(async () => {
-    setLoading(true);
-    try {
-      await load();
-      setFocusTick(tick => tick + 1);
-    } catch (error) {
-      console.log('[Moxia] reload AI tab failed', error);
-      setLoading(false);
-    }
-  }, [load]);
-
-  // Switching the view (via the bottom AI tab) reloads that view's session.
-  const prevModeRef = useRef(mode);
-  useEffect(() => {
-    if (prevModeRef.current === mode) {
-      return;
-    }
-    prevModeRef.current = mode;
-    setInput('');
-    setPendingRefs([]);
-    reload().catch(error => console.log('[Moxia] reload AI tab failed', error));
-  }, [mode, reload]);
-
-  const currentStage = stageProgress?.stages[activeStageIndex] ?? null;
-  const stageReady = mode === 'stage' && !!currentStage && currentStage.enabled;
-
   /** Adopt a single card into this book and stay on this stage. */
   const handleAdoptCard = useCallback(
     async (messageId: string, card: ParsedCard, index: number) => {
@@ -803,6 +694,8 @@ export function AiTabScreen() {
       const target = await openSession(bookId);
       const db = await getDb();
       const rows = await listMessages(db, target.id);
+      setActiveView(0);
+      await setAiTabStage(db, '');
       setSession(target);
       setMessages(rows);
       setStreaming(false);
@@ -824,8 +717,9 @@ export function AiTabScreen() {
     if (!bookId) {
       return;
     }
-    const stage = STAGES[activeStageIndexRef.current];
-    if (!stage?.capabilityKey) {
+    const sIndex = activeViewRef.current - 1;
+    const stage = sIndex >= 0 ? STAGES[sIndex] : null;
+    if (!stage) {
       return;
     }
     try {
@@ -837,15 +731,15 @@ export function AiTabScreen() {
       const rows = session ? await listMessages(db, session.id) : [];
       const originInput =
         rows.find(message => message.role === 'user' && message.content.trim())?.content.trim() ?? '';
-      await deleteSessionsByCapability(db, bookId, stage.capabilityKey);
-      await enterStage(activeStageIndexRef.current, { forceNew: true });
+      await deleteSessionsByStage(db, bookId, stage.key);
+      await selectView(sIndex + 1, { forceNew: true });
       if (originInput) {
         setInput(originInput);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '重置环节失败，请稍后重试。');
     }
-  }, [bookId, session, streaming, enterStage, toast]);
+  }, [bookId, session, streaming, selectView, toast]);
 
   const handleActiveDeleted = useCallback(() => {
     handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
@@ -905,107 +799,6 @@ export function AiTabScreen() {
     [pendingRefs, handlePendingRefsChange],
   );
 
-  const applyBinding = useCallback(
-    async (options: { capabilityKey?: string; presetId?: string | null }) => {
-      setPresetSheet(false);
-      if (!session) {
-        return;
-      }
-      // A started conversation keeps its frozen system; switching the
-      // capability/preset opens a brand-new session instead. Confirm first.
-      // Picking the current binding again is a no-op.
-      if (locked) {
-        const same = options.presetId !== undefined
-          ? (session.preset_id ?? null) === options.presetId
-          : (session.preset_id ?? null) === null &&
-            session.capability_key === (options.capabilityKey ?? 'chat');
-        if (!same) {
-          setPendingBinding(options);
-        }
-        return;
-      }
-      try {
-        const db = await getDb();
-        const next = await setSessionPreset(db, session, options);
-        setSession(next);
-        // Selecting a capability / preset prefills its associations as @ tags.
-        setPendingRefs(parseSessionConfig(next.config_json).attachments);
-      } catch (error) {
-        console.log('[Moxia] set binding failed', error);
-      }
-    },
-    [session, locked],
-  );
-
-  /** Start a fresh session bound to the pending capability/preset. */
-  const handleConfirmSwitch = useCallback(async () => {
-    const options = pendingBinding;
-    setPendingBinding(null);
-    if (!bookId || !options) {
-      return;
-    }
-    try {
-      const target = await openSession(bookId, options);
-      const db = await getDb();
-      const rows = await listMessages(db, target.id);
-      setSession(target);
-      setMessages(rows);
-      setStreaming(false);
-      setInput('');
-      setPendingRefs(parseSessionConfig(target.config_json).attachments);
-      stickToBottomRef.current = true;
-      await setUnread(db, target.id, 0);
-      requestAnimationFrame(() => {
-        listRef.current?.scrollToEnd({ animated: false });
-        inputRef.current?.focus();
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '请稍后重试。');
-    }
-  }, [bookId, pendingBinding, toast]);
-
-  const openSavePreset = useCallback(() => {
-    setPresetDraftName(presetLabel === '默认对话' ? '新预设' : presetLabel);
-    setPresetDraftPrompt(input.trim());
-    setNamingPreset(true);
-  }, [presetLabel, input]);
-
-  const handleSavePreset = useCallback(
-    async (name: string, extraPrompt: string) => {
-      setNamingPreset(false);
-      if (!bookId || !session) {
-        return;
-      }
-      try {
-        const db = await getDb();
-        const current = parseSessionConfig(session.config_json);
-        // Self-contained preset: freeze the effective prompt (capability + extra)
-        // and the actually-used model, and detach from any capability.
-        const effectivePrompt = [capability?.prompt, current.instruction, extraPrompt]
-          .filter(part => part && part.trim())
-          .join('\n\n');
-        const modelJson =
-          modelChoice.configId && modelChoice.model
-            ? JSON.stringify({ configId: modelChoice.configId, model: modelChoice.model })
-            : '{}';
-        await createPreset(db, {
-          bookId,
-          name,
-          capabilityKey: 'chat',
-          instruction: effectivePrompt,
-          attachmentsJson: serializeContentRefs(current.attachments),
-          modelJson,
-        });
-        await loadMeta();
-        toast.success('已保存为预设');
-      } catch (error) {
-        console.log('[Moxia] save preset failed', error);
-        toast.error('保存预设失败，请稍后重试。');
-      }
-    },
-    [bookId, session, capability?.prompt, modelChoice.configId, modelChoice.model, loadMeta, toast],
-  );
-
   const handleModelSelect = useCallback(
     async (configId: string, model: string) => {
       if (!session) {
@@ -1023,12 +816,6 @@ export function AiTabScreen() {
     },
     [session],
   );
-
-  // Always tappable: on a started conversation, picking a different
-  // capability/preset prompts to start a new session (see `applyBinding`).
-  const openPresetPicker = useCallback(() => {
-    setPresetSheet(true);
-  }, []);
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1063,7 +850,7 @@ export function AiTabScreen() {
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => {
       const isStage = mode === 'stage';
-      const next = isStage ? nextEnabledIndex(activeStageIndex) : null;
+      const nextStageIdx = isStage ? nextEnabledIndex(stageIndex) : null;
       return (
         <MessageBubble
           role={item.role}
@@ -1083,11 +870,11 @@ export function AiTabScreen() {
           onOpenCard={(cardIndex, isUpdate) => openCardDetail(item.id, cardIndex, isUpdate)}
           dimmed={supersededCardsIndices.has(index)}
           nextStage={
-            isStage && next !== null
+            isStage && nextStageIdx !== null
               ? {
-                  label: `下一阶段：${STAGES[next].label}`,
+                  label: `下一阶段：${STAGES[nextStageIdx].label}`,
                   onPress: () => {
-                    enterStage(next).catch(error =>
+                    selectView(nextStageIdx + 1).catch(error =>
                       console.log('[Moxia] next stage failed', error),
                     );
                   },
@@ -1105,8 +892,8 @@ export function AiTabScreen() {
     },
     [
       mode,
-      activeStageIndex,
-      enterStage,
+      stageIndex,
+      selectView,
       categories,
       cardCategoryIdById,
       turnTagsByIndex,
@@ -1123,54 +910,64 @@ export function AiTabScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      {mode === 'chat' ? (
-        <View style={styles.header}>
-          <Pressable onPress={() => setSwitcher(true)} hitSlop={10} style={styles.historyButton}>
-            <HistoryIcon color={colors.textMuted} />
-          </Pressable>
-          <Pressable style={styles.titleWrap} onPress={() => setSwitcher(true)} hitSlop={6}>
-            <Text style={styles.title} numberOfLines={1}>
-              {session?.title ?? 'AI'}
-            </Text>
-          </Pressable>
-          {contextWindow ? <ContextRing ratio={contextRatio} /> : null}
-          <Pressable
-            onPress={() => {
-              handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
-            }}
-            hitSlop={10}
-            style={styles.addButton}>
-            <Text style={styles.addButtonText}>＋</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      <View style={styles.header}>
+        <Pressable onPress={() => setSwitcher(true)} hitSlop={10} style={styles.historyButton}>
+          <HistoryIcon color={colors.textMuted} />
+        </Pressable>
+        <Pressable style={styles.titleWrap} onPress={() => setSwitcher(true)} hitSlop={6}>
+          <Text style={styles.title} numberOfLines={1}>
+            {session?.title ?? 'AI'}
+          </Text>
+        </Pressable>
+        {contextWindow ? <ContextRing ratio={contextRatio} /> : null}
+        <Pressable
+          onPress={() => {
+            handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
+          }}
+          hitSlop={10}
+          style={styles.addButton}>
+          <Text style={styles.addButtonText}>＋</Text>
+        </Pressable>
+      </View>
 
-      {mode === 'stage' && stageProgress ? (
-        <View style={styles.stageBarWrap}>
-          <View style={styles.stageBarInner}>
-            <StageBar
-              stages={stageProgress.stages}
-              currentIndex={stageProgress.currentIndex}
-              activeIndex={activeStageIndex}
-              onSelect={index => {
-                enterStage(index).catch(error =>
+      <View style={styles.stageBarWrap}>
+        <View style={styles.stageBarInner}>
+          <StageBar
+            items={[
+              { key: '__chat__', label: '对话', done: false, enabled: true },
+              ...(stageProgress?.stages ?? []).map(s => ({
+                key: s.key,
+                label: s.label,
+                done: s.done,
+                enabled: s.enabled,
+              })),
+            ]}
+            activeKey={mode === 'stage' && currentStage ? currentStage.key : '__chat__'}
+            onSelect={key => {
+              if (key === '__chat__') {
+                selectView(0).catch(error => console.log('[Moxia] switch view failed', error));
+                return;
+              }
+              const idx = STAGES.findIndex(s => s.key === key);
+              if (idx >= 0) {
+                selectView(idx + 1).catch(error =>
                   console.log('[Moxia] switch stage failed', error),
                 );
-              }}
-            />
-          </View>
-          {stageReady && currentStage ? (
-            <Pressable
-              onPress={() => setConfirmReset(true)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="重置本环节"
-              style={styles.stageReset}>
-              <ResetIcon color={colors.textMuted} size={18} />
-            </Pressable>
-          ) : null}
+              }
+            }}
+          />
         </View>
-      ) : null}
+        {stageReady && currentStage ? (
+          <Pressable
+            onPress={() => setConfirmReset(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="重置本环节"
+            style={styles.stageReset}>
+            <ResetIcon color={colors.textMuted} size={18} />
+          </Pressable>
+        ) : null}
+      </View>
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loading ? (
@@ -1188,7 +985,7 @@ export function AiTabScreen() {
             <Text style={styles.emptyBody}>
               {mode === 'stage'
                 ? `描述你的想法，或直接输入，开始${currentStage?.title ?? '生成'}。`
-                : '选择预设或直接输入消息开始对话。'}
+                : '直接输入消息开始对话。'}
             </Text>
           </View>
         ) : (
@@ -1207,32 +1004,7 @@ export function AiTabScreen() {
           />
         )}
 
-        {mode === 'chat' ? (
-          <View style={styles.chips}>
-            <Pressable
-              ref={presetChipRef}
-              onPress={openPresetPicker}
-              style={styles.chip}>
-              <Text style={styles.chipLabel}>能力/预设</Text>
-              <Text style={styles.chipText} numberOfLines={1}>
-                {presetLabel}
-              </Text>
-            </Pressable>
-            <ModelPicker
-              configs={configs}
-              configId={currentConfig?.id}
-              model={currentModel}
-              open="up"
-              onSelect={(configId, model) => {
-                handleModelSelect(configId, model).catch(error =>
-                  console.log('[Moxia] model select failed', error),
-                );
-              }}
-              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
-            />
-            {thinkingChip}
-          </View>
-        ) : stageReady ? (
+        {mode === 'chat' || stageReady ? (
           <View style={styles.chips}>
             <ModelPicker
               configs={configs}
@@ -1292,7 +1064,7 @@ export function AiTabScreen() {
               style={styles.composerInput}
               value={input}
               onChangeText={setInput}
-              placeholder={session?.capability_key && session.capability_key !== 'chat' ? '描述你想生成的内容…' : '输入消息…'}
+              placeholder={mode === 'stage' ? '描述你想生成的内容…' : '输入消息…'}
               placeholderTextColor={colors.textMuted}
               selectionColor={colors.accent}
               multiline
@@ -1320,71 +1092,6 @@ export function AiTabScreen() {
         ) : null}
       </KeyboardAvoidingView>
 
-      <BottomSheet
-        visible={presetSheet}
-        onClose={() => setPresetSheet(false)}
-        handle
-        style={styles.presetSheet}>
-        <Text style={styles.presetTitle}>选择能力 / 预设</Text>
-            <ScrollView style={styles.presetList}>
-              <Text style={styles.presetSection}>能力</Text>
-              <View style={styles.presetGrid}>
-                {listChatPickerCapabilities().map(item => {
-                  const active =
-                    !session?.preset_id && (session?.capability_key ?? 'chat') === item.key;
-                  return (
-                    <Pressable
-                      key={item.key}
-                      onPress={() => {
-                        applyBinding({ capabilityKey: item.key }).catch(error =>
-                          console.log('[Moxia] set capability failed', error),
-                        );
-                      }}
-                      style={[styles.gridCell, active && styles.gridCellActive]}>
-                      <Text
-                        style={[styles.gridCellText, active && styles.gridCellTextActive]}
-                        numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      {active ? <Text style={styles.gridCheck}>✓</Text> : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.presetSection}>预设</Text>
-              {presets.length === 0 ? (
-                <Text style={styles.presetEmpty}>还没有预设</Text>
-              ) : (
-                <View style={styles.presetGrid}>
-                  {presets.map(preset => {
-                    const active = session?.preset_id === preset.id;
-                    return (
-                      <Pressable
-                        key={preset.id}
-                        onPress={() => {
-                          applyBinding({ presetId: preset.id }).catch(error =>
-                            console.log('[Moxia] set preset failed', error),
-                          );
-                        }}
-                        style={[styles.gridCell, active && styles.gridCellActive]}>
-                        <Text
-                          style={[styles.gridCellText, active && styles.gridCellTextActive]}
-                          numberOfLines={1}>
-                          {preset.name}
-                        </Text>
-                        {active ? <Text style={styles.gridCheck}>✓</Text> : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </ScrollView>
-            <Pressable onPress={openSavePreset} style={styles.savePresetButton}>
-              <Text style={styles.savePresetText}>保存当前为预设</Text>
-            </Pressable>
-      </BottomSheet>
-
       {bookId ? (
         <ContentRefPicker
           visible={pickerOpen}
@@ -1394,72 +1101,6 @@ export function AiTabScreen() {
           onClose={() => setPickerOpen(false)}
         />
       ) : null}
-
-      <Modal
-        visible={namingPreset}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setNamingPreset(false)}>
-        <View style={styles.saveBackdrop}>
-          <View style={styles.saveCard}>
-            <Text style={styles.saveTitle}>保存为预设</Text>
-            <Text style={styles.saveLabel}>名称</Text>
-            <TextInput
-              value={presetDraftName}
-              onChangeText={setPresetDraftName}
-              placeholder="预设名称"
-              placeholderTextColor={colors.textMuted}
-              selectionColor={colors.accent}
-              style={styles.saveInput}
-            />
-            <Text style={styles.saveLabel}>提示词（可选）</Text>
-            <TextInput
-              value={presetDraftPrompt}
-              onChangeText={setPresetDraftPrompt}
-              placeholder="可留空；保存后每次用预设直接写任务即可"
-              placeholderTextColor={colors.textMuted}
-              selectionColor={colors.accent}
-              multiline
-              textAlignVertical="top"
-              style={[styles.saveInput, styles.saveTextarea]}
-            />
-            <View style={styles.saveActions}>
-              <Pressable
-                onPress={() => setNamingPreset(false)}
-                style={[styles.saveAction, styles.saveCancel]}>
-                <Text style={styles.saveCancelText}>取消</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  const name = presetDraftName.trim();
-                  if (!name) {
-                    toast.info('预设名称不能为空。');
-                    return;
-                  }
-                  handleSavePreset(name, presetDraftPrompt).catch(error =>
-                    console.log('[Moxia] save preset failed', error),
-                  );
-                }}
-                style={[styles.saveAction, styles.saveConfirm]}>
-                <Text style={styles.saveConfirmText}>保存</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      <ConfirmDialog
-        visible={pendingBinding !== null}
-        title="新建会话？"
-        message="切换能力或预设会新建一个会话，当前对话会保留在会话列表中。"
-        confirmLabel="新建并切换"
-        onConfirm={() => {
-          handleConfirmSwitch().catch(error =>
-            console.log('[Moxia] switch session failed', error),
-          );
-        }}
-        onCancel={() => setPendingBinding(null)}
-      />
 
       <ConfirmDialog
         visible={staleIndex !== null}
@@ -1471,7 +1112,7 @@ export function AiTabScreen() {
           const index = staleIndex;
           setStaleIndex(null);
           if (index !== null) {
-            enterStage(index, { forceNew: true }).catch(error =>
+            selectView(index + 1, { forceNew: true }).catch(error =>
               console.log('[Moxia] reset stage failed', error),
             );
           }
@@ -1497,7 +1138,6 @@ export function AiTabScreen() {
       <SessionSwitcherSheet
         visible={switcher}
         bookId={bookId}
-        excludeCapabilityKeys={STAGE_CAPABILITY_KEYS}
         presetNames={presetNameById}
         activeSessionId={session?.id ?? null}
         onSelect={target => {

@@ -31,9 +31,15 @@ describe('CARD_MODULES registry', () => {
     );
   });
 
-  it('skeleton bodies are the templates (never include the guide fence)', () => {
+  it('skeleton bodies include the guide block so read_template returns it', () => {
     for (const skeleton of SKELETON_PROMPTS) {
-      expect(skeleton.content).not.toContain(GUIDE_FENCE);
+      const module = getCardModule(skeleton.key);
+      if (module?.guide) {
+        expect(skeleton.content).toContain(GUIDE_FENCE);
+        expect(skeleton.content).toContain(module.guide);
+      } else {
+        expect(skeleton.content).not.toContain(GUIDE_FENCE);
+      }
     }
   });
 

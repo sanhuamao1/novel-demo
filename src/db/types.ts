@@ -128,6 +128,8 @@ export type AiSessionRow = {
   book_id: string | null;
   /** Bound capability key; `'chat'` = default dialogue. */
   capability_key: string;
+  /** 导向 stage tag (`'setup'|'world'|…`); null = a normal chat session. */
+  stage_key: string | null;
   /** Bound user preset id; null = no preset. */
   preset_id: string | null;
   /** JSON `SessionConfig`: { attachments, instruction, model }. */

@@ -7,14 +7,14 @@ import { queryAll } from '../db/sql';
 import type { ParsedCard } from './cards';
 import { adoptCards } from './adoptCards';
 import { mergeContentRefs, type ContentRef } from './contentRefs';
-import { CAPABILITY, CATEGORY } from './keys';
+import { CATEGORY } from './keys';
 
 /**
  * 「导向」分阶段创作流。
  *
- * 每个环节都绑定一个能力（= 一套系统提示词），环节之间天然是不同会话，从而
- * 「重置上下文」。本轮只接通①作品与核心人物，②–⑤ `capabilityKey` 为 null
- * 表示尚未接线（UI 置灰 / 未接通）。
+ * 每个环节就是一个带 `stage_key` 的普通对话会话（不是「能力」）。环节之间是
+ * 不同会话，从而「重置上下文」。阶段的简单指令写入会话 config.instruction，
+ * 行为等同默认对话（检索 + 工具），产出走 emit_cards / ask_question。
  *
  * 进度不额外存状态：直接由书内数据推导（作品/总纲文档有正文、人物/篇纲有卡片等）。
  */
@@ -26,50 +26,64 @@ export type StageDef = {
   label: string;
   /** 行动区标题。 */
   title: string;
-  /** 该环节绑定的能力；null = 尚未接通。 */
-  capabilityKey: string | null;
+  /** 是否已接通（未接通的环节 UI 置灰、不可进入）。 */
+  enabled: boolean;
+  /** 该阶段的简单系统指令（写入会话 config.instruction）；缺省 = 无。 */
+  instruction?: string;
   /**
-   * 空会话时自动填入的首句（仅「导向」阶段用）。缺省 = 不预填
+   * 空会话时自动填入的首句用户输入。缺省 = 不预填
    * （阶段①靠用户输入/灵感，其余阶段进入即预填生成指令）。
    */
   kickoff?: string;
 };
+
+const SETUP_INSTRUCTION =
+  '你是网文创意助手，正在「作品与核心人物」阶段。根据用户的灵感，用 emit_cards 同时产出作品卡与核心人物卡：' +
+  '先用 read_template 读取 key 为「work」的骨架并按其小节与 guide 撰写作品卡；' +
+  '再据此用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（角色类型填「主角」），' +
+  '再加与主线紧密相关的核心角色 1–3 张（按作用填「配角」或「反派」）。' +
+  '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成世界设定或剧情。';
+
+const WORLD_INSTRUCTION =
+  '你是网文创意助手，正在「故事基础建设」阶段。基于作品卡与核心人物卡，用 emit_cards 建立故事真正需要的世界观：' +
+  '先用 read_template 读取 key 为「world」的骨架并按其小节与 guide 撰写；' +
+  '按故事需要补充地点（key「place」）与组织（key「org」），非必需时可不产出。' +
+  '需要用户做选择时用 ask_question 追问。';
 
 export const STAGES: StageDef[] = [
   {
     key: 'setup',
     label: '作品·人物',
     title: '作品与核心人物',
-    capabilityKey: CAPABILITY.map_work,
+    enabled: true,
+    instruction: SETUP_INSTRUCTION,
   },
   {
     key: 'world',
     label: '世界',
     title: '故事基础建设',
-    capabilityKey: CAPABILITY.map_world,
-    kickoff: '请基于作品卡与核心人物卡，建立故事所需的世界观，地点。再按需补充组织。',
+    enabled: true,
+    instruction: WORLD_INSTRUCTION,
+    kickoff: '请基于作品卡与核心人物卡，建立故事所需的世界观、地点。再按需补充组织。',
   },
-  { key: 'event', label: '素材', title: '故事要素准备', capabilityKey: null },
-  { key: 'overall', label: '总纲', title: '全书规划', capabilityKey: null },
-  { key: 'volume', label: '篇纲', title: '分篇规划', capabilityKey: null },
+  { key: 'event', label: '素材', title: '故事要素准备', enabled: false },
+  { key: 'overall', label: '总纲', title: '全书规划', enabled: false },
+  { key: 'volume', label: '篇纲', title: '分篇规划', enabled: false },
 ];
 
-/**
- * Capabilities that back 导向 stages. Sessions bound to these are 导向
- * conversations and must never surface in 常规 chat history / initial pick.
- *
- * `map_character` / `map_outline` are retired stages, kept here so
- * conversations generated before they were retired stay hidden.
- */
-export const STAGE_CAPABILITY_KEYS: string[] = Array.from(
-  new Set([
-    ...STAGES.map(stage => stage.capabilityKey).filter(
-      (key): key is string => !!key,
-    ),
-    CAPABILITY.map_character,
-    CAPABILITY.map_outline,
-  ]),
-);
+const STAGE_BY_KEY = new Map(STAGES.map(stage => [stage.key, stage]));
+
+export function getStageByKey(key: string | null | undefined): StageDef | null {
+  if (!key) {
+    return null;
+  }
+  return STAGE_BY_KEY.get(key as StageKey) ?? null;
+}
+
+/** The instruction for a stage tag (empty string when none). */
+export function getStageInstruction(stageKey: string | null | undefined): string {
+  return getStageByKey(stageKey)?.instruction ?? '';
+}
 
 /** A stage's upstream cards: changing them can stale a downstream conversation. */
 export type StageDep = { categoryKey: string; filter?: (contentMd: string) => boolean };
@@ -101,7 +115,7 @@ export type StageProgress = {
 };
 
 export function stageEnabled(stage: StageDef): boolean {
-  return stage.capabilityKey !== null;
+  return stage.enabled;
 }
 
 /** The next wired stage after `from` (exclusive), or `null` when none. */

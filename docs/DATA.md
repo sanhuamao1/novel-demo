@@ -28,8 +28,8 @@ chapter_snapshots
   note? · locked · created_at
 
 md_templates
-  id PK · key?（内置骨架的稳定 key）· name · kind('skeleton')
-  content · sort · created_at · updated_at
+  id PK · key?（内置骨架的稳定 key）· name · kind('skeleton'|'rule')
+  content（正文模板 + 末尾 ```guide 生成指引）· sort · created_at · updated_at
 
 ai_configs
   id PK · name · base_url · api_key · model（默认模型）
@@ -54,7 +54,8 @@ lore_items
 
 ai_sessions
   id PK · book_id? FK（NULL=全局起书会话）
-  capability_key · preset_id? FK · config_json（SessionConfig）
+  capability_key（恒 'chat'）· stage_key?（'setup'|'world'|…；NULL=默认对话）
+  preset_id? FK · config_json（SessionConfig）
   ai_config_id? FK · model? · title · system_snapshot?
   pinned · unread · draft · turn_count · baseline_at
   last_message_at? · created_at · updated_at
@@ -75,7 +76,7 @@ app_settings
 | `currentBookId` | 当前打开的书 |
 | `aiLastModel` | 上次使用的 `{ configId, model }` |
 | `presetsVersion` | 播种时的 `PRESET_VERSION` |
-| `aiTabMode` | `chat` / `stage` |
+| `aiTabStage` | AI Tab 上次视图：`''`=默认对话 / 某阶段 key |
 | `loreActiveCategory:<bookId>` | 设定 Tab 上次分类 |
 | `capabilityOverrides` | `{ [capabilityKey]: { prompt?, model? } }` |
 
@@ -83,7 +84,7 @@ app_settings
 
 - 内置模板判定：`key IS NOT NULL`；内置模板可改名称 / 正文，不可删。
 - 分类 `key` 有值即预设分类：不可删、不可改 `placement` / `view`；可改名称、图标、关系设置、模板。
-- `card_template_id` 既是生成结构参考，也是「是否可 AI 生成」的依据。
+- `card_template_id` 仅决定「生成时读哪个骨架」：预设分类用自身 `key`，自定义分类用绑定的模板 `id`（透传给 `read_template`）。
 - 卡片标题唯一性由应用层处理，数据库不建唯一约束。
 
 ## 2. JSON 契约
@@ -105,25 +106,18 @@ type Relation = {
   raw: string;
 };
 
-// 预设 / 会话 / 能力关联内容的统一落库格式
+// 预设 / 会话关联内容的统一落库格式
 type ContentRef =
   | { kind: 'card'; id: string }
   | { kind: 'template'; id: string }
   | { kind: 'chapter'; id: string | 'current' }; // 'current' = 运行时本章
 
-// 能力在代码中描述的默认关联，建会话 / 存预设时解析为 ContentRef[]
-type CapabilitySource =
-  | { kind: 'template'; key: string }
-  | { kind: 'cards'; key: string; filter?: (contentMd: string) => boolean }
-  | { kind: 'chapter'; current: true };
-
 // ai_sessions.config_json
 type SessionConfig = {
   attachments: ContentRef[]; // 会话创建时的默认关联
   adoptedRefs?: ContentRef[]; // 会话中采纳/更新过的卡片，后续轮自动附加
-  instruction: string;      // 预设补充指令
+  instruction: string;      // 补充指令（导向阶段在此注入阶段 instruction）
   model?: SceneModelJson;   // 预设级模型覆盖
-  categoryId?: string;      // 仅通用 card 能力的生成目标分类
 };
 
 // presets.model_json / config_json.model / 能力 model
@@ -156,7 +150,6 @@ type MessageMeta = {
   type: 'text' | 'cards' | 'question';
   capabilityKey: string | null;
   error: string | null;
-  adopted?: boolean;       // 旧字段：整条回复全量采纳
   adoptedIndices?: number[];
   adoptedEntries?: {
     index: number;
@@ -228,25 +221,28 @@ type TextReply = { type: 'text'; content: string };
 
 内置 `kind='skeleton'`，key 与分类 key 一一对应（`work` / `character` / `place` / `org` / `item` / `world` / `outline_overall` / `outline_volume` / `event` / `narrative_goal` / `narrative_relation` / `narrative_growth` / `narrative_suspense` / `narrative_world` / `narrative_theme`）。
 
-每份来源是 `src/db/skeletons/<key>.md`：正文模板 + 末尾 `` ```guide `` 围栏内的生成指引。`prompts.ts` 的 `CARD_MODULES` 载入并派生 `SKELETON_PROMPTS`；指引只进提示词，永不写入 `md_templates`。
+每份来源是 `src/db/skeletons/<key>.md`：正文模板 + 末尾 `` ```guide `` 围栏内的生成指引。`prompts.ts` 的 `CARD_MODULES` 载入并派生 `SKELETON_PROMPTS`，**正文与 guide 一起入库** `md_templates.content`——`read_template` 读回即含 guide；`emit_cards` 要求正文剥离 ```guide，`lib/cards.ts` 再兜底剥离。
 
-### 3.3 能力（代码常量）
+### 3.3 能力（代码常量）与导向阶段
 
-| key | 名称 | 输出 | 默认 sources |
+能力共三项（`lib/capabilities.ts`）：
+
+| key | 名称 | kind |
+|---|---|---|
+| `chat` | 默认对话 | agent（检索 + 工具） |
+| `polish` | 润色 | text |
+| `summary` | 生成摘要 | text |
+
+导向阶段是 `ai_sessions.stage_key` 标记的普通会话（`lib/stages.ts` 的 `StageDef`）：每个阶段有一条简单 `instruction`（产出什么 + 读哪个骨架），会话行为等同 `chat`（全部工具），阶段之间靠不同 `stage_key` 会话「重置上下文」。
+
+| stage_key | 名称 | enabled | instruction |
 |---|---|---|---|
-| `chat` | 默认对话 | auto | 无 |
-| `polish` | 润色 | text | 无（用选区） |
-| `summary` | 生成摘要 | text | `chapter:current` |
-| `card` | 卡片生成 | auto | 运行时按入口 / 分类构造 |
-| `map_work` | 导向·作品与人物 | auto | `template:work` + `template:character` + `cards:work` |
-| `map_world` | 导向·故事基础建设 | auto | `template:world` + `template:place` + `template:org` |
-| `map_character` | 导向·核心人物 | auto | 旧导向②，已并入①；仅历史会话保留 |
-| `map_outline` | 总纲生成 | auto | `template:outline_overall` + `cards:work` + `cards:character` + `cards:world` |
+| `setup` | 作品·人物 | ✓ | 先读 `work` 骨架出作品卡，再读 `character` 出主角/核心角色 |
+| `world` | 世界 | ✓ | 读 `world`（按需 `place`/`org`）建基础设定 |
+| `event` / `overall` / `volume` | 素材/总纲/篇纲 | ✗ | 未接通 |
 
-- `card` 为单一通用能力：分类页「AI 生成」携带 `categoryId` 与 mode（`create` / `edit`）。
-- 卡片列表添加：分类模板 + 作品 + 世界观；更新：作品 + 世界观，当前卡作为 `@`。
-- 单文档更新：空正文带模板，非空带自身；作品 / 世界观互斥附带。
-- 能力 key 定义在 `lib/keys.ts`，能力实现与提示词在 `lib/capabilities.ts` / `db/prompts.ts`。
+- 卡片生成入口（分类页/预览/编辑「AI 生成」）打开默认对话并把 `lib/categoryPrompt.ts` 生成的提示词预填进输入框（预设分类传 `category.key`、自定义传 `card_template_id`，`read_template` 支持 `id` 参数）。
+- 阶段会话不进常规历史列表（`listSessions` 过滤 `stage_key IS NULL`）；重置 = 删该 `stage_key` 会话 + 原地新建。
 
 ## 4. 初始化
 

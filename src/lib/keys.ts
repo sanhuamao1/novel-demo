@@ -30,9 +30,4 @@ export const CAPABILITY = {
   chat: 'chat',
   polish: 'polish',
   summary: 'summary',
-  card: 'card',
-  map_work: 'map_work',
-  map_world: 'map_world',
-  map_character: 'map_character',
-  map_outline: 'map_outline',
 } as const;

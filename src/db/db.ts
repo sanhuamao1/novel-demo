@@ -86,17 +86,19 @@ async function syncPresetData(instance: DB): Promise<void> {
 }
 
 /**
- * Whether `ai_sessions` has the `baseline_at` column. A dev DB touched by an
- * obsolete build can be stuck at a `user_version` that already skipped the
- * migration that adds it, leaving every new session INSERT failing. Detecting
- * the missing column lets boot rebuild from scratch instead of crashing later.
+ * Whether `ai_sessions` has the columns a current build expects. A dev DB
+ * touched by an obsolete build can be stuck at a `user_version` that already
+ * skipped a migration, leaving INSERTs failing. Detecting a missing column lets
+ * boot rebuild from scratch instead of crashing later.
  */
-async function hasBaselineColumn(instance: DB): Promise<boolean> {
+async function hasRequiredSessionColumns(instance: DB): Promise<boolean> {
+  const required = ['baseline_at', 'stage_key'];
   try {
     const res = await instance.execute('PRAGMA table_info(ai_sessions)');
-    return (res.rows ?? []).some(
-      (row: { name?: string }) => row.name === 'baseline_at',
+    const names = new Set(
+      (res.rows ?? []).map((row: { name?: string }) => row.name),
     );
+    return required.every(name => names.has(name));
   } catch {
     return true; // Table not there yet (fresh DB) — migrate will create it.
   }
@@ -105,7 +107,7 @@ async function hasBaselineColumn(instance: DB): Promise<boolean> {
 async function openAndInit(): Promise<DB> {
   let instance = open({ name: DB_NAME, location: 'default' });
   // Rebuild if the schema drifted (stale user_version skipped a column add).
-  if (!(await hasBaselineColumn(instance))) {
+  if (!(await hasRequiredSessionColumns(instance))) {
     console.log('[Moxia] stale schema detected; recreating database');
     try {
       instance.close();

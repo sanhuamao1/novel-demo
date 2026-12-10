@@ -78,11 +78,14 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'read_template',
-    '读取一个骨架模板正文（按 key 或名称）。用于了解某分类的标准字段结构。',
+    '读取一个骨架模板（正文 + 末尾的 ```guide 生成指引）。可传 id（精确），或 key/名称（模糊）。用于了解某分类的标准字段结构与其生成指引。',
     {
       type: 'object',
-      properties: { key: { type: 'string', description: '模板 key 或名称' } },
-      required: ['key'],
+      properties: {
+        id: { type: 'string', description: '模板 id（精确匹配，优先于 key/name）' },
+        key: { type: 'string', description: '模板 key 或名称' },
+      },
+      required: [],
     },
   ),
   tool(
@@ -116,6 +119,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '- 模板里每个字段的（括号提示）只是填写说明，不是正文：删除括号内容，写成「字段：值」。\n' +
       '- 单选字段只写选中的一项；多选字段用「、」连接，不罗列全部候选。\n' +
       '- 模板末尾的 ```guide 代码块是内部生成指引，只供你判断，禁止把其内容写入正文。\n' +
+      '- 卡片正文里涉及其他卡片时直接写其名称（纯文本），不要使用 [[c:…]] / [[t:…]] 之类的引用语法，也不要写「待分配」等占位。\n' +
       '- 无内容或无意义的字段整行删除。\n' +
       '【新建与更新】\n' +
       '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
@@ -372,17 +376,24 @@ async function readCard(ctx: ToolContext, args: Record<string, unknown>): Promis
 }
 
 async function readTemplate(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
+  const id = asString(args.id).trim();
   const key = asString(args.key).trim();
-  if (!key) {
-    return { error: '缺少 key' };
+  if (!id && !key) {
+    return { error: '缺少 id 或 key' };
   }
-  const row = await queryOne<{ name: string; content: string }>(
-    ctx.db,
-    'SELECT name, content FROM md_templates WHERE key = ? OR name = ? LIMIT 1',
-    [key, key],
-  );
+  const row = id
+    ? await queryOne<{ name: string; content: string }>(
+        ctx.db,
+        'SELECT name, content FROM md_templates WHERE id = ? LIMIT 1',
+        [id],
+      )
+    : await queryOne<{ name: string; content: string }>(
+        ctx.db,
+        'SELECT name, content FROM md_templates WHERE key = ? OR name = ? LIMIT 1',
+        [key, key],
+      );
   if (!row) {
-    return { error: `未找到模板「${key}」` };
+    return { error: `未找到模板「${id || key}」` };
   }
   return { name: row.name, content: truncate(row.content) };
 }
