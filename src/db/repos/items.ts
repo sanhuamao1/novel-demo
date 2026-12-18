@@ -1,6 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
+import { normalizeAliases, parseAliases, serializeAliases } from '../../lib/aliases';
 import { makeId } from '../../lib/id';
-import { demoteRefs, rewriteName } from '../../lib/refs';
 import { rewriteRelationById } from '../../lib/relations';
 import {
   escapeLike,
@@ -11,13 +11,10 @@ import {
   run,
   type Executor,
 } from '../sql';
+import { deleteMentionsForSource, pruneSourceMentions } from './mentions';
 import type { CategoryRow, LoreItemRow } from '../types';
 
-export type CascadeCounts = { refCount: number; relationCount: number };
-
-function refLike(id: string): string {
-  return `%[[c:${id}|%`;
-}
+export type CascadeCounts = { relationCount: number };
 
 async function cascadeRename(
   tx: Executor,
@@ -25,43 +22,7 @@ async function cascadeRename(
 ): Promise<CascadeCounts> {
   const { id, bookId, newTitle } = input;
   const ts = now();
-  const like = refLike(id);
-  let refCount = 0;
   let relationCount = 0;
-
-  const items = await queryAll<{ id: string; content_md: string }>(
-    tx,
-    "SELECT id, content_md FROM lore_items WHERE book_id = ? AND content_md LIKE ? ESCAPE '\\'",
-    [bookId, like],
-  );
-  for (const row of items) {
-    const result = rewriteName(row.content_md, id, newTitle);
-    if (result.count > 0) {
-      await tx.execute('UPDATE lore_items SET content_md = ?, updated_at = ? WHERE id = ?', [
-        result.md,
-        ts,
-        row.id,
-      ]);
-      refCount += result.count;
-    }
-  }
-
-  const templates = await queryAll<{ id: string; content: string }>(
-    tx,
-    "SELECT id, content FROM md_templates WHERE content LIKE ? ESCAPE '\\'",
-    [like],
-  );
-  for (const row of templates) {
-    const result = rewriteName(row.content, id, newTitle);
-    if (result.count > 0) {
-      await tx.execute('UPDATE md_templates SET content = ?, updated_at = ? WHERE id = ?', [
-        result.md,
-        ts,
-        row.id,
-      ]);
-      refCount += result.count;
-    }
-  }
 
   const categories = await queryAll<{ id: string; relations_text: string }>(
     tx,
@@ -79,7 +40,7 @@ async function cascadeRename(
     }
   }
 
-  return { refCount, relationCount };
+  return { relationCount };
 }
 
 export async function listByCategory(db: Executor, categoryId: string): Promise<LoreItemRow[]> {
@@ -177,6 +138,7 @@ export async function getDocumentItem(db: Executor, categoryId: string): Promise
 export async function ensureDocumentItem(
   db: DB,
   category: CategoryRow,
+  options?: { title?: string },
 ): Promise<LoreItemRow | null> {
   if (category.view !== 'document') {
     return null;
@@ -188,7 +150,7 @@ export async function ensureDocumentItem(
   return createItem(db, {
     bookId: category.book_id ?? '',
     categoryId: category.id,
-    title: category.name,
+    title: options?.title?.trim() || category.name,
     content: '',
   });
 }
@@ -200,6 +162,7 @@ export async function createItem(
     categoryId: string;
     title?: string;
     content?: string;
+    aliases?: string[];
     /** Pre-generated id (e.g. a character card referenced by a work card). */
     id?: string;
   },
@@ -209,12 +172,13 @@ export async function createItem(
   const sort = await nextSort(db, 'lore_items', 'category_id = ?', [input.categoryId]);
   const title = input.title?.trim() || '未命名';
   const content = input.content ?? '';
+  const aliases_json = serializeAliases(normalizeAliases(input.aliases ?? []));
   await run(
     db,
     `INSERT INTO lore_items
-       (id, book_id, category_id, title, content_md, sort, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, input.bookId, input.categoryId, title, content, sort, ts, ts],
+       (id, book_id, category_id, title, content_md, aliases_json, sort, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, input.bookId, input.categoryId, title, content, aliases_json, sort, ts, ts],
   );
   return {
     id,
@@ -222,6 +186,7 @@ export async function createItem(
     category_id: input.categoryId,
     title,
     content_md: content,
+    aliases_json,
     pinned: 0,
     sort,
     created_at: ts,
@@ -240,11 +205,15 @@ export async function duplicateItem(db: DB, id: string): Promise<LoreItemRow | n
     categoryId: source.category_id,
     title: `${source.title} 副本`,
     content: source.content_md,
+    aliases: parseAliases(source.aliases_json),
   });
 }
 
 export async function deleteItem(db: DB, id: string): Promise<void> {
-  await run(db, 'DELETE FROM lore_items WHERE id = ?', [id]);
+  await db.transaction(async tx => {
+    await deleteMentionsForSource(tx, 'lore_item', id);
+    await tx.execute('DELETE FROM lore_items WHERE id = ?', [id]);
+  });
 }
 
 export async function renameItemCascade(
@@ -252,7 +221,7 @@ export async function renameItemCascade(
   input: { id: string; bookId: string; oldTitle: string; newTitle: string },
 ): Promise<CascadeCounts> {
   const title = input.newTitle.trim() || '未命名';
-  let counts: CascadeCounts = { refCount: 0, relationCount: 0 };
+  let counts: CascadeCounts = { relationCount: 0 };
   await db.transaction(async tx => {
     await tx.execute('UPDATE lore_items SET title = ?, updated_at = ? WHERE id = ?', [
       title,
@@ -268,66 +237,21 @@ export async function renameItemCascade(
   return counts;
 }
 
+/** Delete a card and clear mentions sourced from it; target mentions cascade. */
 export async function deleteItemCascade(
   db: DB,
   input: { id: string; bookId: string },
-): Promise<{ affected: number }> {
-  let affected = 0;
+): Promise<void> {
   await db.transaction(async tx => {
-    const row = await queryOne<{ title: string }>(
-      tx,
-      'SELECT title FROM lore_items WHERE id = ?',
-      [input.id],
-    );
-    if (!row) {
-      return;
-    }
-    const like = refLike(input.id);
-    const ts = now();
-
-    const items = await queryAll<{ id: string; content_md: string }>(
-      tx,
-      "SELECT id, content_md FROM lore_items WHERE book_id = ? AND id <> ? AND content_md LIKE ? ESCAPE '\\'",
-      [input.bookId, input.id, like],
-    );
-    for (const item of items) {
-      const result = demoteRefs(item.content_md, input.id, row.title);
-      if (result.count > 0) {
-        await tx.execute('UPDATE lore_items SET content_md = ?, updated_at = ? WHERE id = ?', [
-          result.md,
-          ts,
-          item.id,
-        ]);
-        affected += result.count;
-      }
-    }
-
-    const templates = await queryAll<{ id: string; content: string }>(
-      tx,
-      "SELECT id, content FROM md_templates WHERE content LIKE ? ESCAPE '\\'",
-      [like],
-    );
-    for (const template of templates) {
-      const result = demoteRefs(template.content, input.id, row.title);
-      if (result.count > 0) {
-        await tx.execute('UPDATE md_templates SET content = ?, updated_at = ? WHERE id = ?', [
-          result.md,
-          ts,
-          template.id,
-        ]);
-        affected += result.count;
-      }
-    }
-
+    await deleteMentionsForSource(tx, 'lore_item', input.id);
     await tx.execute('DELETE FROM lore_items WHERE id = ?', [input.id]);
   });
-  return { affected };
 }
 
 /** Save a card inside an existing transaction/executor (no nested `transaction`). */
 export async function saveItemIn(
   db: Executor,
-  input: { id: string; title: string; contentMd: string },
+  input: { id: string; title: string; contentMd: string; aliases?: string[] },
 ): Promise<CascadeCounts> {
   const title = input.title.trim() || '未命名';
   const ts = now();
@@ -337,11 +261,22 @@ export async function saveItemIn(
     [input.id],
   );
 
-  await run(
-    db,
-    'UPDATE lore_items SET title = ?, content_md = ?, updated_at = ? WHERE id = ?',
-    [title, input.contentMd, ts, input.id],
-  );
+  if (input.aliases !== undefined) {
+    const aliases_json = serializeAliases(input.aliases);
+    await run(
+      db,
+      'UPDATE lore_items SET title = ?, content_md = ?, aliases_json = ?, updated_at = ? WHERE id = ?',
+      [title, input.contentMd, aliases_json, ts, input.id],
+    );
+  } else {
+    await run(
+      db,
+      'UPDATE lore_items SET title = ?, content_md = ?, updated_at = ? WHERE id = ?',
+      [title, input.contentMd, ts, input.id],
+    );
+  }
+
+  await pruneSourceMentions(db, 'lore_item', input.id, input.contentMd);
 
   if (row && row.title !== title) {
     return cascadeRename(db, {
@@ -350,14 +285,14 @@ export async function saveItemIn(
       newTitle: title,
     });
   }
-  return { refCount: 0, relationCount: 0 };
+  return { relationCount: 0 };
 }
 
 export async function saveItem(
   db: DB,
-  input: { id: string; title: string; contentMd: string },
+  input: { id: string; title: string; contentMd: string; aliases?: string[] },
 ): Promise<CascadeCounts> {
-  let counts: CascadeCounts = { refCount: 0, relationCount: 0 };
+  let counts: CascadeCounts = { relationCount: 0 };
   await db.transaction(async tx => {
     counts = await saveItemIn(tx, input);
   });

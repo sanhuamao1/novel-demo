@@ -5,22 +5,7 @@ import {
   type ResolvedBlock,
   type RuntimeChapter,
 } from '../lib/contentRefs';
-import { findRefs } from '../lib/refs';
 
-/** Replace every `[[c:..]]` / `[[t:..]]` with its embedded display name. */
-export function inlineRefToName(md: string): string {
-  const refs = findRefs(md);
-  if (refs.length === 0) {
-    return md;
-  }
-  let out = '';
-  let last = 0;
-  for (const ref of refs) {
-    out += md.slice(last, ref.start) + ref.name;
-    last = ref.end;
-  }
-  return out + md.slice(last);
-}
 
 /**
  * Fence Markdown with backticks at least one longer than the longest run inside
@@ -46,7 +31,7 @@ function renderBlocks(blocks: ResolvedBlock[]): string {
   return blocks
     .map(item => {
       const label = item.refId ? `${item.label} [卡片ID: ${item.refId}]` : item.label;
-      return `### ${label}\n${fenced(inlineRefToName(item.content))}`;
+      return `### ${label}\n${fenced(item.content)}`;
     })
     .join('\n\n');
 }
@@ -81,7 +66,7 @@ export function renderRelated(blocks: ResolvedBlock[]): string | null {
  */
 export function assembleSystem(input: SystemAssemblyInput): string | null {
   const parts: string[] = [];
-  const body = input.prompt ? inlineRefToName(input.prompt).trim() : '';
+  const body = input.prompt ? input.prompt.trim() : '';
   if (body) {
     parts.push(body);
   }

@@ -1,0 +1,898 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>墨匣 Moxia · 项目数据关系草图</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --surface: #171e26;
+    --surface-2: #1f2933;
+    --border: #2b3642;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #38bdf8;
+    --warn: #fbbf24;
+    --soft: #c084fc;
+    --pk: #f472b6;
+    --fk: #34d399;
+    --line-fk: #38bdf8;
+    --line-json: #fbbf24;
+    --line-text: #c084fc;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .page {
+    padding: 28px 24px 48px;
+    max-width: 2200px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 20px;
+    margin: 0 0 6px;
+    font-weight: 700;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 0 0 20px;
+    line-height: 1.7;
+  }
+  .subtitle code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    padding: 12px 14px;
+    margin-bottom: 22px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .swatch { width: 24px; height: 0; border-top: 2px solid var(--line-fk); }
+  .swatch.json { border-color: var(--line-json); border-top-style: dashed; }
+  .swatch.text { border-color: var(--line-text); border-top-style: dotted; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .dot.pk { background: var(--pk); }
+  .dot.fk { background: var(--fk); }
+  .dot.new { background: var(--accent); }
+
+  .scroll {
+    overflow: auto;
+    padding-bottom: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: radial-gradient(circle at 1px 1px, rgba(255,255,255,0.035) 1px, transparent 0) 0 0 / 22px 22px;
+  }
+  .canvas {
+    position: relative;
+    margin: 0 auto;
+  }
+  #edges {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .node {
+    position: absolute;
+    z-index: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+  }
+  .node.new {
+    border-color: rgba(56, 189, 248, 0.65);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.12), 0 10px 26px rgba(0, 0, 0, 0.4);
+  }
+  .node-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .node.new .node-head { background: rgba(56, 189, 248, 0.12); }
+  .node-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .tag {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .node.new .tag {
+    border-color: rgba(56, 189, 248, 0.5);
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.1);
+  }
+  .note {
+    padding: 7px 12px;
+    font-size: 10.5px;
+    color: var(--muted);
+    border-bottom: 1px dashed var(--border);
+    line-height: 1.55;
+  }
+  .note strong { color: var(--text); font-weight: 600; }
+  .note code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--accent);
+    font-size: 10px;
+  }
+  .fields { padding: 6px 0; }
+  .field {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--text);
+  }
+  .field .key {
+    width: 42px;
+    flex: 0 0 auto;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-align: center;
+    padding: 1px 0;
+    border-radius: 3px;
+    transform: translateY(-1px);
+  }
+  .field .key.pk { color: var(--pk); background: rgba(244, 114, 182, 0.12); }
+  .field .key.fk { color: var(--fk); background: rgba(52, 211, 153, 0.12); }
+  .field .key.pkfk { color: var(--pk); background: linear-gradient(90deg, rgba(244,114,182,0.16), rgba(52,211,153,0.16)); }
+  .field .key.uk { color: var(--warn); background: rgba(251, 191, 36, 0.12); }
+  .field .key.sp { width: 42px; }
+  .field .fname {
+    flex: 0 0 auto;
+    color: var(--text);
+  }
+  .field .desc {
+    flex: 1 1 0;
+    min-width: 0;
+    font-family: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 9.5px;
+    line-height: 1.35;
+    color: var(--muted);
+    text-align: right;
+    white-space: normal;
+  }
+
+  .edge-label-bg {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 9.5px;
+  }
+
+  .footnotes {
+    margin-top: 26px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-size: 12.5px;
+    line-height: 1.75;
+    color: var(--muted);
+  }
+  .card h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .card code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .card ul { margin: 0; padding-left: 18px; }
+  .card li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>墨匣 Moxia · 项目数据关系草图</h1>
+  <p class="subtitle">
+    全部表结构 + 事件 / 叙事线新增表。实线 = 数据库 FK；虚线 = JSON 字段软引用（无 FK 约束）；点线 = 行内引用 / 文本引用 / key 绑定 / 软 ID 引用。
+    卡片身份与正文统一在 <code>lore_items</code>；事件卡与叙事线卡不重复存正文。
+  </p>
+
+  <div class="legend">
+    <span><i class="dot new"></i>新增表</span>
+    <span><i class="dot pk"></i>PK 主键</span>
+    <span><i class="dot fk"></i>FK 外键</span>
+    <span><i class="swatch"></i>FK 外键关系（DB 强制）</span>
+    <span><i class="swatch json"></i>JSON 软引用（ContentRef / 模型配置等）</span>
+    <span><i class="swatch text"></i>行内引用 / 文本 / key / 软 ID 引用</span>
+  </div>
+
+  <div class="scroll">
+    <div class="canvas" id="canvas">
+      <svg id="edges" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+  </div>
+
+  <div class="footnotes">
+    <div class="card">
+      <h3>域划分</h3>
+      <ul>
+        <li><strong>书籍 / 章节</strong>：<code>books</code>、<code>chapters</code>、<code>chapter_snapshots</code>。</li>
+        <li><strong>卡片域</strong>：<code>lore_categories</code>、<code>lore_items</code>、<code>md_templates</code>。</li>
+        <li><strong>AI 域</strong>：<code>ai_configs</code>、<code>presets</code>、<code>ai_sessions</code>、<code>ai_messages</code>、<code>ai_traces</code>。</li>
+        <li><strong>事件 / 叙事线新增域</strong>：<code>event_details</code>、<code>event_places</code>、<code>event_chapters</code>、<code>event_volumes</code>、<code>narrative_beats</code>。</li>
+        <li><strong>设置</strong>：<code>app_settings</code>（键值表，无 FK）。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>新增表用途与约束</h3>
+      <ul>
+        <li><code>event_details</code>：事件卡 1:1 扩展（状态 / 类型 / 时空 / 结果）。地点用 <code>place_text</code> 自由文本，不必建地点卡。</li>
+        <li><code>event_places</code>：事件与地点卡可选多对多；<code>place_id</code> 应指向 place 分类卡。</li>
+        <li><code>event_chapters</code> / <code>event_volumes</code>：事件 ↔ 章节 / 篇纲多对多，<code>sort</code> 为章 / 篇内顺序。</li>
+        <li><code>narrative_beats</code>：叙事线 × 事件 = 一行事件元素（顺序 / 变化类型 / 变化描述 / 影响）；<code>UNIQUE(line_id, event_id)</code>。</li>
+        <li>叙事线不另建状态表：一条线就是按 <code>sort</code> 串起来的事件行。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>JSON / 软引用索引</h3>
+      <ul>
+        <li><code>presets.attachments_json</code>、<code>ai_sessions.config_json.attachments / adoptedRefs</code>：<code>ContentRef[]</code> → 卡片 <code>lore_items</code> / 模板 <code>md_templates</code> / 章节 <code>chapters</code>。</li>
+        <li><code>presets.model_json.configId</code>、<code>ai_sessions.config_json.model.configId</code> → <code>ai_configs.id</code>。</li>
+        <li><code>ai_messages.context_json / meta_json</code>：冻结的引用与卡片正文快照，不随卡片更新。</li>
+        <li><code>lore_items.content_md</code>：<code>[[c:id]]</code> 卡片互引、<code>[[t:id]]</code> 模板引用；<code>md_templates.content</code> 也可含 <code>[[c:id]]</code>。</li>
+        <li><code>lore_categories.relations_text / graph_layout_json</code> → 同分类 <code>lore_items.id</code>。</li>
+        <li><code>lore_categories.key</code> ↔ <code>md_templates.key</code>：预设分类与骨架模板按同 key 绑定（应用层）。</li>
+        <li><code>app_settings</code>：<code>currentBookId</code> → books；<code>aiLastModel</code> → ai_configs；<code>loreActiveCategory:&lt;bookId&gt;</code> → lore_categories；<code>capabilityOverrides</code> → 代码常量能力；<code>presetsVersion</code> / <code>aiTabStage</code>。</li>
+        <li>阶段依赖 <code>STAGE_DEPS</code>（代码常量）→ 按分类 <code>key</code> 判断上游卡片是否变更，无表。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>删除行为与排序</h3>
+      <ul>
+        <li>FK 标注了行为：<code>CASCADE</code>（随父删除）、<code>SET NULL</code>（删父置空）。新增关联表全部随卡片 / 章节级联删除。</li>
+        <li>排序：<code>narrative_beats.sort</code> 叙事线内顺序；<code>event_chapters.sort</code> / <code>event_volumes.sort</code> 章 / 篇内顺序；<code>lore_items.sort</code> 卡片顺序。</li>
+        <li><code>ai_traces.message_id</code> 无 FK 约束（软引用）；<code>ai_sessions.book_id</code> 可空 = 全局起书会话。</li>
+        <li>第一版不涉及 AI 写结构化关联：AI 仍只产出 Markdown 卡片，关联由界面手工建立。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const NODES = [
+    {
+      id: 'books', title: 'books', tag: '现有', x: 560, y: 20, w: 330,
+      fields: [
+        ['pk', 'id', '作品主键'],
+        ['', 'title', '书名'],
+        ['', 'status', 'writing / done / archived'],
+        ['', 'sort', '书架排序'],
+      ],
+    },
+    {
+      id: 'ai_configs', title: 'ai_configs', tag: '现有', x: 1540, y: 20, w: 330,
+      note: '一个配置 = 一个供应商 + 多组可选模型；api_key 本地明文存储。',
+      fields: [
+        ['pk', 'id', '配置主键'],
+        ['', 'name', '配置名称'],
+        ['', 'base_url', 'OpenAI 兼容接口地址'],
+        ['', 'api_key', '密钥（本地明文）'],
+        ['', 'model', '默认模型'],
+        ['', 'models_json', 'string[] 可选模型列表'],
+        ['', 'temperature', '采样温度'],
+        ['', 'max_tokens', '输出上限'],
+        ['', 'extra_json', 'provider / headers / body'],
+        ['', 'sort', '排序'],
+      ],
+    },
+    {
+      id: 'chapters', title: 'chapters', tag: '现有', x: 60, y: 250, w: 330,
+      note: '章纲在 outline 字段；volume_id 指向篇纲卡；正文不解析关联。',
+      fields: [
+        ['pk', 'id', '章节主键'],
+        ['fk', 'book_id', '→ books.id 级联删除'],
+        ['fk', 'volume_id', '→ lore_items.id 篇纲卡，删卡置空'],
+        ['', 'title', '章节标题'],
+        ['', 'outline', '章纲纯文本'],
+        ['', 'content', '正文纯文本'],
+        ['', 'status', 'pending / draft / done'],
+        ['', 'summary', '已写内容摘要（AI）'],
+        ['', 'sort', '章节顺序'],
+      ],
+    },
+    {
+      id: 'lore_categories', title: 'lore_categories', tag: '现有', x: 520, y: 250, w: 360,
+      note: '分类决定 placement / view / 关系规则；<code>key</code> 非空即预设分类。',
+      fields: [
+        ['pk', 'id', '分类主键'],
+        ['fk', 'book_id', '→ books.id 级联删除'],
+        ['fk', 'card_template_id', '→ md_templates.id 删模板置空'],
+        ['', 'name', '分类显示名'],
+        ['', 'icon', '图标 key'],
+        ['', 'placement', 'lore / outline / narrative'],
+        ['', 'view', 'card 多卡 / document 单文档'],
+        ['', 'key', '预设稳定标识（event/place…）'],
+        ['', 'enable_relation', '是否启用关系图'],
+        ['', 'rel_*', 'forward/both/own/desc 开关'],
+        ['', 'relations_text', '分类级关系纯文本'],
+        ['', 'graph_layout_json', '关系图节点坐标'],
+        ['', 'sort', '分类排序'],
+      ],
+    },
+    {
+      id: 'md_templates', title: 'md_templates', tag: '现有', x: 1040, y: 250, w: 330,
+      note: '正文模板 + 末尾 <code>```guide</code> 生成指引；内置模板按 <code>key</code> 稳定、不可删。',
+      fields: [
+        ['pk', 'id', '模板主键（被 [[t:id]] 引用）'],
+        ['', 'key', '内置骨架稳定标识（如 event）'],
+        ['', 'name', '模板名称'],
+        ['', 'kind', 'skeleton 骨架 / rule 规则'],
+        ['', 'content', '模板正文（可含 [[c:id]]）'],
+        ['', 'sort', '排序'],
+        ['', 'updated_at', '更新时间'],
+      ],
+    },
+    {
+      id: 'presets', title: 'presets', tag: '现有', x: 1540, y: 450, w: 340,
+      note: '按书保存的完整会话装配；attachments_json 为 <code>ContentRef[]</code>。',
+      fields: [
+        ['pk', 'id', '预设主键'],
+        ['fk', 'book_id', '→ books.id 级联删除'],
+        ['', 'name', '预设名'],
+        ['', 'icon', '图标'],
+        ['', 'capability_key', '能力 key（固定 chat）'],
+        ['', 'instruction', '补充指令'],
+        ['', 'attachments_json', 'ContentRef[] → 卡/模板/章'],
+        ['', 'model_json', '模型覆盖（configId → ai_configs）'],
+        ['', 'sort', '排序'],
+      ],
+    },
+    {
+      id: 'chapter_snapshots', title: 'chapter_snapshots', tag: '现有', x: 50, y: 740, w: 320,
+      note: '章节版本快照；按正文规范化哈希去重。',
+      fields: [
+        ['pk', 'id', '快照主键'],
+        ['fk', 'chapter_id', '→ chapters.id 级联删除'],
+        ['', 'content', '快照正文'],
+        ['', 'word_count', '字数'],
+        ['', 'content_hash', '内容哈希（去重）'],
+        ['', 'trigger', 'manual / rollback / ai_adopt / session / import'],
+        ['', 'note', '版本备注'],
+        ['', 'locked', '锁定（不计入清理上限）'],
+        ['', 'created_at', '创建时间'],
+      ],
+    },
+    {
+      id: 'lore_items', title: 'lore_items', tag: '现有 · 卡片身份层', x: 520, y: 760, w: 350,
+      note: '事件卡 / 叙事线卡 / 地点卡 / 篇纲卡都在这里；<code>content_md</code> 可含 <code>[[c:id]]</code> 与 <code>[[t:id]]</code>。',
+      fields: [
+        ['pk', 'id', '卡片主键（引用与关联表目标）'],
+        ['fk', 'book_id', '→ books.id 级联删除'],
+        ['fk', 'category_id', '→ lore_categories.id 级联删除'],
+        ['', 'title', '卡片标题'],
+        ['', 'content_md', 'Markdown 正文（[[c:id|名称]]）'],
+        ['', 'pinned', '置顶（0/1）'],
+        ['', 'sort', '分类内排序'],
+        ['', 'updated_at', '更新时间'],
+      ],
+    },
+    {
+      id: 'event_details', title: 'event_details', tag: '新增 · 1:1', isNew: true, x: 90, y: 1200, w: 330,
+      note: '只挂在事件分类卡片上；地点可不关联地点卡。',
+      fields: [
+        ['pkfk', 'item_id', '→ lore_items.id（1:1，随卡删除）'],
+        ['', 'status', 'occurred/confirmed/planned/tbd'],
+        ['', 'event_type', '触发/推进/转折/高潮/收尾/铺垫'],
+        ['', 'time_text', '故事内时间（自由文本）'],
+        ['', 'place_text', '发生地点（自由文本）'],
+        ['', 'outcome', '结果概要（起因-经过-结果）'],
+      ],
+    },
+    {
+      id: 'event_places', title: 'event_places', tag: '新增 · 可选多对多', isNew: true, x: 460, y: 1200, w: 300,
+      note: '地点卡可关联可不关联；<code>place_id</code> 应指向 place 分类卡。',
+      fields: [
+        ['pkfk', 'event_id', '→ lore_items.id（事件卡）'],
+        ['pkfk', 'place_id', '→ lore_items.id（地点卡）'],
+      ],
+    },
+    {
+      id: 'event_volumes', title: 'event_volumes', tag: '新增 · 多对多', isNew: true, x: 800, y: 1200, w: 310,
+      note: '规划期先挂篇纲，写到时再落到章节；<code>sort</code> 为篇内顺序。',
+      fields: [
+        ['pkfk', 'event_id', '→ lore_items.id（事件卡）'],
+        ['pkfk', 'volume_id', '→ lore_items.id（篇纲卡）'],
+        ['', 'sort', '事件在本篇内顺序'],
+      ],
+    },
+    {
+      id: 'narrative_beats', title: 'narrative_beats', tag: '新增 · 核心', isNew: true, x: 1150, y: 1200, w: 330,
+      note: '叙事线 × 事件 = 一行事件元素；同一事件可出现在多条线，各自记录顺序、变化与影响。',
+      fields: [
+        ['pk', 'id', '行主键'],
+        ['fk', 'line_id', '→ lore_items.id（叙事线卡）'],
+        ['fk', 'event_id', '→ lore_items.id（事件卡）'],
+        ['uk', 'line_id + event_id', '同一事件在同线只记一行'],
+        ['', 'sort', '行在本线内顺序'],
+        ['', 'change_type', '成长/关系/信息/格局变化等'],
+        ['', 'change_text', '变化描述（变化前 → 变化后）'],
+        ['', 'impact', '影响 / 对主线改变了什么'],
+        ['', 'updated_at', '更新时间'],
+      ],
+    },
+    {
+      id: 'event_chapters', title: 'event_chapters', tag: '新增 · 多对多', isNew: true, x: 90, y: 1560, w: 330,
+      note: '事件落点：一个事件可跨多章；<code>sort</code> 为章内顺序。',
+      fields: [
+        ['pkfk', 'event_id', '→ lore_items.id（事件卡）'],
+        ['pkfk', 'chapter_id', '→ chapters.id'],
+        ['', 'sort', '事件在本章内顺序'],
+      ],
+    },
+    {
+      id: 'app_settings', title: 'app_settings', tag: '现有', x: 840, y: 1680, w: 340,
+      note: '键值表（无 FK）：<code>currentBookId</code>→books；<code>aiLastModel</code>→ai_configs；<code>loreActiveCategory:&lt;bookId&gt;</code>→lore_categories；<code>capabilityOverrides</code>→代码能力；<code>presetsVersion</code>；<code>aiTabStage</code>。',
+      fields: [
+        ['pk', 'key', '设置键'],
+        ['', 'value', '值（JSON 或字符串）'],
+      ],
+    },
+    {
+      id: 'ai_sessions', title: 'ai_sessions', tag: '现有', x: 1540, y: 900, w: 340,
+      note: '<code>book_id</code> 为空 = 全局起书会话；<code>stage_key</code> 非空 = 导向阶段会话。',
+      fields: [
+        ['pk', 'id', '会话主键'],
+        ['fk', 'book_id', '→ books.id 可空，级联删除'],
+        ['fk', 'preset_id', '→ presets.id 删预设置空'],
+        ['fk', 'ai_config_id', '→ ai_configs.id 删配置置空'],
+        ['', 'capability_key', '恒为 chat'],
+        ['', 'stage_key', 'setup/world/event/overall/volume'],
+        ['', 'config_json', 'attachments/adoptedRefs 等'],
+        ['', 'model', '本会话模型'],
+        ['', 'title', '会话标题'],
+        ['', 'system_snapshot', '首轮冻结系统提示'],
+        ['', 'turn_count', '轮数'],
+        ['', 'baseline_at', '首次生成时间（阶段过期判断）'],
+        ['', 'last_message_at', '最近消息时间'],
+        ['', 'pinned/unread/draft', '置顶/未读/草稿'],
+      ],
+    },
+    {
+      id: 'ai_messages', title: 'ai_messages', tag: '现有', x: 1540, y: 1480, w: 330,
+      note: '<code>meta_json</code> 记录卡片草稿与逐卡采纳；<code>context_json</code> 冻结本轮 @ 关联快照。',
+      fields: [
+        ['pk', 'id', '消息主键'],
+        ['fk', 'session_id', '→ ai_sessions.id 级联删除'],
+        ['', 'role', 'user / assistant / system'],
+        ['', 'content', '消息正文'],
+        ['', 'status', 'streaming / done / error / aborted'],
+        ['', 'context_json', 'FrozenContext（turnRefs/turnRender）'],
+        ['', 'meta_json', 'MessageMeta（草稿/采纳）'],
+        ['', 'sort', '消息顺序'],
+        ['', 'created_at', '创建时间'],
+      ],
+    },
+    {
+      id: 'ai_traces', title: 'ai_traces', tag: '现有', x: 1540, y: 1920, w: 330,
+      note: '只做展示，不回灌聊天历史；<code>message_id</code> 无 FK 约束（软引用）。',
+      fields: [
+        ['pk', 'id', '轨迹主键'],
+        ['fk', 'session_id', '→ ai_sessions.id 级联删除'],
+        ['', 'message_id', '关联消息（软引用，无 FK）'],
+        ['', 'step_index', '步骤序号'],
+        ['', 'kind', 'reasoning / tool'],
+        ['', 'tool', '工具名'],
+        ['', 'args_json', '工具参数'],
+        ['', 'result_digest', '结果摘要'],
+        ['', 'status', '状态'],
+        ['', 'created_at', '创建时间'],
+      ],
+    },
+  ];
+
+  const EDGES = [
+    // ---- 现有 FK ----
+    { from: ['books', 'bottom', 0.25], to: ['chapters', 'top', 0.35], kind: 'fk', label: '1:N · book_id' },
+    { from: ['books', 'bottom', 0.55], to: ['lore_categories', 'top', 0.5], kind: 'fk', label: '1:N · book_id' },
+    {
+      from: ['books', 'right', 0.35], to: ['lore_items', 'right', 0.08], kind: 'fk',
+      via: [[960, 80], [960, 790]], label: '1:N · book_id',
+    },
+    {
+      from: ['books', 'right', 0.7], to: ['presets', 'top', 0.15], kind: 'fk',
+      via: [[1420, 146], [1420, 430]], label: '1:N · book_id',
+    },
+    {
+      from: ['books', 'right', 0.85], to: ['ai_sessions', 'left', 0.1], kind: 'fk',
+      via: [[1490, 175], [1490, 940]], label: '1:N · book_id（可空=全局）',
+    },
+    { from: ['chapters', 'bottom', 0.25], to: ['chapter_snapshots', 'top', 0.5], kind: 'fk', label: '1:N · chapter_id' },
+    { from: ['md_templates', 'left', 0.45], to: ['lore_categories', 'right', 0.35], kind: 'fk', label: '1:N · card_template_id' },
+    { from: ['lore_categories', 'bottom', 0.5], to: ['lore_items', 'top', 0.5], kind: 'fk', label: '1:N · category_id' },
+    { from: ['lore_items', 'top', 0.15], to: ['chapters', 'bottom', 0.8], kind: 'fk', label: '1:N · volume_id（篇纲卡）' },
+
+    // ---- 新增 FK ----
+    { from: ['lore_items', 'bottom', 0.05], to: ['event_details', 'top', 0.85], kind: 'fk', label: '1:1 · item_id' },
+    { from: ['lore_items', 'bottom', 0.22], to: ['event_places', 'top', 0.5], kind: 'fk', label: 'event_id / place_id' },
+    { from: ['lore_items', 'bottom', 0.55], to: ['event_volumes', 'top', 0.5], kind: 'fk', label: 'event_id / volume_id' },
+    { from: ['lore_items', 'bottom', 0.9], to: ['narrative_beats', 'top', 0.35], kind: 'fk', label: 'line_id / event_id' },
+    { from: ['lore_items', 'bottom', 0.02], to: ['event_chapters', 'right', 0.35], kind: 'fk', label: '1:N · event_id' },
+    {
+      from: ['chapters', 'left', 0.9], to: ['event_chapters', 'left', 0.35], kind: 'fk',
+      via: [[25, 583], [25, 1630]], label: '1:N · chapter_id',
+    },
+
+    // ---- AI 域 FK ----
+    { from: ['presets', 'bottom', 0.45], to: ['ai_sessions', 'top', 0.4], kind: 'fk', label: '1:N · preset_id' },
+    {
+      from: ['ai_configs', 'right', 0.85], to: ['ai_sessions', 'right', 0.12], kind: 'fk',
+      via: [[1940, 310], [1940, 960]], label: '1:N · ai_config_id',
+    },
+    { from: ['ai_sessions', 'bottom', 0.5], to: ['ai_messages', 'top', 0.5], kind: 'fk', label: '1:N · session_id' },
+    {
+      from: ['ai_sessions', 'right', 0.85], to: ['ai_traces', 'right', 0.2], kind: 'fk',
+      via: [[1940, 1308], [1940, 1992]], label: '1:N · session_id',
+    },
+
+    // ---- 行内 / 文本软引用 ----
+    {
+      from: ['lore_items', 'top', 0.9], to: ['md_templates', 'left', 0.75], kind: 'text', both: true,
+      label: '[[c:id]] / [[t:id]] 行内引用',
+    },
+    {
+      from: ['lore_items', 'left', 0.3], to: ['lore_items', 'left', 0.5], kind: 'text',
+      label: '[[c:id]] 卡片互引',
+    },
+    {
+      from: ['lore_categories', 'right', 0.88], to: ['lore_items', 'right', 0.08], kind: 'text',
+      label: 'relations_text / 布局',
+    },
+    {
+      from: ['lore_categories', 'right', 0.12], to: ['md_templates', 'left', 0.18], kind: 'text', both: true,
+      label: '同 key 绑定',
+    },
+    {
+      from: ['ai_messages', 'bottom', 0.5], to: ['ai_traces', 'top', 0.45], kind: 'text',
+      label: 'message_id（软引用）',
+    },
+
+    // ---- JSON 软引用 ----
+    {
+      from: ['ai_configs', 'bottom', 0.8], to: ['presets', 'top', 0.8], kind: 'json',
+      label: 'model_json.configId',
+    },
+    {
+      from: ['presets', 'left', 0.5], to: ['lore_items', 'right', 0.28], kind: 'json',
+      label: 'ContentRef[] → 卡/模板/章',
+    },
+    {
+      from: ['presets', 'left', 0.12], to: ['md_templates', 'right', 0.8], kind: 'json',
+      label: 'ContentRef[]',
+    },
+    {
+      from: ['ai_sessions', 'left', 0.12], to: ['lore_items', 'right', 0.55], kind: 'json',
+      label: 'config_json ContentRef[]',
+    },
+  ];
+
+  const EDGE_STYLE = {
+    fk: { color: '#38bdf8', width: 1.8, dash: '' },
+    json: { color: '#fbbf24', width: 1.6, dash: '6 4' },
+    text: { color: '#c084fc', width: 1.6, dash: '1.5 4' },
+  };
+
+  const DIR = {
+    top: [0, -1],
+    bottom: [0, 1],
+    left: [-1, 0],
+    right: [1, 0],
+  };
+
+  const canvas = document.getElementById('canvas');
+  const svg = document.getElementById('edges');
+  const NS = 'http://www.w3.org/2000/svg';
+
+  function svgEl(name, attrs) {
+    const el = document.createElementNS(NS, name);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function renderNodes() {
+    for (const node of NODES) {
+      const el = document.createElement('div');
+      el.className = 'node' + (node.isNew ? ' new' : '');
+      el.id = node.id;
+      el.style.left = node.x + 'px';
+      el.style.top = node.y + 'px';
+      el.style.width = node.w + 'px';
+
+      const fieldsHtml = node.fields
+        .map(([key, name, desc]) => {
+          const k = key || 'sp';
+          const label = key === 'pkfk' ? 'PK/FK' : key === 'pk' ? 'PK' : key === 'fk' ? 'FK' : key === 'uk' ? 'UK' : '';
+          return (
+            `<div class="field">` +
+            `<span class="key ${k}">${label}</span>` +
+            `<span class="fname">${escapeHtml(name)}</span>` +
+            `<span class="desc">${escapeHtml(desc)}</span>` +
+            `</div>`
+          );
+        })
+        .join('');
+
+      el.innerHTML =
+        `<div class="node-head"><span class="node-name">${escapeHtml(node.title)}</span>` +
+        `<span class="tag">${escapeHtml(node.tag)}</span></div>` +
+        (node.note ? `<div class="note">${node.note}</div>` : '') +
+        `<div class="fields">${fieldsHtml}</div>`;
+
+      canvas.appendChild(el);
+    }
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function ensureMarkers() {
+    const defs = svgEl('defs', {});
+    for (const kind of Object.keys(EDGE_STYLE)) {
+      const color = EDGE_STYLE[kind].color;
+      for (const suffix of ['end', 'start']) {
+        const marker = svgEl('marker', {
+          id: `arrow-${kind}-${suffix}`,
+          viewBox: '0 0 10 10',
+          refX: suffix === 'end' ? 9 : 1,
+          refY: 5,
+          markerWidth: 7,
+          markerHeight: 7,
+          orient: 'auto',
+        });
+        marker.appendChild(
+          svgEl('path', {
+            d: suffix === 'end' ? 'M 0 1 L 10 5 L 0 9 z' : 'M 10 1 L 0 5 L 10 9 z',
+            fill: color,
+          }),
+        );
+        defs.appendChild(marker);
+      }
+    }
+    svg.appendChild(defs);
+  }
+
+  function anchorPoint(nodeId, side, t, box) {
+    const el = document.getElementById(nodeId);
+    const r = el.getBoundingClientRect();
+    const left = r.left - box.left;
+    const top = r.top - box.top;
+    const w = r.width;
+    const h = r.height;
+    switch (side) {
+      case 'top':
+        return { x: left + w * t, y: top };
+      case 'bottom':
+        return { x: left + w * t, y: top + h };
+      case 'left':
+        return { x: left, y: top + h * t };
+      case 'right':
+        return { x: left + w, y: top + h * t };
+      default:
+        return { x: left + w / 2, y: top + h / 2 };
+    }
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function cubicPath(p0, s0, p1, s1) {
+    const d0 = DIR[s0];
+    const d1 = DIR[s1];
+    const vert0 = s0 === 'top' || s0 === 'bottom';
+    const vert1 = s1 === 'top' || s1 === 'bottom';
+    const k0 = clamp((vert0 ? Math.abs(p1.y - p0.y) : Math.abs(p1.x - p0.x)) * 0.65, 24, 160);
+    const k1 = clamp((vert1 ? Math.abs(p1.y - p0.y) : Math.abs(p1.x - p0.x)) * 0.65, 24, 160);
+    const c0 = { x: p0.x + d0[0] * k0, y: p0.y + d0[1] * k0 };
+    const c1 = { x: p1.x + d1[0] * k1, y: p1.y + d1[1] * k1 };
+    return {
+      d: `M ${p0.x} ${p0.y} C ${c0.x} ${c0.y}, ${c1.x} ${c1.y}, ${p1.x} ${p1.y}`,
+      mid: {
+        x: (p0.x + 3 * c0.x + 3 * c1.x + p1.x) / 8,
+        y: (p0.y + 3 * c0.y + 3 * c1.y + p1.y) / 8,
+      },
+    };
+  }
+
+  function roundedPolyline(points, radius) {
+    const n = points.length;
+    if (n < 2) return '';
+    let d = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 1; i < n - 1; i++) {
+      const prev = points[i - 1];
+      const curr = points[i];
+      const next = points[i + 1];
+      const v1 = { x: prev.x - curr.x, y: prev.y - curr.y };
+      const v2 = { x: next.x - curr.x, y: next.y - curr.y };
+      const l1 = Math.hypot(v1.x, v1.y) || 1;
+      const l2 = Math.hypot(v2.x, v2.y) || 1;
+      const r = Math.min(radius, l1 / 2, l2 / 2);
+      const before = { x: curr.x + (v1.x / l1) * r, y: curr.y + (v1.y / l1) * r };
+      const after = { x: curr.x + (v2.x / l2) * r, y: curr.y + (v2.y / l2) * r };
+      d += ` L ${before.x} ${before.y} Q ${curr.x} ${curr.y} ${after.x} ${after.y}`;
+    }
+    const last = points[n - 1];
+    d += ` L ${last.x} ${last.y}`;
+    return d;
+  }
+
+  function polylineMidpoint(points) {
+    let total = 0;
+    const lengths = [];
+    for (let i = 1; i < points.length; i++) {
+      const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+      lengths.push(len);
+      total += len;
+    }
+    let target = total / 2;
+    for (let i = 0; i < lengths.length; i++) {
+      if (target <= lengths[i]) {
+        const ratio = lengths[i] ? target / lengths[i] : 0;
+        return {
+          x: points[i].x + (points[i + 1].x - points[i].x) * ratio,
+          y: points[i].y + (points[i + 1].y - points[i].y) * ratio,
+        };
+      }
+      target -= lengths[i];
+    }
+    return points[points.length - 1];
+  }
+
+  function drawEdges() {
+    while (svg.lastChild && svg.lastChild.tagName !== 'defs') {
+      svg.removeChild(svg.lastChild);
+    }
+    if (!svg.querySelector('defs')) {
+      ensureMarkers();
+    }
+
+    const box = canvas.getBoundingClientRect();
+    for (const edge of EDGES) {
+      const style = EDGE_STYLE[edge.kind];
+      const [fromNode, fromSide, fromT] = edge.from;
+      const [toNode, toSide, toT] = edge.to;
+      const p0 = anchorPoint(fromNode, fromSide, fromT, box);
+      const p1 = anchorPoint(toNode, toSide, toT, box);
+
+      let d;
+      let mid;
+
+      const isSelf = fromNode === toNode;
+      if (isSelf) {
+        const outX = fromSide === 'left' ? p0.x - 55 : p0.x + 55;
+        const points = [p0, { x: outX, y: p0.y }, { x: outX, y: p1.y }, p1];
+        d = roundedPolyline(points, 12);
+        mid = polylineMidpoint(points);
+      } else if (edge.via && edge.via.length > 0) {
+        const points = [p0, ...edge.via.map(([x, y]) => ({ x, y })), p1];
+        d = roundedPolyline(points, 14);
+        mid = polylineMidpoint(points);
+      } else {
+        const curve = cubicPath(p0, fromSide, p1, toSide);
+        d = curve.d;
+        mid = curve.mid;
+      }
+
+      const path = svgEl('path', {
+        d,
+        fill: 'none',
+        stroke: style.color,
+        'stroke-width': style.width,
+        'stroke-opacity': 0.9,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      });
+      if (style.dash) path.setAttribute('stroke-dasharray', style.dash);
+      path.setAttribute('marker-end', `url(#arrow-${edge.kind}-end)`);
+      if (edge.both) path.setAttribute('marker-start', `url(#arrow-${edge.kind}-start)`);
+      svg.appendChild(path);
+
+      if (edge.label) {
+        const text = svgEl('text', {
+          x: mid.x,
+          y: mid.y - 5,
+          'text-anchor': 'middle',
+          fill: style.color,
+          class: 'edge-label-bg',
+          'paint-order': 'stroke',
+          stroke: '#0f1419',
+          'stroke-width': 4,
+          'stroke-linejoin': 'round',
+        });
+        text.textContent = edge.label;
+        svg.appendChild(text);
+      }
+    }
+  }
+
+  function layout() {
+    renderNodes();
+    let maxX = 0;
+    let maxY = 0;
+    for (const node of NODES) {
+      const el = document.getElementById(node.id);
+      maxX = Math.max(maxX, node.x + el.offsetWidth);
+      maxY = Math.max(maxY, node.y + el.offsetHeight);
+    }
+    const width = Math.max(maxX + 120, 2040);
+    const height = maxY + 100;
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    schedule();
+  }
+
+  function draw() {
+    drawEdges();
+  }
+
+  let raf = 0;
+  function schedule() {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(draw);
+  }
+
+  window.addEventListener('resize', schedule);
+  window.addEventListener('load', schedule);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(schedule);
+  }
+  layout();
+  setTimeout(schedule, 80);
+  setTimeout(schedule, 300);
+})();
+</script>
+</body>
+</html>

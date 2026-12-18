@@ -69,7 +69,7 @@ src/
   hooks/         useAutosave / useUnsavedChangesGuard / useMarkdownEditor / useCardActions
   features/      shelf chapters outline lore templates settings ai
   components/    通用 UI：BottomSheet / Toast / Dialog / MarkdownView
-                 MessageBubble / RelationGraph / ContentRefPicker / ModelPicker / StageBar
+                 MessageBubble / RelationGraph / ContentRefPicker / ModelPicker
 ```
 
 ## 4. 数据层
@@ -99,7 +99,7 @@ src/
 - `lazy: false`、`freezeOnBlur: false`：切 Tab 不卸载、不重置。
 - 作品切换用 `key={bookId}` 重挂载整个 Tab 容器。
 - 底部 Tab 栏只在各栈一级页与 `ItemPreview` 显示；更深页面隐藏，并自行补 `insets.bottom`。
-- AI Tab 的 `tabBarHideOnKeyboard: false`；单一 AI 页，模型选择器上方用「对话」盒 + `StageBar` 盒并排，在两个容器间互斥切换（仅显示已启用阶段）。
+- AI Tab 的 `tabBarHideOnKeyboard: false`；单一 AI 页，模型选择器左侧是 `ViewPicker`（弹层内「常规」（对话）与「阶段」两列，阶段为竖向连线时间轴），在对话与各已启用阶段间互斥切换；阶段中时选择器右侧附重置入口。
 
 ## 6. 章节编辑与快照
 
@@ -139,29 +139,26 @@ async function snapshotChapter(chapterId, trigger, note?) {
 
 ## 7. 内容语法
 
-### 7.1 关联
+### 7.1 正文提及
 
-```
-[[c:<卡片id>|<显示名>]]
-[[t:<模板id>|<显示名>]]
-```
-
-- `lib/refs.ts`：`findRefs / insertRef / removeRef / rewriteName / demoteRefs`；名称中的 `|` `]` 转义。
-- 仅卡片正文与模板支持；章节正文不解析。
-- 删除卡片时扫描全书卡片正文与模板，把引用降级为纯文本并提示处数。
-- 拼进 AI 上下文时只还原为名称，不展开正文。
+- 正文不再插入 `[[c:…]]` / `[[t:…]]` 标记；直接写卡片标题或别名。
+- `lib/aliases.ts`：`lore_items.aliases_json` 解析 / 归一化；`lib/mentions.ts` 负责别名匹配（最长优先、跳过代码、ASCII 边界、歧义候选）、占位渲染与有效提及过滤。
+- `content_mentions` 保存用户确认结果；抽屉内点「识别引用」才扫描，确认时在单事务内先删后插（整批覆盖）。打开抽屉不自动扫描。
+- 卡片正文预览按 `content_mentions` 渲染可点击引用（`MarkdownView` 占位符 → `RefChip`）；章节编辑页不显示行内提及，仅有抽屉与右上角入口。
+- 保存正文时清理已不存在的提及（`pruneSourceMentions`）；删除卡片 / 章节清理来源记录，目标卡片删除由外键级联。
+- 拼进 AI 上下文时正文按原文名称拼入，不展开卡片。
 
 ### 7.2 Markdown
 
 - `react-native-marked` + 深色样式；支持标题、列表、粗斜体、行内代码、引用、分隔线、GFM 表格。
-- 渲染前用占位符替换关联，渲染后换回 `RefChip`，避免 `|` 被当成表格分隔符。
+- 渲染前用占位符替换已确认提及，渲染后换回 `RefChip`，避免名称中的字符破坏 Markdown。
 - 去掉首个块级元素的顶部间距，避免预览顶部空白。
 - `MarkdownView`（滚动）与 `MarkdownBlock`（气泡内）。
 
 ### 7.3 工具栏
 
 - 所有 Markdown 输入区共用；仅源码态显示。
-- `## / ### / - / 1.` 行首智能切换；`@` 插入关联。
+- `## / ### / - / 1.` 行首智能切换；不再提供 `@` 插入。
 - 点按钮不抢焦点，插入后用 `requestAnimationFrame` 复位光标。
 
 ### 7.4 关系

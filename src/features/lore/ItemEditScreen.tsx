@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,7 +17,8 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
-import { RefPicker } from '../../components/RefPicker';
+import { MentionDrawer } from '../../components/MentionDrawer';
+import { PromptDialog } from '../../components/PromptDialog';
 import { SaveIcon } from '../../components/SaveIcon';
 import { getDb } from '../../db/db';
 import { getCategory } from '../../db/repos/categories';
@@ -26,9 +28,10 @@ import {
   getItem,
   saveItem,
 } from '../../db/repos/items';
-import type { CategoryRow, LoreItemRow } from '../../db/types';
-import type { Sel } from '../../lib/refs';
-import { uniqueRefs } from '../../lib/refs';
+import { listMentionsForSource } from '../../db/repos/mentions';
+import type { CategoryRow, ContentMentionRow, LoreItemRow } from '../../db/types';
+import { normalizeAliases, parseAliases } from '../../lib/aliases';
+import { activeTargetCount } from '../../lib/mentions';
 import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import { useAutosave } from '../../hooks/useAutosave';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
@@ -56,31 +59,37 @@ export function ItemEditScreen() {
 
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [title, setTitle] = useState('');
+  const [aliases, setAliases] = useState<string[]>([]);
+  const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
+  const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   const itemRef = useRef<LoreItemRow | null>(null);
   const categoryRef = useRef<CategoryRow | null>(null);
   const titleRef = useRef('');
-  /** Last persisted { title, content } — the baseline for "dirty" checks. */
-  const savedRef = useRef({ title: '', content: '' });
+  const aliasesRef = useRef<string[]>([]);
+  /** Last persisted { title, content, aliases } — the baseline for "dirty" checks. */
+  const savedRef = useRef({ title: '', content: '', aliases: '[]' });
   /**
    * Immutable snapshot of a freshly created card (title + body as first loaded).
    * Autosave never updates it, so we can tell "never touched" apart from
    * "edited then autosaved" when deciding whether to discard on leave.
    */
-  const createdBaselineRef = useRef<{ title: string; content: string } | null>(null);
+  const createdBaselineRef = useRef<{
+    title: string;
+    content: string;
+    aliases: string;
+  } | null>(null);
   const createdRef = useRef(isNew === true);
   const loadedRef = useRef(false);
   const allowLeaveRef = useRef(false);
   const leavingRef = useRef(false);
   const titleInputRef = useRef<TextInputInstance | null>(null);
-  const pendingSelRef = useRef<Sel>({ start: 0, end: 0 });
 
   const {
     content,
     contentRef,
-    selectionRef,
     inputRef,
     setContent,
     handleChangeText,
@@ -88,7 +97,6 @@ export function ItemEditScreen() {
     heading,
     unordered,
     ordered,
-    insertRefAt,
   } = useMarkdownEditor();
 
   const save = useCallback(async () => {
@@ -98,13 +106,23 @@ export function ItemEditScreen() {
     }
     const nextTitle = titleRef.current.trim() || '未命名';
     const body = contentRef.current;
-    if (nextTitle === savedRef.current.title && body === savedRef.current.content) {
+    const aliasesJson = JSON.stringify(aliasesRef.current);
+    if (
+      nextTitle === savedRef.current.title &&
+      body === savedRef.current.content &&
+      aliasesJson === savedRef.current.aliases
+    ) {
       return;
     }
     try {
       const db = await getDb();
-      await saveItem(db, { id: item.id, title: nextTitle, contentMd: body });
-      savedRef.current = { title: nextTitle, content: body };
+      await saveItem(db, {
+        id: item.id,
+        title: nextTitle,
+        contentMd: body,
+        aliases: aliasesRef.current,
+      });
+      savedRef.current = { title: nextTitle, content: body, aliases: aliasesJson };
     } catch (error) {
       console.log('[Moxia] autosave item failed', error);
     }
@@ -114,20 +132,40 @@ export function ItemEditScreen() {
 
   const applyItem = useCallback(
     (item: LoreItemRow) => {
+      const itemAliases = parseAliases(item.aliases_json);
       itemRef.current = item;
       titleRef.current = item.title;
-      savedRef.current = { title: item.title, content: item.content_md };
+      aliasesRef.current = itemAliases;
+      savedRef.current = {
+        title: item.title,
+        content: item.content_md,
+        aliases: JSON.stringify(itemAliases),
+      };
       setTitle(item.title);
+      setAliases(itemAliases);
       setContent(item.content_md, {
         start: item.content_md.length,
         end: item.content_md.length,
       });
       if (createdRef.current && !createdBaselineRef.current) {
-        createdBaselineRef.current = { title: item.title, content: item.content_md };
+        createdBaselineRef.current = {
+          title: item.title,
+          content: item.content_md,
+          aliases: JSON.stringify(itemAliases),
+        };
       }
     },
     [setContent],
   );
+
+  const reloadMentions = useCallback(async (itemIdValue: string) => {
+    try {
+      const db = await getDb();
+      setMentionRows(await listMentionsForSource(db, 'lore_item', itemIdValue));
+    } catch (error) {
+      console.log('[Moxia] load item mentions failed', error);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const db = await getDb();
@@ -166,9 +204,10 @@ export function ItemEditScreen() {
     }
 
     applyItem(item);
+    await reloadMentions(item.id);
     loadedRef.current = true;
     setLoading(false);
-  }, [itemId, categoryId, applyItem]);
+  }, [itemId, categoryId, applyItem, reloadMentions]);
 
   useEffect(() => {
     load().catch(error => {
@@ -203,7 +242,9 @@ export function ItemEditScreen() {
       return false;
     }
     return (
-      titleRef.current.trim() === baseline.title && contentRef.current === baseline.content
+      titleRef.current.trim() === baseline.title &&
+      contentRef.current === baseline.content &&
+      JSON.stringify(aliasesRef.current) === baseline.aliases
     );
   }, []);
 
@@ -315,28 +356,33 @@ export function ItemEditScreen() {
     autosave.schedule();
   }, [ordered, autosave.schedule]);
 
-  const handleOpenPicker = useCallback(() => {
-    pendingSelRef.current = selectionRef.current;
-    setPickerOpen(true);
-  }, [selectionRef]);
-
-  const handleSelectRef = useCallback(
-    (selected: { id: string; title: string }) => {
-      insertRefAt(pendingSelRef.current, selected.id, selected.title);
+  const handleAddAlias = useCallback(
+    (value: string) => {
+      setAliasDialogOpen(false);
+      const next = normalizeAliases([...aliasesRef.current, value]);
+      if (next.length === aliasesRef.current.length) {
+        return;
+      }
+      aliasesRef.current = next;
+      setAliases(next);
       autosave.schedule();
     },
-    [insertRefAt, autosave.schedule],
+    [autosave.schedule],
   );
 
-  /** Refs already used in the body, shown as quick-insert chips above the bar. */
-  const bodyRefs = useMemo(() => uniqueRefs(content), [content]);
-
-  const handleInsertRef = useCallback(
-    (ref: { kind: 'card' | 'template'; id: string; name: string }) => {
-      insertRefAt(selectionRef.current, ref.id, ref.name, ref.kind);
+  const handleRemoveAlias = useCallback(
+    (alias: string) => {
+      const next = aliasesRef.current.filter(item => item !== alias);
+      aliasesRef.current = next;
+      setAliases(next);
       autosave.schedule();
     },
-    [insertRefAt, autosave.schedule, selectionRef],
+    [autosave.schedule],
+  );
+
+  const activeCount = useMemo(
+    () => activeTargetCount(content, mentionRows),
+    [content, mentionRows],
   );
 
   if (loading) {
@@ -382,12 +428,53 @@ export function ItemEditScreen() {
           <Text style={styles.aiText}>AI</Text>
         </Pressable>
         <Pressable
+          onPress={() => setDrawerOpen(true)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="引用"
+          style={({ pressed }) => [styles.refButton, pressed && styles.buttonPressed]}>
+          <Text style={styles.refText}>
+            {activeCount > 0 ? `引用 ${activeCount}` : '引用'}
+          </Text>
+        </Pressable>
+        <Pressable
           onPress={handleSaveAndExit}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="保存并返回"
           style={({ pressed }) => [styles.saveButton, pressed && styles.buttonPressed]}>
           <SaveIcon color={colors.accent} size={22} />
+        </Pressable>
+      </View>
+
+      <View style={styles.aliasRow}>
+        <Text style={styles.aliasLabel}>别名</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.aliasList}
+          keyboardShouldPersistTaps="handled">
+          {aliases.map(alias => (
+            <View key={alias} style={styles.aliasChip}>
+              <Text style={styles.aliasText} numberOfLines={1}>
+                {alias}
+              </Text>
+              <Pressable
+                onPress={() => handleRemoveAlias(alias)}
+                hitSlop={6}
+                accessibilityLabel={`删除别名 ${alias}`}>
+                <Text style={styles.aliasRemove}>×</Text>
+              </Pressable>
+            </View>
+          ))}
+        </ScrollView>
+        <Pressable
+          onPress={() => setAliasDialogOpen(true)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="添加别名"
+          style={({ pressed }) => [styles.aliasAdd, pressed && styles.buttonPressed]}>
+          <Text style={styles.aliasAddText}>＋</Text>
         </Pressable>
       </View>
 
@@ -412,17 +499,32 @@ export function ItemEditScreen() {
           onHeading={handleHeading}
           onUnordered={handleUnordered}
           onOrdered={handleOrdered}
-          onRef={handleOpenPicker}
-          refs={bodyRefs}
-          onInsertRef={handleInsertRef}
         />
       </KeyboardAvoidingView>
 
-      <RefPicker
-        visible={pickerOpen}
+      <PromptDialog
+        visible={aliasDialogOpen}
+        title="添加别名"
+        initialValue=""
+        placeholder="正文里用来称呼这张卡片的名称"
+        confirmLabel="添加"
+        onConfirm={handleAddAlias}
+        onCancel={() => setAliasDialogOpen(false)}
+      />
+
+      <MentionDrawer
+        visible={drawerOpen}
         bookId={itemRef.current.book_id}
-        onSelect={handleSelectRef}
-        onClose={() => setPickerOpen(false)}
+        sourceType="lore_item"
+        sourceId={itemRef.current.id}
+        content={content}
+        onClose={() => setDrawerOpen(false)}
+        onSaved={() => {
+          const id = itemRef.current?.id;
+          if (id) {
+            reloadMentions(id).catch(() => {});
+          }
+        }}
       />
     </View>
   );
@@ -460,6 +562,68 @@ const styles = StyleSheet.create({
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  refButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    backgroundColor: 'rgba(52,211,153,0.16)',
+  },
+  refText: {
+    color: colors.success,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+  },
+  aliasRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+  },
+  aliasLabel: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+  },
+  aliasList: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  aliasChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: 140,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceAlt,
+  },
+  aliasText: {
+    color: colors.text,
+    fontSize: fontSize.xs,
+    flexShrink: 1,
+  },
+  aliasRemove: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  aliasAdd: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceAlt,
+  },
+  aliasAddText: {
+    color: colors.accent,
+    fontSize: fontSize.md,
+    fontWeight: '800',
+    lineHeight: 18,
   },
   aiButton: {
     paddingHorizontal: spacing.sm,

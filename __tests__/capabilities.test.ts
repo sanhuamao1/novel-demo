@@ -15,8 +15,8 @@ describe('card output rules', () => {
   const description = emitCards?.function.description ?? '';
 
   it('tells the model to write names as plain text, not [[c:…]] placeholders', () => {
-    expect(description).toContain('直接写其名称');
-    expect(description).toContain('待分配');
+    expect(description).toContain('title 只写名称本身');
+    expect(description).not.toContain('[[c:');
     expect(description).not.toContain('【卡片ID分配】');
   });
 

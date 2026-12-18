@@ -258,6 +258,8 @@ export type OpenSessionOptions = {
   /** Open/reuse a 导向 stage session with this tag. */
   stageKey?: string;
   presetId?: string | null;
+  /** Always create a fresh regular chat instead of reusing an empty one. */
+  forceNew?: boolean;
 };
 
 /**
@@ -278,16 +280,19 @@ export async function openSession(
     preset,
   });
 
-  // Stage sessions are singletons per (book, stage_key).
+  // Stage sessions are singletons per (book, stage_key), unless the caller
+  // explicitly asks for a fresh one (older ones stay in history).
   if (setup.stageKey) {
-    const existing = await findLatestByStage(db, bookId, setup.stageKey);
-    if (existing) {
-      return existing;
+    if (!options.forceNew) {
+      const existing = await findLatestByStage(db, bookId, setup.stageKey);
+      if (existing) {
+        return existing;
+      }
     }
     return createSession(db, sessionInput(bookId, setup));
   }
 
-  const empty = await findEmpty(db, bookId);
+  const empty = options.forceNew ? null : await findEmpty(db, bookId);
   if (empty && !(await hasMessages(db, empty.id))) {
     const same =
       empty.capability_key === setup.capabilityKey &&

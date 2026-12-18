@@ -81,9 +81,14 @@ export async function createBookWithPresets(
     }
 
     // 2. Document-type categories get one empty card each (作品 = book title,
-    // others = category name). No skeleton body is prefilled.
+    // others = category name). No skeleton body is prefilled. Lore documents
+    // (作品 / 世界观) are NOT auto-created — the user creates them on demand from
+    // the 文档 tab, so 设定 starts empty of them.
     for (const c of PRESET_CATEGORIES) {
       if (c.view !== 'document') {
+        continue;
+      }
+      if (c.placement === 'lore') {
         continue;
       }
       const categoryId = categoryIdByKey.get(c.key);

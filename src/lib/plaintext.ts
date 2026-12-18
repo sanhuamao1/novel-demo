@@ -3,16 +3,9 @@
  * Markdown/ref syntax without needing the M3 renderer.
  */
 
-const REF_RE = /\[\[(?:c|t):[^\]|]+\|([^\]]+)\]\]/g;
-
-/** Replace `[[c:id|name]]` / `[[t:id|name]]` refs with the display name. */
-function resolveRefs(md: string): string {
-  return md.replace(REF_RE, (_match, name: string) => name);
-}
-
 /** Strip the Markdown subset used in the app down to readable plain text. */
 export function stripMarkdown(md: string): string {
-  let text = resolveRefs(md);
+  let text = md;
 
   // Drop the internal ```guide block entirely (fence + body).
   text = text.replace(/```guide\b[\s\S]*?(?:```|$)/g, '');

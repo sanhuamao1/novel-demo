@@ -50,7 +50,13 @@ lore_categories
 
 lore_items
   id PK · book_id FK · category_id FK · title · content_md
-  pinned · sort · created_at · updated_at
+  aliases_json（string[]，正文识别用的别名）· pinned · sort · created_at · updated_at
+
+content_mentions（正文提及：已确认的识别结果，按来源整批覆盖）
+  id PK · book_id FK · source_type(lore_item|chapter) · source_id
+  target_item_id FK(lore_items ON DELETE CASCADE) · mention_text
+  occurrence_count · created_at · updated_at
+  唯一: (source_type, source_id, target_item_id, mention_text)
 
 ai_sessions
   id PK · book_id? FK（NULL=全局起书会话）

@@ -11,15 +11,17 @@ import {
 } from 'react-native';
 import { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
 import { tightenListMarkdown } from '../lib/mdNormalize';
-import type { RefToken } from '../lib/refs';
-import { maskRefs } from '../lib/refs';
+import type { MentionSelection, MentionToken } from '../lib/mentions';
+import { maskMentions } from '../lib/mentions';
 import { colors, fonts, fontSize, radius, spacing } from '../theme/tokens';
 import { RefChip } from './RefChip';
 
 type Props = {
   value: string;
+  /** Confirmed mentions; matching body text renders as clickable chips. */
+  mentions?: MentionSelection[];
   onRefPress?: (id: string) => void;
-  onRefRemove?: (ref: RefToken) => void;
+  onRefRemove?: (ref: MentionToken) => void;
   style?: StyleProp<ViewStyle>;
   /** Extra padding below the last line (e.g. bottom safe-area inset). */
   contentPaddingBottom?: number;
@@ -56,10 +58,10 @@ function splitPlaceholders(text: string): Segment[] {
 }
 
 type RefRendererOptions = {
-  tokens: RefToken[];
+  tokens: MentionToken[];
   selectable: boolean;
   onRefPress?: (id: string) => void;
-  onRefRemove?: (ref: RefToken) => void;
+  onRefRemove?: (ref: MentionToken) => void;
 };
 
 const LIST_ROW_STYLE = { flexDirection: 'row' as const, alignItems: 'flex-start' as const };
@@ -80,10 +82,10 @@ const listLayout = StyleSheet.create({
 });
 
 class RefRenderer extends Renderer {
-  private tokens: RefToken[];
+  private tokens: MentionToken[];
   private isSelectable: boolean;
   private onRefPress?: (id: string) => void;
-  private onRefRemove?: (ref: RefToken) => void;
+  private onRefRemove?: (ref: MentionToken) => void;
 
   /** Set once the first block-level element starts rendering. */
   private started = false;
@@ -382,18 +384,23 @@ const CONTENT_STYLE = { paddingHorizontal: spacing.lg, paddingVertical: spacing.
 /** Shared render pipeline so the scrolling and embedded variants never diverge. */
 function useMarkdownElements({
   value,
+  mentions,
   onRefPress,
   onRefRemove,
   selectable,
   styleOverrides,
 }: Pick<
   Props,
-  'value' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
+  'value' | 'mentions' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
 >): ReactNode {
   // Drop leading blank lines so a preview doesn't start with an empty block.
   const masked = useMemo(
-    () => maskRefs(tightenListMarkdown(value.replace(/^(?:[ \t\u3000]*\r?\n)+/, ''))),
-    [value],
+    () =>
+      maskMentions(
+        tightenListMarkdown(value.replace(/^(?:[ \t\u3000]*\r?\n)+/, '')),
+        mentions ?? [],
+      ),
+    [value, mentions],
   );
   const styles = useMemo(
     () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
@@ -423,6 +430,7 @@ function useMarkdownElements({
  */
 export function MarkdownView({
   value,
+  mentions,
   onRefPress,
   onRefRemove,
   style,
@@ -432,6 +440,7 @@ export function MarkdownView({
 }: Props) {
   const elements = useMarkdownElements({
     value,
+    mentions,
     onRefPress,
     onRefRemove,
     selectable,
@@ -458,6 +467,7 @@ export function MarkdownView({
  */
 export function MarkdownBlock({
   value,
+  mentions,
   onRefPress,
   onRefRemove,
   style,
@@ -466,6 +476,7 @@ export function MarkdownBlock({
 }: Props) {
   const elements = useMarkdownElements({
     value,
+    mentions,
     onRefPress,
     onRefRemove,
     selectable,

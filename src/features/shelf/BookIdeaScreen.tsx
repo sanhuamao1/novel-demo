@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
@@ -22,6 +23,7 @@ import { ChipSkeleton } from '../../components/Skeleton';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { MessageBubble } from '../../components/MessageBubble';
 import { ModelPicker } from '../../components/ModelPicker';
+import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
@@ -306,6 +308,7 @@ export function BookIdeaScreen() {
     if (!text) {
       return;
     }
+    Keyboard.dismiss();
     setInput('');
     submitText(text).catch(error => console.log('[Moxia] idea send failed', error));
   }, [input, submitText]);
@@ -389,17 +392,38 @@ export function BookIdeaScreen() {
     [navigation],
   );
 
-  /** Leave the current (history) conversation and start a fresh one. */
-  const handleNewConversation = useCallback(() => {
-    setInput('');
-    setHistoryOpen(false);
-    resolvedSessionIdRef.current = null;
-    if (sessionIdParam) {
-      navigation.setParams({ sessionId: undefined });
-    } else {
-      load().catch(error => console.log('[Moxia] new conversation failed', error));
+  /** Start a brand-new idea session and regenerate inspiration stories. */
+  const handleNewIdea = useCallback(async () => {
+    if (streaming && session) {
+      abort(session.id);
     }
-  }, [sessionIdParam, navigation, load]);
+    setHistoryOpen(false);
+    try {
+      const target = await openSession(null, { stageKey: 'setup', forceNew: true });
+      resolvedSessionIdRef.current = target.id;
+      if (sessionIdParam) {
+        navigation.setParams({ sessionId: undefined });
+      }
+      setSession(target);
+      setMessages([]);
+      setTracesByMessage(new Map());
+      setLiveByMessage(new Map());
+      setCanCreate(false);
+      setStreaming(false);
+      setInput('');
+      setSeeds([]);
+      stickToBottomRef.current = true;
+      // Regenerate stories for the fresh (empty) conversation.
+      seedsRequestedRef.current = true;
+      const model = modelChoice.configId
+        ? { configId: modelChoice.configId, model: modelChoice.model }
+        : null;
+      refreshSeeds(model).catch(error => console.log('[Moxia] idea seeds failed', error));
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '请稍后重试。');
+    }
+  }, [streaming, session, sessionIdParam, navigation, modelChoice, refreshSeeds, toast]);
 
   /** Create the book from all adopted cards, then enter the in-book 导向 mode. */
   const handleCreate = useCallback(async () => {
@@ -456,7 +480,11 @@ export function BookIdeaScreen() {
   );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.sm }]}>
+    <View
+      style={[
+        styles.container,
+        { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom },
+      ]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={styles.title} numberOfLines={1}>
@@ -464,7 +492,11 @@ export function BookIdeaScreen() {
         </Text>
         {sessionIdParam ? (
           <Pressable
-            onPress={handleNewConversation}
+            onPress={() => {
+              handleNewIdea().catch(error =>
+                console.log('[Moxia] new idea failed', error),
+              );
+            }}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="新对话"
@@ -558,6 +590,19 @@ export function BookIdeaScreen() {
               }}
               onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
             />
+            <Pressable
+              onPress={() => {
+                handleNewIdea().catch(error =>
+                  console.log('[Moxia] new idea failed', error),
+                );
+              }}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="生成灵感故事"
+              style={({ pressed }) => [styles.newIdeaButton, pressed && styles.seedPressed]}>
+              <ResetIcon color={colors.accent} size={15} />
+              <Text style={styles.newIdeaText}>生成灵感故事</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -667,6 +712,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xs,
     paddingBottom: spacing.xs,
+  },
+  newIdeaButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginLeft: 'auto',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  newIdeaText: {
+    color: colors.accent,
+    fontSize: fontSize.xs,
+    fontWeight: '700',
   },
   content: {
     flex: 1,

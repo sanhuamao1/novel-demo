@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Pressable,
@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { streamSummary } from '../../ai/summaryRuntime';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
+import { MentionDrawer } from '../../components/MentionDrawer';
 import { MenuIcon } from '../../components/MenuIcon';
 import { OutlineToggleIcon } from '../../components/EditorModeIcon';
 import { PromptDialog } from '../../components/PromptDialog';
@@ -32,9 +33,11 @@ import {
   updateChapterSummary,
   updateChapterTitle,
 } from '../../db/repos/chapters';
+import { listMentionsForSource } from '../../db/repos/mentions';
 import { createFromChapter } from '../../db/repos/versions';
-import type { ChapterStatus } from '../../db/types';
+import type { ChapterStatus, ContentMentionRow } from '../../db/types';
 import { listMenuCapabilities, type Capability } from '../../lib/capabilities';
+import { activeTargetCount } from '../../lib/mentions';
 import { relativeTime } from '../../lib/time';
 import { EditorAiBar, type AiAction } from './EditorAiBar';
 import { PolishPopover } from './PolishPopover';
@@ -77,6 +80,8 @@ export function ChapterEditorScreen() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryGenerating, setSummaryGenerating] = useState(false);
   const [menuCapabilities] = useState<Capability[]>(() => listMenuCapabilities());
+  const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [polish, setPolish] = useState<{
     capabilityKey: string;
     selection: string;
@@ -166,6 +171,15 @@ export function ChapterEditorScreen() {
     delay: AUTOSAVE_DELAY,
   });
 
+  const reloadMentions = useCallback(async () => {
+    try {
+      const db = await getDb();
+      setMentionRows(await listMentionsForSource(db, 'chapter', chapterId));
+    } catch (error) {
+      console.log('[Moxia] load chapter mentions failed', error);
+    }
+  }, [chapterId]);
+
   const load = useCallback(async () => {
     const db = await getDb();
     const chapter = await getChapter(db, chapterId);
@@ -198,8 +212,9 @@ export function ChapterEditorScreen() {
       pendingCursorRef.current = initial.length;
     }
     setText(initial);
+    await reloadMentions();
     loadedRef.current = true;
-  }, [chapterId]);
+  }, [chapterId, reloadMentions]);
 
   useEffect(() => {
     load().catch(error => console.log('[Moxia] load chapter failed', error));
@@ -475,6 +490,11 @@ export function ChapterEditorScreen() {
   ];
 
   // Menu capabilities drive the AI bar; each dispatches by its key.
+  const activeCount = useMemo(
+    () => activeTargetCount(text, mentionRows),
+    [text, mentionRows],
+  );
+
   const aiActions: AiAction[] = menuCapabilities.map(item =>
     item.key === 'summary'
       ? {
@@ -551,7 +571,25 @@ export function ChapterEditorScreen() {
         </Pressable>
       </View>
 
-      {aiActions.length > 0 ? <EditorAiBar actions={aiActions} /> : null}
+      {aiActions.length > 0 || view === 'body' ? (
+        <EditorAiBar
+          actions={aiActions}
+          trailing={
+            view === 'body' ? (
+              <Pressable
+                onPress={() => setDrawerOpen(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="引用"
+                style={({ pressed }) => [styles.refButton, pressed && styles.statusButtonPressed]}>
+                <Text style={styles.refText}>
+                  {activeCount > 0 ? `引用 ${activeCount}` : '引用'}
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
+        />
+      ) : null}
 
       {summaryOpen ? (
         <View style={styles.summaryPanel}>
@@ -633,6 +671,18 @@ export function ChapterEditorScreen() {
         onConfirm={handleSaveVersion}
         onCancel={() => setSavingVersion(false)}
       />
+
+      <MentionDrawer
+        visible={drawerOpen}
+        bookId={bookId ?? ''}
+        sourceType="chapter"
+        sourceId={chapterId}
+        content={text}
+        onClose={() => setDrawerOpen(false)}
+        onSaved={() => {
+          reloadMentions().catch(() => {});
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -674,6 +724,17 @@ const styles = StyleSheet.create({
   },
   statusButtonPressed: {
     opacity: 0.7,
+  },
+  refButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: 8,
+    backgroundColor: 'rgba(52,211,153,0.16)',
+  },
+  refText: {
+    color: colors.success,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
   },
   viewToggleActive: {
     backgroundColor: colors.accent,

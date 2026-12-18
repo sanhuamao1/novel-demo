@@ -485,6 +485,32 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('ALTER TABLE ai_sessions ADD COLUMN stage_key TEXT');
   },
+  // v23: card-level alias list + confirmed body mentions. `content_mentions`
+  // stores the user-confirmed recognition results (text -> card) for card and
+  // chapter bodies; it is rebuilt from scratch whenever the user re-runs
+  // recognition and confirmed.
+  async (db: DB) => {
+    await db.execute(
+      "ALTER TABLE lore_items ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'",
+    );
+    await db.execute(`
+      CREATE TABLE content_mentions (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        target_item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+        mention_text TEXT NOT NULL,
+        occurrence_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (source_type, source_id, target_item_id, mention_text)
+      );
+      CREATE INDEX idx_mentions_source ON content_mentions(source_type, source_id);
+      CREATE INDEX idx_mentions_target ON content_mentions(target_item_id);
+      CREATE INDEX idx_mentions_book ON content_mentions(book_id);
+    `);
+  },
 ];
 
 /** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */

@@ -20,7 +20,6 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
-import { StageBar } from '../../components/StageBar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { ModelPicker } from '../../components/ModelPicker';
@@ -96,6 +95,7 @@ import {
   type LiveStreamState,
 } from '../../ai/conversationStore';
 import { SessionSwitcherSheet } from './SessionSwitcherSheet';
+import { ViewPicker } from './ViewPicker';
 
 export function AiTabScreen() {
   const insets = useSafeAreaInsets();
@@ -244,7 +244,7 @@ export function AiTabScreen() {
         const db = await getDb();
         let target: AiSessionRow;
         if (!stage) {
-          target = await openSession(bookId);
+          target = await openSession(bookId, { forceNew: options.forceNew });
         } else {
           target = await openStageSession(db, bookId, stage.key, {
             forceNew: options.forceNew,
@@ -309,22 +309,23 @@ export function AiTabScreen() {
 
     let view: number;
     let refreshOnly = false;
-    if (viewInitializedRef.current) {
+    // Arriving from a card/category (prefill or itemId) always lands on 对话 and
+    // starts a fresh conversation, regardless of the previously active view.
+    const forceNew = !!(prefill || itemId);
+    if (prefill || itemId) {
+      viewInitializedRef.current = true;
+      view = 0;
+    } else if (viewInitializedRef.current) {
       view = activeViewRef.current;
-      refreshOnly = !prefill && !itemId;
+      refreshOnly = true;
     } else {
       viewInitializedRef.current = true;
-      if (prefill || itemId) {
-        // Opening the AI tab from a category card action always lands on chat.
-        view = 0;
-      } else {
-        const savedKey = await getAiTabStage(db);
-        const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
-        view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
-      }
+      const savedKey = await getAiTabStage(db);
+      const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
+      view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
     }
 
-    const current = await selectView(view, { refreshOnly });
+    const current = await selectView(view, { refreshOnly, forceNew });
 
     // Apply one-shot route params (pre-filled prompt / @-tagged card).
     if (current && (prefill || itemId)) {
@@ -603,6 +604,7 @@ export function AiTabScreen() {
     if (!text) {
       return;
     }
+    Keyboard.dismiss();
     setInput('');
     await submitText(text, pendingRefs);
   }, [input, pendingRefs, submitText]);
@@ -966,71 +968,50 @@ export function AiTabScreen() {
         )}
 
         {!loading ? (
-          <View style={styles.viewSelector}>
-            <Pressable
-              onPress={() => {
-                selectView(0).catch(error =>
+          <View style={styles.chips}>
+            <ViewPicker
+              activeView={activeView}
+              stages={(stageProgress?.stages ?? [])
+                .filter(stage => stage.enabled)
+                .map(stage => ({
+                  key: stage.key,
+                  label: stage.label,
+                  done: stage.done,
+                  enabled: stage.enabled,
+                }))}
+              onSelect={viewIndex => {
+                selectView(viewIndex).catch(error =>
                   console.log('[Moxia] switch view failed', error),
                 );
               }}
-              accessibilityRole="button"
-              accessibilityLabel="对话"
-              style={[styles.chatBox, activeView === 0 && styles.chatBoxActive]}>
-              <Text style={[styles.chatBoxText, activeView === 0 && styles.chatBoxTextActive]}>
-                对话
-              </Text>
-            </Pressable>
-            <View style={styles.stagesBox}>
-              <View style={styles.stageBarInner}>
-                <StageBar
-                  items={(stageProgress?.stages ?? [])
-                    .filter(stage => stage.enabled)
-                    .map(stage => ({
-                      key: stage.key,
-                      label: stage.label,
-                      done: stage.done,
-                      enabled: stage.enabled,
-                    }))}
-                  activeKey={mode === 'stage' && currentStage ? currentStage.key : ''}
-                  onSelect={key => {
-                    const idx = STAGES.findIndex(s => s.key === key);
-                    if (idx >= 0) {
-                      selectView(idx + 1).catch(error =>
-                        console.log('[Moxia] switch stage failed', error),
-                      );
-                    }
-                  }}
-                />
-              </View>
-              {stageReady && currentStage ? (
-                <Pressable
-                  onPress={() => setConfirmReset(true)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="重置本环节"
-                  style={styles.stageReset}>
-                  <ResetIcon color={colors.textMuted} size={18} />
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-
-        {mode === 'chat' || stageReady ? (
-          <View style={styles.chips}>
-            <ModelPicker
-              configs={configs}
-              configId={currentConfig?.id}
-              model={currentModel}
-              open="up"
-              onSelect={(configId, model) => {
-                handleModelSelect(configId, model).catch(error =>
-                  console.log('[Moxia] model select failed', error),
-                );
-              }}
-              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
             />
-            {thinkingChip}
+            {stageReady && currentStage ? (
+              <Pressable
+                onPress={() => setConfirmReset(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="重置本环节"
+                style={styles.stageReset}>
+                <ResetIcon color={colors.textMuted} size={18} />
+              </Pressable>
+            ) : null}
+            {mode === 'chat' || stageReady ? (
+              <>
+                <ModelPicker
+                  configs={configs}
+                  configId={currentConfig?.id}
+                  model={currentModel}
+                  open="up"
+                  onSelect={(configId, model) => {
+                    handleModelSelect(configId, model).catch(error =>
+                      console.log('[Moxia] model select failed', error),
+                    );
+                  }}
+                  onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+                />
+                {thinkingChip}
+              </>
+            ) : null}
           </View>
         ) : null}
 
@@ -1207,49 +1188,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: '800',
     lineHeight: 20,
-  },
-  viewSelector: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.xs,
-  },
-  chatBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    backgroundColor: colors.surfaceAlt,
-  },
-  chatBoxActive: {
-    borderColor: colors.accent,
-    backgroundColor: 'rgba(56,189,248,0.14)',
-  },
-  chatBoxText: {
-    color: colors.textMuted,
-    fontSize: fontSize.xs,
-    fontWeight: '800',
-  },
-  chatBoxTextActive: {
-    color: colors.accent,
-  },
-  stagesBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
-  },
-  stageBarInner: {
-    flex: 1,
   },
   stageReset: {
     width: 30,

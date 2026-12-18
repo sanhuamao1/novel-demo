@@ -7,10 +7,7 @@ type Props = {
   onRemove?: () => void;
 };
 
-/**
- * A reference token rendered as a chip. The display name comes from the token
- * itself (`[[c:id|name]]`), so a chip never needs an external name lookup.
- */
+/** A body mention rendered as a clickable chip. */
 export function RefChip({ name, onPress, onRemove }: Props) {
   return (
     <Text style={[styles.chip, styles.validChip]}>

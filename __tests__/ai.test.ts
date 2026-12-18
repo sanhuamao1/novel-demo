@@ -19,9 +19,9 @@ describe('assembleSystem', () => {
     expect(assembleSystem({ prompt: '' })).toBeNull();
   });
 
-  it('replaces card and template refs with their names in the body', () => {
+  it('keeps plain card names in the body unchanged', () => {
     const out = assembleSystem({
-      prompt: '参考 [[c:item1234|苏晚]] 与 [[t:preset_tpl_character|人物]]。',
+      prompt: '参考 苏晚 与 人物。',
     });
     expect(out).toBe('参考 苏晚 与 人物。');
     expect(out).not.toContain('## 关联内容');
@@ -32,7 +32,7 @@ describe('assembleSystem', () => {
     const out = assembleSystem({
       prompt: '生成卡片',
       related: [
-        { kind: 'card', label: '人物 · 苏晚', content: '人物正文，见 [[c:char2|李长风]]。' },
+        { kind: 'card', label: '人物 · 苏晚', content: '人物正文，见 李长风。' },
         { kind: 'template', label: '模板 · 人物', content: '## 基础\n- 身份：' },
         { kind: 'card', label: '地点 · 落雁城', content: '地点正文' },
       ],

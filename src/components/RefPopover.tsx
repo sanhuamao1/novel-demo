@@ -1,5 +1,6 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import type { MentionSelection } from '../lib/mentions';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { MarkdownView } from './MarkdownView';
 
@@ -7,6 +8,8 @@ type Props = {
   visible: boolean;
   name: string;
   content: string;
+  mentions?: MentionSelection[];
+  onRefPress?: (id: string) => void;
   onOpenItem?: () => void;
   onClose: () => void;
 };
@@ -42,6 +45,8 @@ export function RefPopover({
   visible,
   name,
   content,
+  mentions,
+  onRefPress,
   onOpenItem,
   onClose,
 }: Props) {
@@ -75,7 +80,12 @@ export function RefPopover({
           </View>
           <View style={styles.body}>
             {content.trim() ? (
-              <MarkdownView value={content} style={styles.markdown} />
+              <MarkdownView
+                value={content}
+                mentions={mentions}
+                onRefPress={onRefPress}
+                style={styles.markdown}
+              />
             ) : (
               <Text style={styles.empty}>这张卡片还没有正文。</Text>
             )}

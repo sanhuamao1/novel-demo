@@ -42,6 +42,7 @@ import { GridCard } from '../../components/GridCard';
 import { getDb } from '../../db/db';
 import {
   deleteCategory,
+  getCategory,
   listLoreCategories,
   listLoreDocuments,
   updateCategory,
@@ -58,11 +59,13 @@ import {
   renameItemCascade,
   setPinned,
 } from '../../db/repos/items';
+import { getBook } from '../../db/repos/books';
 import {
   setGraphLayout as saveGraphLayout,
   setRelationsText,
 } from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
+import { CATEGORY } from '../../lib/keys';
 import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
 import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
@@ -243,6 +246,22 @@ export function CategoryListScreen() {
   const tabRows = useMemo<CategoryRow[]>(() => [DOCS_TAB, ...cardCats], [cardCats]);
   const isDocsTab = activeCategoryId === DOCS_TAB_ID;
 
+  // Only document categories with a backing card are listed; the built-in
+  // 作品/世界观 categories surface as add-options when still missing.
+  const visibleDocs = useMemo(
+    () => docEntries.filter(entry => entry.itemId !== null),
+    [docEntries],
+  );
+  const missingBuiltins = useMemo(
+    () =>
+      docEntries.filter(
+        entry =>
+          entry.itemId === null &&
+          (entry.key === CATEGORY.work || entry.key === CATEGORY.world),
+      ),
+    [docEntries],
+  );
+
   const load = useCallback(async () => {
     const db = await getDb();
     const cats = bookId ? await listLoreCategories(db, bookId) : [];
@@ -280,10 +299,8 @@ export function CategoryListScreen() {
     }
 
     if (resolvedId === DOCS_TAB_ID) {
-      // Guarantee every document category has its single card, then list them.
-      for (const docCat of cats.filter(c => c.view === 'document')) {
-        await ensureDocumentItem(db, docCat);
-      }
+      // Lore documents (作品 / 世界观) are user-created on demand; categories
+      // without a backing card simply don't show until the user adds them.
       setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
       setCategory(null);
       setItems([]);
@@ -402,6 +419,30 @@ export function CategoryListScreen() {
   const handleAddDocument = useCallback(() => {
     navigation.navigate('CategoryEdit', { mode: 'document' });
   }, [navigation]);
+
+  /** Create one of the missing built-in documents (作品/世界观) and open it. */
+  const handleAddBuiltinDoc = useCallback(
+    async (entry: LoreDocumentEntry) => {
+      if (!bookId) {
+        return;
+      }
+      const db = await getDb();
+      const cat = await getCategory(db, entry.categoryId);
+      if (!cat) {
+        return;
+      }
+      const title =
+        entry.key === CATEGORY.work
+          ? (await getBook(db, bookId))?.title ?? cat.name
+          : cat.name;
+      const item = await ensureDocumentItem(db, cat, { title });
+      if (!item) {
+        return;
+      }
+      navigation.navigate('ItemEdit', { itemId: item.id, categoryId: cat.id });
+    },
+    [bookId, navigation],
+  );
 
   const cardActions = useCardActions(load);
 
@@ -598,7 +639,7 @@ export function CategoryListScreen() {
     addRef.current?.measureInWindow((x, y, w, h) => setAddAnchor({ x, y, w, h }));
   }, []);
 
-  const addItems: PopoverItem[] = [
+  const cardAddItems: PopoverItem[] = [
     {
       key: 'new',
       label: '新建卡片',
@@ -620,6 +661,37 @@ export function CategoryListScreen() {
       },
     },
   ];
+
+  // 文档 tab: offer the still-missing built-in documents, plus "new document".
+  const docAddItems: PopoverItem[] = [
+    ...missingBuiltins.map(entry => ({
+      key: `builtin-${entry.categoryId}`,
+      label: entry.categoryName,
+      onPress: () => {
+        handleAddBuiltinDoc(entry).catch(error =>
+          console.log('[Moxia] add builtin doc failed', error),
+        );
+      },
+    })),
+    {
+      key: 'new-doc',
+      label: '新建文档',
+      onPress: handleAddDocument,
+    },
+  ];
+
+  /** ＋ button: docs tab with missing built-ins opens a menu, else defaults. */
+  const handleAddPress = useCallback(() => {
+    if (!isDocsTab) {
+      openAddPopover();
+      return;
+    }
+    if (missingBuiltins.length === 0) {
+      handleAddDocument();
+      return;
+    }
+    openAddPopover();
+  }, [isDocsTab, missingBuiltins.length, openAddPopover, handleAddDocument]);
 
   const menuItems: ActionSheetItem[] = menuItem
     ? [
@@ -779,24 +851,15 @@ export function CategoryListScreen() {
                     <SettingsIcon color={colors.textMuted} size={22} />
                   </Pressable>
                 )}
-                {isDocsTab ? (
-                  <Pressable
-                    onPress={handleAddDocument}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="新建文档"
-                    style={styles.addButton}>
-                    <Text style={styles.addButtonText}>＋</Text>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    ref={addRef}
-                    onPress={openAddPopover}
-                    hitSlop={10}
-                    style={styles.addButton}>
-                    <Text style={styles.addButtonText}>＋</Text>
-                  </Pressable>
-                )}
+                <Pressable
+                  ref={addRef}
+                  onPress={handleAddPress}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={isDocsTab ? '新建文档' : '新建卡片'}
+                  style={styles.addButton}>
+                  <Text style={styles.addButtonText}>＋</Text>
+                </Pressable>
               </View>
             </View>
           </>
@@ -804,11 +867,11 @@ export function CategoryListScreen() {
       </View>
 
       {isDocsTab ? (
-        docEntries.length === 0 ? (
+        visibleDocs.length === 0 ? (
           <EmptyState title="还没有文档" body="点击右上角 ＋ 新建一篇文档。" />
         ) : (
           <FlatList
-            data={docEntries}
+            data={visibleDocs}
             keyExtractor={entry => entry.itemId ?? entry.categoryId}
             renderItem={renderDocItem}
             numColumns={2}
@@ -875,7 +938,7 @@ export function CategoryListScreen() {
 
       <Popover
         visible={addAnchor !== null}
-        items={addItems}
+        items={isDocsTab ? docAddItems : cardAddItems}
         onClose={() => setAddAnchor(null)}
         top={addAnchor ? addAnchor.y + addAnchor.h + 6 : 0}
         right={

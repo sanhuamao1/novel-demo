@@ -12,9 +12,6 @@ describe('stripMarkdown', () => {
     expect(stripMarkdown('---\n正文')).toBe('\n正文');
   });
 
-  it('resolves card refs to their display name', () => {
-    expect(stripMarkdown('见 [[c:8f3a|苏晚]]。')).toBe('见 苏晚。');
-  });
 });
 
 describe('previewText', () => {

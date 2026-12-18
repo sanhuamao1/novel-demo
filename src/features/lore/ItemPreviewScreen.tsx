@@ -25,8 +25,10 @@ import {
   getItem,
   listByCategory,
 } from '../../db/repos/items';
+import { listMentionsForSource } from '../../db/repos/mentions';
 import { getRelationsText } from '../../db/repos/relations';
-import type { CategoryRow, LoreItemRow } from '../../db/types';
+import type { CategoryRow, ContentMentionRow, LoreItemRow } from '../../db/types';
+import { activeMentions, type MentionSelection } from '../../lib/mentions';
 import { relationsOfItem } from '../../lib/relations';
 import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
@@ -42,7 +44,12 @@ type PreviewStackParamList = {
 type Nav = NativeStackNavigationProp<PreviewStackParamList>;
 type Route = RouteProp<PreviewStackParamList, 'ItemPreview'>;
 
-type PopoverState = { id: string; name: string; content: string };
+type PopoverState = {
+  id: string;
+  name: string;
+  content: string;
+  mentions: MentionSelection[];
+};
 
 /**
  * Read-only card preview. Card-type categories show a fixed left rail listing
@@ -62,6 +69,7 @@ export function ItemPreviewScreen() {
   const [content, setContent] = useState('');
   const [siblings, setSiblings] = useState<RailItem[]>([]);
   const [relationText, setRelationText] = useState('');
+  const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
   /** False until the very first load resolves — gates the full-screen spinner. */
@@ -83,6 +91,7 @@ export function ItemPreviewScreen() {
         setItem(null);
         setSiblings([]);
         setContent('');
+        setMentionRows([]);
         return;
       }
       const cat = await getCategory(db, target.category_id);
@@ -90,11 +99,13 @@ export function ItemPreviewScreen() {
         setItem(null);
         setSiblings([]);
         setContent('');
+        setMentionRows([]);
         return;
       }
       setCategory(cat);
       setItem(target);
       setContent(target.content_md);
+      setMentionRows(await listMentionsForSource(db, 'lore_item', target.id));
 
       if (cat.view === 'card') {
         const rows = await listByCategory(db, cat.id);
@@ -143,8 +154,27 @@ export function ItemPreviewScreen() {
     if (!target) {
       return;
     }
-    setPopover({ id: target.id, name: target.title, content: target.content_md });
+    const rows = await listMentionsForSource(db, 'lore_item', target.id);
+    const mentions = activeMentions(target.content_md, rows).map(item => ({
+      text: item.text,
+      targetId: item.targetId,
+    }));
+    setPopover({
+      id: target.id,
+      name: target.title,
+      content: target.content_md,
+      mentions,
+    });
   }, []);
+
+  const previewMentions = useMemo<MentionSelection[]>(
+    () =>
+      activeMentions(content, mentionRows).map(item => ({
+        text: item.text,
+        targetId: item.targetId,
+      })),
+    [content, mentionRows],
+  );
 
   const handleOpenItem = useCallback(() => {
     const current = popover;
@@ -281,6 +311,7 @@ export function ItemPreviewScreen() {
               <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
               <MarkdownView
                 value={content}
+                mentions={previewMentions}
                 onRefPress={handleRefPress}
                 style={styles.preview}
               />
@@ -293,6 +324,8 @@ export function ItemPreviewScreen() {
         visible={popover !== null}
         name={popover?.name ?? ''}
         content={popover?.content ?? ''}
+        mentions={popover?.mentions}
+        onRefPress={handleRefPress}
         onOpenItem={handleOpenItem}
         onClose={() => setPopover(null)}
       />

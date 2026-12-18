@@ -65,9 +65,25 @@ export type LoreItemRow = {
   category_id: string;
   title: string;
   content_md: string;
+  /** JSON array of alternate names used when recognizing body mentions. */
+  aliases_json: string;
   /** Pinned cards sort ahead of the rest within their category. */
   pinned: number;
   sort: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type MentionSourceType = 'lore_item' | 'chapter';
+
+export type ContentMentionRow = {
+  id: string;
+  book_id: string;
+  source_type: MentionSourceType;
+  source_id: string;
+  target_item_id: string;
+  mention_text: string;
+  occurrence_count: number;
   created_at: number;
   updated_at: number;
 };

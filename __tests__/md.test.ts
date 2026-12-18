@@ -2,17 +2,7 @@
  * @format
  */
 
-import {
-  demoteRefs,
-  escapeName,
-  findRefs,
-  hasUnsupportedSyntax,
-  insertRef,
-  maskRefs,
-  removeRef,
-  rewriteName,
-  unescapeName,
-} from '../src/lib/refs';
+import { hasUnsupportedSyntax } from '../src/lib/refs';
 import {
   applyListContinuation,
   insertSnippet,
@@ -89,8 +79,7 @@ describe('toggleUnordered', () => {
   });
 
   it('converts an ordered list to unordered', () => {
-    const result = toggleUnordered('1. a\n2. b', { start: 0, end: 8 });
-    expect(result.text).toBe('- a\n- b');
+    expect(toggleUnordered('1. a\n2. b', { start: 0, end: 8 }).text).toBe('- a\n- b');
   });
 
   it('unifies a mixed selection to unordered when an ordered line is present', () => {
@@ -100,8 +89,7 @@ describe('toggleUnordered', () => {
 
 describe('toggleOrdered', () => {
   it('numbers a multi-line selection from one', () => {
-    const result = toggleOrdered('a\nb\nc', { start: 0, end: 5 });
-    expect(result.text).toBe('1. a\n2. b\n3. c');
+    expect(toggleOrdered('a\nb\nc', { start: 0, end: 5 }).text).toBe('1. a\n2. b\n3. c');
   });
 
   it('removes the prefix when every line is already ordered', () => {
@@ -143,87 +131,11 @@ describe('applyListContinuation', () => {
   });
 });
 
-describe('insertRef / insertSnippet', () => {
-  it('inserts a ref token and places the cursor after it', () => {
-    const result = insertRef('hi', { start: 1, end: 1 }, 'abcd1234', '苏晚');
-    expect(result.text).toBe('h[[c:abcd1234|苏晚]]i');
-    expect(result.selection).toEqual({
-      start: 1 + '[[c:abcd1234|苏晚]]'.length,
-      end: 1 + '[[c:abcd1234|苏晚]]'.length,
-    });
-  });
-
+describe('insertSnippet', () => {
   it('replaces the selection with a snippet', () => {
     const result = insertSnippet('abc', { start: 1, end: 2 }, 'XYZ');
     expect(result.text).toBe('aXYZc');
     expect(result.selection).toEqual({ start: 4, end: 4 });
-  });
-});
-
-describe('refs escaping', () => {
-  it('round-trips names containing pipe, bracket and backslash', () => {
-    const name = 'a|b]c\\d';
-    const escaped = escapeName(name);
-    expect(escaped).toBe('a\\|b\\]c\\\\d');
-    expect(unescapeName(escaped)).toBe(name);
-  });
-});
-
-describe('findRefs', () => {
-  it('finds refs and decodes escaped names', () => {
-    const md = '见 [[c:abcd1234|苏晚]] 和 [[c:efgh5678|老刀\\|师父]]。';
-    const refs = findRefs(md);
-    expect(refs).toHaveLength(2);
-    expect(refs[0]).toMatchObject({ id: 'abcd1234', name: '苏晚', start: 2 });
-    expect(refs[1]).toMatchObject({ id: 'efgh5678', name: '老刀|师父' });
-    expect(md.slice(refs[0].start, refs[0].end)).toBe('[[c:abcd1234|苏晚]]');
-  });
-
-  it('returns an empty array for plain text', () => {
-    expect(findRefs('没有关联')).toEqual([]);
-  });
-});
-
-describe('removeRef', () => {
-  it('cuts the source segment', () => {
-    const md = 'A[[c:abcd1234|苏晚]]B';
-    const ref = findRefs(md)[0];
-    expect(removeRef(md, ref.start, ref.end)).toBe('AB');
-  });
-});
-
-describe('rewriteName', () => {
-  it('rewrites every ref with the id and leaves others alone', () => {
-    const md = '[[c:abcd1234|苏晚]] 和 [[c:abcd1234|小晚]] 以及 [[c:efgh5678|老刀]]';
-    const result = rewriteName(md, 'abcd1234', '苏晚晚');
-    expect(result.count).toBe(2);
-    expect(result.md).toBe(
-      '[[c:abcd1234|苏晚晚]] 和 [[c:abcd1234|苏晚晚]] 以及 [[c:efgh5678|老刀]]',
-    );
-  });
-
-  it('returns the same text when the id is absent', () => {
-    const md = '[[c:efgh5678|老刀]]';
-    expect(rewriteName(md, 'abcd1234', 'x')).toEqual({ md, count: 0 });
-  });
-});
-
-describe('demoteRefs', () => {
-  it('replaces refs with plain fallback text', () => {
-    const md = '见 [[c:abcd1234|苏晚]]。';
-    const result = demoteRefs(md, 'abcd1234', '苏晚');
-    expect(result).toEqual({ md: '见 苏晚。', count: 1 });
-  });
-});
-
-describe('maskRefs', () => {
-  it('masks refs with placeholders and keeps offsets', () => {
-    const md = 'A[[c:abcd1234|苏晚]]B';
-    const { masked, map } = maskRefs(md);
-    expect(masked).not.toContain('[[');
-    expect(map).toHaveLength(1);
-    expect(map[0]).toMatchObject({ id: 'abcd1234', name: '苏晚', start: 1, end: md.length - 1 });
-    expect(masked).toBe(`A${map[0].token}B`);
   });
 });
 

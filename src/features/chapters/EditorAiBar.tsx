@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -5,6 +6,8 @@ export type AiAction = { key: string; label: string; onPress: () => void; active
 
 type Props = {
   actions: AiAction[];
+  /** Pinned to the right edge of the row (e.g. the mention drawer entry). */
+  trailing?: ReactNode;
 };
 
 /**
@@ -13,13 +16,14 @@ type Props = {
  * 「摘要」 panel toggle) and is meant to grow as more AI features are added.
  * Horizontally scrollable so a growing set of actions never overflows.
  */
-export function EditorAiBar({ actions }: Props) {
+export function EditorAiBar({ actions, trailing }: Props) {
   return (
     <View style={styles.bar}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
+        style={styles.scroll}
         contentContainerStyle={styles.content}>
         {actions.map(action => (
           <Pressable
@@ -34,16 +38,22 @@ export function EditorAiBar({ actions }: Props) {
           </Pressable>
         ))}
       </ScrollView>
+      {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
+  },
+  scroll: {
+    flex: 1,
   },
   content: {
     flexDirection: 'row',
@@ -51,6 +61,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
+  },
+  trailing: {
+    paddingRight: spacing.lg,
   },
   action: {
     paddingHorizontal: spacing.md,

@@ -1,7 +1,6 @@
 import type { Result, Sel } from './refs';
 
 export type { Result, Sel } from './refs';
-export { insertRef } from './refs';
 
 type Line = { start: number; end: number; line: string };
 

@@ -2,6 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import { countWords } from '../../lib/wordcount';
 import { escapeLike, nextSort, now, queryAll, queryOne, run } from '../sql';
+import { deleteMentionsForSource, pruneSourceMentions } from './mentions';
 import type { ChapterRow, ChapterStatus } from '../types';
 
 export type ChapterFilter = {
@@ -120,6 +121,7 @@ export async function updateChapterContent(
     'UPDATE chapters SET content = ?, word_count = ?, updated_at = ? WHERE id = ?',
     [content, wordCount, now(), id],
   );
+  await pruneSourceMentions(db, 'chapter', id, content);
 }
 
 export async function updateChapterTitle(db: DB, id: string, title: string): Promise<void> {
@@ -182,6 +184,7 @@ export async function duplicateChapter(db: DB, id: string): Promise<ChapterRow |
 }
 
 export async function deleteChapter(db: DB, id: string): Promise<void> {
+  await deleteMentionsForSource(db, 'chapter', id);
   await run(db, 'DELETE FROM chapters WHERE id = ?', [id]);
 }
 

@@ -28,10 +28,8 @@ export function useCardActions(reload: () => Promise<void> | void) {
         newTitle: title,
       });
       await reload();
-      if (result.refCount > 0 || result.relationCount > 0) {
-        toast.success(
-          `引用 ${result.refCount} 处，关系 ${result.relationCount} 处已同步新名称。`,
-        );
+      if (result.relationCount > 0) {
+        toast.success(`关系 ${result.relationCount} 处已同步新名称。`);
       }
       return result;
     },
@@ -50,16 +48,13 @@ export function useCardActions(reload: () => Promise<void> | void) {
   const remove = useCallback(
     async (item: CardRef) => {
       const db = await getDb();
-      const result = await deleteItemCascade(db, {
+      await deleteItemCascade(db, {
         id: item.id,
         bookId: item.book_id,
       });
       await reload();
-      if (result.affected > 0) {
-        toast.success(`已删除，${result.affected} 处引用已转为纯文本名称。`);
-      }
     },
-    [reload, toast],
+    [reload],
   );
 
   return { rename, duplicate, remove };

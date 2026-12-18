@@ -21,6 +21,7 @@ async function logBootStats(instance: DB): Promise<void> {
     'lore_items',
     'ai_configs',
     'ai_sessions',
+    'content_mentions',
   ];
 
   const counts: Record<string, number> = {};
@@ -60,6 +61,7 @@ async function syncPresetData(instance: DB): Promise<void> {
   try {
     await instance.transaction(async tx => {
       for (const table of [
+        'content_mentions',
         'ai_traces',
         'ai_messages',
         'ai_sessions',

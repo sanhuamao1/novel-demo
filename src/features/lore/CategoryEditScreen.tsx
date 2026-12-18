@@ -276,7 +276,11 @@ export function CategoryEditScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
         keyboardShouldPersistTaps="handled">
         <Text style={styles.label}>名称</Text>
-        <TextField value={name} onChangeText={setName} placeholder="分类名称" />
+        <TextField
+          value={name}
+          onChangeText={setName}
+          placeholder={isDocument ? '文档名称' : '分类名称'}
+        />
 
         <Text style={styles.label}>图标</Text>
         <Pressable onPress={() => setIconPickerOpen(true)} style={styles.iconRow}>
