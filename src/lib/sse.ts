@@ -70,10 +70,13 @@ const IDLE_TIMEOUT = 60_000;
 const EVENT_SEPARATORS = ['\r\n\r\n', '\n\n', '\r\r'] as const;
 const LINE_SEPARATOR = /\r\n|\r|\n/;
 
-function findEventSeparator(text: string): { index: number; length: number } | null {
+function findEventSeparator(
+  text: string,
+  from = 0,
+): { index: number; length: number } | null {
   let best: { index: number; length: number } | null = null;
   for (const sep of EVENT_SEPARATORS) {
-    const index = text.indexOf(sep);
+    const index = text.indexOf(sep, from);
     if (index !== -1 && (best === null || index < best.index)) {
       best = { index, length: sep.length };
     }
@@ -276,6 +279,7 @@ export function streamChat({
 
   let processed = 0; // chars of responseText already pulled
   let pending = ''; // unconsumed text (may hold a partial event)
+  let pendingStart = 0; // cursor into `pending` already consumed
   let emitted = ''; // content already delivered via onDelta
   let reasoned = ''; // reasoning already delivered via onReasoning
   let sawDone = false;
@@ -410,12 +414,18 @@ export function streamChat({
   };
 
   const drain = () => {
-    let match = findEventSeparator(pending);
+    let match = findEventSeparator(pending, pendingStart);
     while (match !== null && !sawDone) {
-      const block = pending.slice(0, match.index);
-      pending = pending.slice(match.index + match.length);
+      const block = pending.slice(pendingStart, match.index);
+      pendingStart = match.index + match.length;
       consumeBlock(block);
-      match = findEventSeparator(pending);
+      match = findEventSeparator(pending, pendingStart);
+    }
+    // Compact once per pull instead of re-slicing the whole remainder for
+    // every event (O(k²) copies when many events arrive in one chunk).
+    if (pendingStart > 0) {
+      pending = pending.slice(pendingStart);
+      pendingStart = 0;
     }
   };
 
@@ -440,9 +450,10 @@ export function streamChat({
   };
 
   const buildResult = (): ChatResult => {
-    // Prefer incremental tool calls; fall back to a body scan if any were lost.
+    // Prefer incremental tool calls; fall back to a body scan only when the
+    // stream ended without [DONE] (a clean [DONE] means every frame was parsed).
     let toolCalls = toolAcc.finish();
-    if (toolCalls.length === 0) {
+    if (toolCalls.length === 0 && !sawDone) {
       toolCalls = recoverToolCalls(xhr?.responseText ?? '');
     }
     return {
@@ -456,8 +467,9 @@ export function streamChat({
   // Append any trailing partial event, then recover the full text from the raw
   // body so a dropped tail is never lost.
   const finishTail = () => {
-    const trailing = pending.trim();
+    const trailing = pending.slice(pendingStart).trim();
     pending = '';
+    pendingStart = 0;
     if (trailing && !sawDone) {
       const dataLines: string[] = [];
       for (const line of trailing.split(LINE_SEPARATOR)) {
@@ -470,11 +482,15 @@ export function streamChat({
         handleData(dataLines.join('\n'));
       }
     }
-    const full = recoverFullContent(xhr?.responseText ?? '');
-    if (full.length > emitted.length && full.startsWith(emitted)) {
-      const tail = full.slice(emitted.length);
-      emitted = full;
-      onDelta(tail);
+    // With a clean [DONE] every frame was already parsed incrementally; only
+    // rebuild from the raw body when the stream ended without it (lossy tail).
+    if (!sawDone) {
+      const full = recoverFullContent(xhr?.responseText ?? '');
+      if (full.length > emitted.length && full.startsWith(emitted)) {
+        const tail = full.slice(emitted.length);
+        emitted = full;
+        onDelta(tail);
+      }
     }
     const result = buildResult();
     if (finish()) {

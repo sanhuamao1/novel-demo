@@ -138,11 +138,34 @@ export function buildTermMap(targets: MentionTarget[]): Map<string, MentionTarge
   return map;
 }
 
-export function countTermOccurrences(text: string, term: string): number {
-  if (!text || !term) {
+/** Count non-blocked occurrences without mutating `blocked`. */
+function countOccurrencesIn(text: string, term: string, blocked: Range[]): number {
+  if (!term || !text.includes(term)) {
     return 0;
   }
-  return findOccurrences(text, term, codeRanges(text)).length;
+  let count = 0;
+  let from = 0;
+  while (from <= text.length - term.length) {
+    const idx = text.indexOf(term, from);
+    if (idx === -1) {
+      break;
+    }
+    const end = idx + term.length;
+    if (boundaryOk(text, idx, end, term) && !overlaps(blocked, idx, end)) {
+      count += 1;
+      from = end;
+    } else {
+      from = idx + 1;
+    }
+  }
+  return count;
+}
+
+export function countTermOccurrences(text: string, term: string): number {
+  if (!text || !term || !text.includes(term)) {
+    return 0;
+  }
+  return countOccurrencesIn(text, term, codeRanges(text));
 }
 
 /**
@@ -271,11 +294,22 @@ export function maskMentions(
 export function activeMentions<T extends MentionRowLike>(
   content: string,
   rows: T[],
-): { text: string; targetId: string; row: T }[] {
-  const out: { text: string; targetId: string; row: T }[] = [];
+): { text: string; targetId: string; row: T; occurrenceCount: number }[] {
+  const out: { text: string; targetId: string; row: T; occurrenceCount: number }[] = [];
+  if (!content || rows.length === 0) {
+    return out;
+  }
+  // Compute code ranges once for the whole body instead of once per row.
+  const blocked = codeRanges(content);
   for (const row of rows) {
-    if (countTermOccurrences(content, row.mention_text) > 0) {
-      out.push({ text: row.mention_text, targetId: row.target_item_id, row });
+    const occurrenceCount = countOccurrencesIn(content, row.mention_text, blocked);
+    if (occurrenceCount > 0) {
+      out.push({
+        text: row.mention_text,
+        targetId: row.target_item_id,
+        row,
+        occurrenceCount,
+      });
     }
   }
   return out;

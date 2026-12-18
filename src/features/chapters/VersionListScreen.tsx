@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -10,9 +10,14 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { PromptDialog } from '../../components/PromptDialog';
 import { getDb } from '../../db/db';
-import { getChapter, listChapters } from '../../db/repos/chapters';
-import { deleteVersion, listVersions, setVersionNote } from '../../db/repos/versions';
-import type { ChapterRow, ChapterVersion } from '../../db/types';
+import { getChapter, getChapterPosition } from '../../db/repos/chapters';
+import {
+  deleteVersion,
+  listVersionSummaries,
+  setVersionNote,
+  type ChapterVersionSummary,
+} from '../../db/repos/versions';
+import type { ChapterRow } from '../../db/types';
 import { formatWordCount } from '../../lib/format';
 import { relativeTime } from '../../lib/time';
 import type { ChaptersStackParamList } from '../../nav/types';
@@ -23,10 +28,39 @@ type Nav = NativeStackNavigationProp<ChaptersStackParamList, 'VersionList'>;
 type Route = RouteProp<ChaptersStackParamList, 'VersionList'>;
 
 /** Compact one-line label used for action-sheet titles. */
-function versionSummary(version: ChapterVersion): string {
+function versionSummary(version: ChapterVersionSummary): string {
   const label = version.note ? `「${version.note}」` : relativeTime(version.created_at);
   return `${label} · ${formatWordCount(version.word_count)} 字`;
 }
+
+const keyExtractor = (item: ChapterVersionSummary) => item.id;
+
+type VersionRowProps = {
+  item: ChapterVersionSummary;
+  onOpen: (version: ChapterVersionSummary) => void;
+  onMenu: (version: ChapterVersionSummary | null) => void;
+};
+
+const VersionRowView = memo(function VersionRow({ item, onOpen, onMenu }: VersionRowProps) {
+  return (
+    <Pressable
+      onPress={() => onOpen(item)}
+      onLongPress={() => onMenu(item)}
+      delayLongPress={300}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+      <View style={styles.rowBody}>
+        <View style={styles.rowTop}>
+          <Text style={[styles.rowNote, !item.note && styles.rowNoteEmpty]} numberOfLines={1}>
+            {item.note || '无备注'}
+          </Text>
+          <Text style={styles.rowMeta}>{formatWordCount(item.word_count)} 字</Text>
+        </View>
+        <Text style={styles.rowTime}>{relativeTime(item.created_at)}</Text>
+      </View>
+      <Text style={styles.rowChevron}>›</Text>
+    </Pressable>
+  );
+});
 
 export function VersionListScreen() {
   const navigation = useNavigation<Nav>();
@@ -37,28 +71,24 @@ export function VersionListScreen() {
 
   const [chapter, setChapter] = useState<ChapterRow | null>(null);
   const [chapterNumber, setChapterNumber] = useState<number | null>(null);
-  const [versions, setVersions] = useState<ChapterVersion[]>([]);
+  const [versions, setVersions] = useState<ChapterVersionSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [menuVersion, setMenuVersion] = useState<ChapterVersion | null>(null);
-  const [compareSource, setCompareSource] = useState<ChapterVersion | null>(null);
-  const [noteVersion, setNoteVersion] = useState<ChapterVersion | null>(null);
-  const [deletingVersion, setDeletingVersion] = useState<ChapterVersion | null>(null);
+  const [menuVersion, setMenuVersion] = useState<ChapterVersionSummary | null>(null);
+  const [compareSource, setCompareSource] = useState<ChapterVersionSummary | null>(null);
+  const [noteVersion, setNoteVersion] = useState<ChapterVersionSummary | null>(null);
+  const [deletingVersion, setDeletingVersion] = useState<ChapterVersionSummary | null>(null);
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const current = await getChapter(db, chapterId);
+    const [current, position, rows] = await Promise.all([
+      getChapter(db, chapterId),
+      bookId ? getChapterPosition(db, bookId, chapterId) : Promise.resolve(null),
+      listVersionSummaries(db, chapterId),
+    ]);
     setChapter(current);
-
-    if (bookId) {
-      const chapters = await listChapters(db, bookId);
-      const index = chapters.findIndex(item => item.id === chapterId);
-      setChapterNumber(index >= 0 ? index + 1 : null);
-    } else {
-      setChapterNumber(null);
-    }
-
-    setVersions(await listVersions(db, chapterId));
+    setChapterNumber(position);
+    setVersions(rows);
   }, [bookId, chapterId]);
 
   useFocusEffect(
@@ -93,7 +123,7 @@ export function VersionListScreen() {
   }, [deletingVersion, load]);
 
   const openDiff = useCallback(
-    (version: ChapterVersion, againstVersionId?: string) => {
+    (version: ChapterVersionSummary, againstVersionId?: string) => {
       navigation.navigate('VersionDiff', {
         chapterId,
         versionId: version.id,
@@ -135,23 +165,11 @@ export function VersionListScreen() {
         }))
     : [];
 
-  const renderVersion = ({ item }: { item: ChapterVersion }) => (
-    <Pressable
-      onPress={() => openDiff(item)}
-      onLongPress={() => setMenuVersion(item)}
-      delayLongPress={300}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <View style={styles.rowBody}>
-        <View style={styles.rowTop}>
-          <Text style={[styles.rowNote, !item.note && styles.rowNoteEmpty]} numberOfLines={1}>
-            {item.note || '无备注'}
-          </Text>
-          <Text style={styles.rowMeta}>{formatWordCount(item.word_count)} 字</Text>
-        </View>
-        <Text style={styles.rowTime}>{relativeTime(item.created_at)}</Text>
-      </View>
-      <Text style={styles.rowChevron}>›</Text>
-    </Pressable>
+  const renderVersion = useCallback(
+    ({ item }: { item: ChapterVersionSummary }) => (
+      <VersionRowView item={item} onOpen={openDiff} onMenu={setMenuVersion} />
+    ),
+    [openDiff],
   );
 
   if (loading) {
@@ -194,7 +212,7 @@ export function VersionListScreen() {
       ) : (
         <FlatList
           data={versions}
-          keyExtractor={item => item.id}
+          keyExtractor={keyExtractor}
           renderItem={renderVersion}
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
           showsVerticalScrollIndicator={false}

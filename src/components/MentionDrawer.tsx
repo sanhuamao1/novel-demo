@@ -13,7 +13,6 @@ import {
 import type { ContentMentionRow, MentionSourceType } from '../db/types';
 import {
   activeMentions,
-  countTermOccurrences,
   findMentionMatches,
   type MentionTarget,
 } from '../lib/mentions';
@@ -99,8 +98,8 @@ export function MentionDrawer({
   }, [visible, loadExisting]);
 
   const activeSaved = useMemo(
-    () => activeMentions(content, savedRows),
-    [content, savedRows],
+    () => (visible ? activeMentions(content, savedRows) : []),
+    [visible, content, savedRows],
   );
 
   const handleScan = useCallback(async () => {
@@ -283,7 +282,7 @@ export function MentionDrawer({
               <Text style={styles.sectionLabel}>已确认引用</Text>
               {activeSaved.map(item => {
                 const target = targetById.get(item.targetId);
-                const count = countTermOccurrences(content, item.text);
+                const count = item.occurrenceCount;
                 return (
                   <View key={item.row.id} style={styles.row}>
                     <View style={[styles.checkbox, styles.checkboxOn]}>

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -66,7 +75,61 @@ function sessionPrefix(
   return getCapability(session.capability_key)?.name ?? (scope === 'global' ? '导向' : '对话');
 }
 
-export function SessionSwitcherSheet({
+const keyExtractor = (item: AiSessionRow) => item.id;
+
+type SessionRowProps = {
+  session: AiSessionRow;
+  prefix: string;
+  active: boolean;
+  onSelect: (session: AiSessionRow) => void;
+  onOpenMenu: (session: AiSessionRow) => void;
+  onRegisterRef: (id: string, node: ComponentRef<typeof Pressable> | null) => void;
+};
+
+const SessionRowView = memo(function SessionRow({
+  session,
+  prefix,
+  active,
+  onSelect,
+  onOpenMenu,
+  onRegisterRef,
+}: SessionRowProps) {
+  const handlePress = useCallback(() => onSelect(session), [onSelect, session]);
+  const handleMenu = useCallback(() => onOpenMenu(session), [onOpenMenu, session]);
+  const setRef = useCallback(
+    (node: ComponentRef<typeof Pressable> | null) => {
+      onRegisterRef(session.id, node);
+    },
+    [onRegisterRef, session.id],
+  );
+  return (
+    <Pressable
+      onPress={handlePress}
+      style={({ pressed }) => [
+        styles.row,
+        active && styles.rowActive,
+        pressed && styles.rowPressed,
+      ]}>
+      <View style={styles.rowMain}>
+        <View style={styles.rowTitleLine}>
+          {session.unread === 1 ? <View style={styles.unreadDot} /> : null}
+          {session.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {prefix} · {session.title}
+          </Text>
+        </View>
+        <Text style={styles.rowTime}>
+          {relativeTime(session.last_message_at ?? session.created_at)}
+        </Text>
+      </View>
+      <Pressable ref={setRef} onPress={handleMenu} hitSlop={8} style={styles.moreButton}>
+        <Text style={styles.moreText}>⋯</Text>
+      </Pressable>
+    </Pressable>
+  );
+});
+
+export const SessionSwitcherSheet = memo(function SessionSwitcherSheetView({
   visible,
   bookId,
   scope = 'book',
@@ -107,6 +170,8 @@ export function SessionSwitcherSheet({
     };
   }, [visible]);
 
+  const excludeKey = excludeCapabilityKeys?.join('\u0001') ?? '';
+
   const load = useCallback(async () => {
     if (scope === 'book' && !bookId) {
       setSessions([]);
@@ -115,12 +180,12 @@ export function SessionSwitcherSheet({
     const db = await getDb();
     const all = await listSessions(db, bookId);
     let next = capabilityKey ? all.filter(s => s.capability_key === capabilityKey) : all;
-    if (excludeCapabilityKeys && excludeCapabilityKeys.length > 0) {
-      const excluded = new Set(excludeCapabilityKeys);
+    if (excludeKey) {
+      const excluded = new Set(excludeKey.split('\u0001'));
       next = next.filter(s => !excluded.has(s.capability_key));
     }
     setSessions(next);
-  }, [bookId, scope, capabilityKey, excludeCapabilityKeys]);
+  }, [bookId, scope, capabilityKey, excludeKey]);
 
   useEffect(() => {
     if (!visible) {
@@ -133,22 +198,37 @@ export function SessionSwitcherSheet({
       .finally(() => setLoading(false));
   }, [visible, load]);
 
-  const filtered = query.trim()
-    ? sessions.filter(session => {
-        const term = query.trim().toLowerCase();
-        const prefix = sessionPrefix(session, presetNames, scope);
-        return (
-          session.title.toLowerCase().includes(term) ||
-          prefix.toLowerCase().includes(term)
-        );
-      })
-    : sessions;
+  const deferredQuery = useDeferredValue(query);
+  const filtered = useMemo(() => {
+    const term = deferredQuery.trim().toLowerCase();
+    if (!term) {
+      return sessions;
+    }
+    return sessions.filter(session => {
+      const prefix = sessionPrefix(session, presetNames, scope);
+      return (
+        session.title.toLowerCase().includes(term) ||
+        prefix.toLowerCase().includes(term)
+      );
+    });
+  }, [sessions, deferredQuery, presetNames, scope]);
 
   const openMenu = useCallback((session: AiSessionRow) => {
     const node = moreRefs.current.get(session.id);
     setMenuSession(session);
     node?.measureInWindow((x, y, w, h) => setMenuAnchor({ x, y, w, h }));
   }, []);
+
+  const registerMoreRef = useCallback(
+    (id: string, node: ComponentRef<typeof Pressable> | null) => {
+      if (node) {
+        moreRefs.current.set(id, node);
+      } else {
+        moreRefs.current.delete(id);
+      }
+    },
+    [],
+  );
 
   const handlePin = useCallback(async () => {
     const target = menuSession;
@@ -216,41 +296,27 @@ export function SessionSwitcherSheet({
       ]
     : [];
 
-  const renderItem = ({ item }: { item: AiSessionRow }) => {
-    const prefix = sessionPrefix(item, presetNames, scope);
-    const active = item.id === activeSessionId;
-    return (
-      <Pressable
-        onPress={() => onSelect(item)}
-        style={({ pressed }) => [
-          styles.row,
-          active && styles.rowActive,
-          pressed && styles.rowPressed,
-        ]}>
-        <View style={styles.rowMain}>
-          <View style={styles.rowTitleLine}>
-            {item.unread === 1 ? <View style={styles.unreadDot} /> : null}
-            {item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : null}
-            <Text style={styles.rowTitle} numberOfLines={1}>
-              {prefix} · {item.title}
-            </Text>
-          </View>
-          <Text style={styles.rowTime}>
-            {relativeTime(item.last_message_at ?? item.created_at)}
-          </Text>
-        </View>
-        <Pressable
-          ref={node => {
-            moreRefs.current.set(item.id, node);
-          }}
-          onPress={() => openMenu(item)}
-          hitSlop={8}
-          style={styles.moreButton}>
-          <Text style={styles.moreText}>⋯</Text>
-        </Pressable>
-      </Pressable>
-    );
-  };
+  const renderItem = useCallback(
+    ({ item }: { item: AiSessionRow }) => (
+      <SessionRowView
+        session={item}
+        prefix={sessionPrefix(item, presetNames, scope)}
+        active={item.id === activeSessionId}
+        onSelect={onSelect}
+        onOpenMenu={openMenu}
+        onRegisterRef={registerMoreRef}
+      />
+    ),
+    [presetNames, scope, activeSessionId, onSelect, openMenu, registerMoreRef],
+  );
+
+  const closeMenu = useCallback(() => {
+    setMenuAnchor(null);
+    setMenuSession(null);
+  }, []);
+
+  const cancelRename = useCallback(() => setRenaming(null), []);
+  const cancelDelete = useCallback(() => setDeleting(null), []);
 
   return (
     <>
@@ -284,7 +350,7 @@ export function SessionSwitcherSheet({
             ) : (
               <FlatList
                 data={filtered}
-                keyExtractor={item => item.id}
+                keyExtractor={keyExtractor}
                 renderItem={renderItem}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
@@ -296,10 +362,7 @@ export function SessionSwitcherSheet({
       <Popover
         visible={menuAnchor !== null && menuSession !== null}
         items={menuItems}
-        onClose={() => {
-          setMenuAnchor(null);
-          setMenuSession(null);
-        }}
+        onClose={closeMenu}
         bottom={menuAnchor ? height - menuAnchor.y + 4 : 0}
         width={110}
         right={
@@ -315,7 +378,7 @@ export function SessionSwitcherSheet({
         initialValue={renaming?.title ?? ''}
         placeholder="会话标题"
         onConfirm={handleRename}
-        onCancel={() => setRenaming(null)}
+        onCancel={cancelRename}
       />
 
       <ConfirmDialog
@@ -325,11 +388,11 @@ export function SessionSwitcherSheet({
         confirmLabel="删除"
         destructive
         onConfirm={handleDelete}
-        onCancel={() => setDeleting(null)}
+        onCancel={cancelDelete}
       />
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   sheet: {

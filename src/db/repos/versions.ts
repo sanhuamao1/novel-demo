@@ -50,10 +50,27 @@ export async function createFromChapter(
   };
 }
 
+export type ChapterVersionSummary = Omit<ChapterVersion, 'content'>;
+
 export async function listVersions(db: DB, chapterId: string): Promise<ChapterVersion[]> {
   return queryAll<ChapterVersion>(
     db,
     'SELECT * FROM chapter_snapshots WHERE chapter_id = ? ORDER BY created_at DESC, id DESC',
+    [chapterId],
+  );
+}
+
+/** Version metadata without the snapshot content (for list screens). */
+export async function listVersionSummaries(
+  db: DB,
+  chapterId: string,
+): Promise<ChapterVersionSummary[]> {
+  return queryAll<ChapterVersionSummary>(
+    db,
+    `SELECT id, chapter_id, word_count, content_hash, trigger, note, locked, created_at
+       FROM chapter_snapshots
+      WHERE chapter_id = ?
+      ORDER BY created_at DESC, id DESC`,
     [chapterId],
   );
 }

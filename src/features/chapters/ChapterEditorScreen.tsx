@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Pressable,
@@ -490,9 +490,11 @@ export function ChapterEditorScreen() {
   ];
 
   // Menu capabilities drive the AI bar; each dispatches by its key.
+  // Mention counts only power the header badge; defer so typing stays snappy.
+  const deferredText = useDeferredValue(text);
   const activeCount = useMemo(
-    () => activeTargetCount(text, mentionRows),
-    [text, mentionRows],
+    () => activeTargetCount(deferredText, mentionRows),
+    [deferredText, mentionRows],
   );
 
   const aiActions: AiAction[] = menuCapabilities.map(item =>

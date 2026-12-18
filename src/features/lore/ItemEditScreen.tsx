@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -121,6 +121,7 @@ export function ItemEditScreen() {
         title: nextTitle,
         contentMd: body,
         aliases: aliasesRef.current,
+        previousTitle: savedRef.current.title,
       });
       savedRef.current = { title: nextTitle, content: body, aliases: aliasesJson };
     } catch (error) {
@@ -380,9 +381,10 @@ export function ItemEditScreen() {
     [autosave.schedule],
   );
 
+  const deferredContent = useDeferredValue(content);
   const activeCount = useMemo(
-    () => activeTargetCount(content, mentionRows),
-    [content, mentionRows],
+    () => activeTargetCount(deferredContent, mentionRows),
+    [deferredContent, mentionRows],
   );
 
   if (loading) {

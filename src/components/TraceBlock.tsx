@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AiTraceRow } from '../db/types';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
@@ -49,7 +49,7 @@ function toolIcon(tool: string | null): string {
  * are persisted for the user to inspect but never replayed into the model's
  * context.
  */
-export function TraceBlock({ traces }: { traces: AiTraceRow[] }) {
+export const TraceBlock = memo(function TraceBlockView({ traces }: { traces: AiTraceRow[] }) {
   const [open, setOpen] = useState(false);
   if (traces.length === 0) {
     return null;
@@ -94,7 +94,7 @@ export function TraceBlock({ traces }: { traces: AiTraceRow[] }) {
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   box: {

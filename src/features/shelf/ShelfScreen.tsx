@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -50,6 +50,36 @@ function coverColor(seed: string): string {
   }
   return COVER_COLORS[sum % COVER_COLORS.length];
 }
+
+const keyExtractor = (item: BookWithStats) => item.id;
+
+type BookCardProps = {
+  item: BookWithStats;
+  width: number;
+  onOpen: (book: BookWithStats) => void;
+  onMenu: (book: BookWithStats | null) => void;
+};
+
+const BookCardView = memo(function BookCard({ item, width, onOpen, onMenu }: BookCardProps) {
+  return (
+    <Pressable
+      onPress={() => onOpen(item)}
+      onLongPress={() => onMenu(item)}
+      delayLongPress={300}
+      style={({ pressed }) => [styles.card, { width }, pressed && styles.cardPressed]}>
+      <View style={[styles.cover, { backgroundColor: coverColor(item.title) }]}>
+        <Text style={styles.coverText}>{item.title.slice(0, 1) || '书'}</Text>
+      </View>
+      <Text style={styles.cardTitle} numberOfLines={1}>
+        {item.title}
+      </Text>
+      <Text style={styles.cardMeta} numberOfLines={1}>
+        {BOOK_STATUS_LABEL[item.status]} · {formatWordCount(item.word_count)} 字
+      </Text>
+      <Text style={styles.cardTime}>{relativeTime(item.last_active_at)}</Text>
+    </Pressable>
+  );
+});
 
 export function ShelfScreen() {
   const navigation = useNavigation<Nav>();
@@ -149,23 +179,11 @@ export function ShelfScreen() {
       ]
     : [];
 
-  const renderBook = ({ item }: { item: BookWithStats }) => (
-    <Pressable
-      onPress={() => openBook(item)}
-      onLongPress={() => setMenuBook(item)}
-      delayLongPress={300}
-      style={({ pressed }) => [styles.card, { width: cardWidth }, pressed && styles.cardPressed]}>
-      <View style={[styles.cover, { backgroundColor: coverColor(item.title) }]}>
-        <Text style={styles.coverText}>{item.title.slice(0, 1) || '书'}</Text>
-      </View>
-      <Text style={styles.cardTitle} numberOfLines={1}>
-        {item.title}
-      </Text>
-      <Text style={styles.cardMeta} numberOfLines={1}>
-        {BOOK_STATUS_LABEL[item.status]} · {formatWordCount(item.word_count)} 字
-      </Text>
-      <Text style={styles.cardTime}>{relativeTime(item.last_active_at)}</Text>
-    </Pressable>
+  const renderBook = useCallback(
+    ({ item }: { item: BookWithStats }) => (
+      <BookCardView item={item} width={cardWidth} onOpen={openBook} onMenu={setMenuBook} />
+    ),
+    [cardWidth, openBook],
   );
 
   return (
@@ -239,7 +257,7 @@ export function ShelfScreen() {
       ) : (
         <FlatList
           data={books}
-          keyExtractor={item => item.id}
+          keyExtractor={keyExtractor}
           renderItem={renderBook}
           numColumns={2}
           columnWrapperStyle={styles.row}

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useToast } from '../components/Toast';
 import { getDb } from '../db/db';
 import {
@@ -57,5 +57,5 @@ export function useCardActions(reload: () => Promise<void> | void) {
     [reload],
   );
 
-  return { rename, duplicate, remove };
+  return useMemo(() => ({ rename, duplicate, remove }), [rename, duplicate, remove]);
 }

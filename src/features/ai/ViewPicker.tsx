@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { memo, useCallback, useRef, useState, type ComponentRef } from 'react';
 import {
   Modal,
   Pressable,
@@ -31,7 +31,7 @@ const CARD_WIDTH = 232;
 const ROW_HEIGHT = 36;
 
 /** 「视图」chip with a two-column (常规 / 阶段) popover. */
-export function ViewPicker({ activeView, stages, onSelect }: Props) {
+export const ViewPicker = memo(function ViewPickerView({ activeView, stages, onSelect }: Props) {
   const { width, height } = useWindowDimensions();
   const chipRef = useRef<ComponentRef<typeof Pressable>>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
@@ -150,7 +150,7 @@ export function ViewPicker({ activeView, stages, onSelect }: Props) {
       </Modal>
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   chip: {

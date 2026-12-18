@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -14,7 +14,14 @@ type Props = {
 };
 
 /** Two-column grid card used by card lists and the outline home. */
-export function GridCard({ title, preview, leading, chip, onPress, onLongPress }: Props) {
+export const GridCard = memo(function GridCardView({
+  title,
+  preview,
+  leading,
+  chip,
+  onPress,
+  onLongPress,
+}: Props) {
   return (
     <Pressable
       onPress={onPress}
@@ -41,7 +48,7 @@ export function GridCard({ title, preview, leading, chip, onPress, onLongPress }
       ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

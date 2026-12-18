@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -38,9 +45,27 @@ type Nav = NativeStackNavigationProp<OutlineStackParamList, 'OutlineHome'>;
 type Zone = 'outline' | 'narrative' | 'event';
 
 /** One card in the two-column grid. */
-type GridCell = { item: LoreItemRow; categoryId: string; chip: string };
+type GridCell = {
+  item: LoreItemRow;
+  categoryId: string;
+  chip: string;
+  preview: string;
+  searchText: string;
+};
 
 type Anchor = { x: number; y: number; w: number; h: number };
+
+const keyExtractor = (cell: GridCell) => cell.item.id;
+
+function makeCell(item: LoreItemRow, categoryId: string, chip: string): GridCell {
+  return {
+    item,
+    categoryId,
+    chip,
+    preview: previewText(item.content_md),
+    searchText: `${item.title}\n${item.content_md}`.toLowerCase(),
+  };
+}
 
 /**
  * 规划 tab. A left rail of three zone icons (大纲 / 叙事 / 事件) selects the
@@ -59,11 +84,6 @@ export function OutlineHomeScreen() {
   const [zone, setZone] = useState<Zone>('outline');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [cells, setCells] = useState<GridCell[]>([]);
-  const [tick, setTick] = useState(0);
-  const reload = useCallback(async () => {
-    setTick(current => current + 1);
-  }, []);
-  const cardActions = useCardActions(reload);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -108,11 +128,11 @@ export function OutlineHomeScreen() {
 
     const pushDoc = async (cat: CategoryRow) => {
       const doc = await ensureDocumentItem(db, cat);
-      return doc ? { item: doc, categoryId: cat.id, chip: cat.name } : null;
+      return doc ? makeCell(doc, cat.id, cat.name) : null;
     };
     const listOf = async (cat: CategoryRow) => {
       const rows = await listByCategory(db, cat.id);
-      return rows.map(item => ({ item, categoryId: cat.id, chip: cat.name }));
+      return rows.map(item => makeCell(item, cat.id, cat.name));
     };
 
     const out: GridCell[] = [];
@@ -120,27 +140,44 @@ export function OutlineHomeScreen() {
       const scope = cats.filter(c => c.placement === 'outline' && c.key !== CATEGORY.event);
       const overall = scope.find(c => c.key === CATEGORY.outline_overall);
       const volume = scope.find(c => c.key === CATEGORY.outline_volume);
-      if (overall) {
-        const cell = await pushDoc(overall);
-        if (cell) out.push(cell);
+      const [overallCell, volumeCells] = await Promise.all([
+        overall ? pushDoc(overall) : Promise.resolve(null),
+        volume ? listOf(volume) : Promise.resolve([]),
+      ]);
+      if (overallCell) {
+        out.push(overallCell);
       }
-      if (volume) out.push(...(await listOf(volume)));
+      out.push(...volumeCells);
     } else if (zone === 'narrative') {
       const narr = cats.filter(c => c.placement === 'narrative');
-      for (const cat of narr.filter(c => c.view === 'document')) {
-        const cell = await pushDoc(cat);
-        if (cell) out.push(cell);
+      const docCats = narr.filter(c => c.view === 'document');
+      const cardCats = narr.filter(c => c.view === 'card');
+      const [docCells, cardCells] = await Promise.all([
+        Promise.all(docCats.map(pushDoc)),
+        Promise.all(cardCats.map(listOf)),
+      ]);
+      for (const cell of docCells) {
+        if (cell) {
+          out.push(cell);
+        }
       }
-      for (const cat of narr.filter(c => c.view === 'card')) {
-        out.push(...(await listOf(cat)));
+      for (const groupCells of cardCells) {
+        out.push(...groupCells);
       }
     } else {
-      for (const cat of cats.filter(c => c.key === CATEGORY.event)) {
-        out.push(...(await listOf(cat)));
+      const eventCats = cats.filter(c => c.key === CATEGORY.event);
+      const groups = await Promise.all(eventCats.map(listOf));
+      for (const group of groups) {
+        out.push(...group);
       }
     }
     setCells(out);
   }, [bookId, zone]);
+
+  const reload = useCallback(async () => {
+    await loadCells();
+  }, [loadCells]);
+  const cardActions = useCardActions(reload);
 
   useFocusEffect(
     useCallback(() => {
@@ -148,21 +185,14 @@ export function OutlineHomeScreen() {
     }, [loadCells]),
   );
 
-  useEffect(() => {
-    loadCells().catch(error => console.log('[Moxia] load outline failed', error));
-  }, [loadCells, tick]);
-
+  const deferredQuery = useDeferredValue(query);
   const visible = useMemo(() => {
-    const term = query.trim().toLowerCase();
+    const term = deferredQuery.trim().toLowerCase();
     if (!term) {
       return cells;
     }
-    return cells.filter(
-      cell =>
-        cell.item.title.toLowerCase().includes(term) ||
-        cell.item.content_md.toLowerCase().includes(term),
-    );
-  }, [cells, query]);
+    return cells.filter(cell => cell.searchText.includes(term));
+  }, [cells, deferredQuery]);
 
   const switchZone = useCallback(
     (next: Zone) => {
@@ -242,19 +272,22 @@ export function OutlineHomeScreen() {
       ]
     : [];
 
-  const renderCell = ({ item: cell }: { item: GridCell }) => (
-    <GridCard
-      title={cell.item.title}
-      preview={previewText(cell.item.content_md)}
-      chip={cell.chip}
-      onPress={() =>
-        navigation.navigate('ItemPreview', {
-          itemId: cell.item.id,
-          categoryId: cell.categoryId,
-        })
-      }
-      onLongPress={() => setMenuItem(cell.item)}
-    />
+  const renderCell = useCallback(
+    ({ item: cell }: { item: GridCell }) => (
+      <GridCard
+        title={cell.item.title}
+        preview={cell.preview}
+        chip={cell.chip}
+        onPress={() =>
+          navigation.navigate('ItemPreview', {
+            itemId: cell.item.id,
+            categoryId: cell.categoryId,
+          })
+        }
+        onLongPress={() => setMenuItem(cell.item)}
+      />
+    ),
+    [navigation],
   );
 
   const emptyTitle =
@@ -374,7 +407,7 @@ export function OutlineHomeScreen() {
       ) : (
         <FlatList
           data={visible}
-          keyExtractor={cell => cell.item.id}
+          keyExtractor={keyExtractor}
           renderItem={renderCell}
           numColumns={2}
           columnWrapperStyle={styles.row}

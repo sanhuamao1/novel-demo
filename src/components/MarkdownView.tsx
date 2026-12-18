@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useDeferredValue, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import {
   ScrollView,
@@ -393,14 +393,17 @@ function useMarkdownElements({
   Props,
   'value' | 'mentions' | 'onRefPress' | 'onRefRemove' | 'selectable' | 'styleOverrides'
 >): ReactNode {
+  // Parse Markdown from a deferred value so keystrokes / stream chunks stay
+  // responsive even when a full re-lex is still in flight.
+  const deferredValue = useDeferredValue(value);
   // Drop leading blank lines so a preview doesn't start with an empty block.
   const masked = useMemo(
     () =>
       maskMentions(
-        tightenListMarkdown(value.replace(/^(?:[ \t\u3000]*\r?\n)+/, '')),
+        tightenListMarkdown(deferredValue.replace(/^(?:[ \t\u3000]*\r?\n)+/, '')),
         mentions ?? [],
       ),
-    [value, mentions],
+    [deferredValue, mentions],
   );
   const styles = useMemo(
     () => (styleOverrides ? { ...MD_STYLES, ...styleOverrides } : MD_STYLES),
@@ -425,10 +428,10 @@ function useMarkdownElements({
 
 /**
  * Scrolling preview used by card/document/template editors and the ref popover.
- * Rendered with the same pipeline as `MarkdownBlock` (no FlatList wrapper) so
+ * Rendered with the same pipeline as `MarkdownBlockImpl` (no FlatList wrapper) so
  * GFM tables and other block elements render identically to chat bubbles.
  */
-export function MarkdownView({
+export const MarkdownView = memo(function MarkdownViewImpl({
   value,
   mentions,
   onRefPress,
@@ -459,13 +462,13 @@ export function MarkdownView({
       {elements}
     </ScrollView>
   );
-}
+});
 
 /**
  * Non-scrolling variant for embedding inside a chat bubble (a scroller cannot
  * nest inside another list).
  */
-export function MarkdownBlock({
+export const MarkdownBlock = memo(function MarkdownBlockImpl({
   value,
   mentions,
   onRefPress,
@@ -483,4 +486,4 @@ export function MarkdownBlock({
     styleOverrides,
   });
   return <View style={style}>{elements}</View>;
-}
+});

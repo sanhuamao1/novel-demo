@@ -10,6 +10,12 @@ export type ChapterFilter = {
   query?: string;
 };
 
+/** Chapter row without the potentially large `content` body. */
+export type ChapterSummary = Omit<ChapterRow, 'content'>;
+
+const SUMMARY_COLUMNS =
+  'id, book_id, title, outline, status, word_count, summary, summary_at, volume_id, sort, created_at, updated_at';
+
 export async function listChapters(db: DB, bookId: string): Promise<ChapterRow[]> {
   return queryAll<ChapterRow>(
     db,
@@ -18,11 +24,38 @@ export async function listChapters(db: DB, bookId: string): Promise<ChapterRow[]
   );
 }
 
+/** List chapters without loading their full bodies (used by list screens). */
+export async function listChapterSummaries(
+  db: DB,
+  bookId: string,
+): Promise<ChapterSummary[]> {
+  return queryAll<ChapterSummary>(
+    db,
+    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC`,
+    [bookId],
+  );
+}
+
+/** 1-based position of a chapter among the book's chapters, or null. */
+export async function getChapterPosition(
+  db: DB,
+  bookId: string,
+  chapterId: string,
+): Promise<number | null> {
+  const rows = await queryAll<{ id: string }>(
+    db,
+    'SELECT id FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
+    [bookId],
+  );
+  const index = rows.findIndex(row => row.id === chapterId);
+  return index >= 0 ? index + 1 : null;
+}
+
 export async function searchChapters(
   db: DB,
   bookId: string,
   filter: ChapterFilter = {},
-): Promise<ChapterRow[]> {
+): Promise<ChapterSummary[]> {
   const clauses = ['book_id = ?'];
   const params: (string | number)[] = [bookId];
 
@@ -34,13 +67,15 @@ export async function searchChapters(
   const term = filter.query?.trim();
   if (term) {
     const like = `%${escapeLike(term)}%`;
-    clauses.push("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')");
-    params.push(like, like);
+    clauses.push(
+      "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR outline LIKE ? ESCAPE '\\')",
+    );
+    params.push(like, like, like);
   }
 
-  return queryAll<ChapterRow>(
+  return queryAll<ChapterSummary>(
     db,
-    `SELECT * FROM chapters WHERE ${clauses.join(' AND ')} ORDER BY sort ASC, created_at ASC`,
+    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE ${clauses.join(' AND ')} ORDER BY sort ASC, created_at ASC`,
     params,
   );
 }
@@ -207,9 +242,41 @@ export async function setChapterVolume(
  * because incoming values are 0..n-1.
  */
 export async function reorderChapters(db: DB, orderedIds: string[]): Promise<void> {
+  await applyChapterReorder(db, orderedIds, []);
+}
+
+/**
+ * Persist a drag reorder plus any volume moves in a single transaction.
+ * Sort updates are batched into chunked `CASE` statements to cut round-trips.
+ */
+export async function applyChapterReorder(
+  db: DB,
+  orderedIds: string[],
+  volumeChanges: { id: string; volumeId: string | null }[],
+): Promise<void> {
+  const ts = now();
+  const CHUNK = 300;
   await db.transaction(async tx => {
-    for (let i = 0; i < orderedIds.length; i++) {
-      await tx.execute('UPDATE chapters SET sort = ? WHERE id = ?', [i, orderedIds[i]]);
+    for (const change of volumeChanges) {
+      await tx.execute('UPDATE chapters SET volume_id = ?, updated_at = ? WHERE id = ?', [
+        change.volumeId,
+        ts,
+        change.id,
+      ]);
+    }
+    for (let start = 0; start < orderedIds.length; start += CHUNK) {
+      const chunk = orderedIds.slice(start, start + CHUNK);
+      const cases = chunk.map(() => 'WHEN ? THEN ?').join(' ');
+      const params: (string | number)[] = [];
+      chunk.forEach((id, index) => {
+        params.push(id, start + index);
+      });
+      params.push(...chunk);
+      const placeholders = chunk.map(() => '?').join(', ');
+      await tx.execute(
+        `UPDATE chapters SET sort = CASE id ${cases} END WHERE id IN (${placeholders})`,
+        params,
+      );
     }
   });
 }

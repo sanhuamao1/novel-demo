@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -44,7 +44,7 @@ import {
 } from '../../ai/conversationStore';
 import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { chooseModel } from '../../lib/sceneModel';
-import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/question';
+import { formatAnswer, type ReplyQuestion } from '../../lib/question';
 import type { ParsedCard } from '../../lib/cards';
 import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
 import { setAiTabStage } from '../../db/repos/settings';
@@ -54,6 +54,79 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'BookIdea'>;
+
+const keyExtractor = (item: AiMessageRow) => item.id;
+
+type QuestionContext = { answered: boolean; answerText?: string };
+
+type IdeaMessageRowProps = {
+  item: AiMessageRow;
+  traces?: AiTraceRow[];
+  live?: LiveStreamState;
+  questionAnswered: boolean;
+  questionAnswerText?: string;
+  onAnswer: (
+    question: ReplyQuestion,
+    payload: Parameters<typeof formatAnswer>[1],
+  ) => void;
+  onReroll: (question: ReplyQuestion) => void;
+  onAdoptCard: (messageId: string, card: ParsedCard, index: number) => Promise<void>;
+  onOpenCard: (messageId: string, index: number) => void;
+  onCreate: () => Promise<void>;
+  createDisabled: boolean;
+  createLabel: string;
+};
+
+const IdeaMessageRowView = memo(function IdeaMessageRow({
+  item,
+  traces,
+  live,
+  questionAnswered,
+  questionAnswerText,
+  onAnswer,
+  onReroll,
+  onAdoptCard,
+  onOpenCard,
+  onCreate,
+  createDisabled,
+  createLabel,
+}: IdeaMessageRowProps) {
+  const messageId = item.id;
+  const handleAdoptCard = useCallback(
+    (card: ParsedCard, cardIndex: number) => {
+      onAdoptCard(messageId, card, cardIndex).catch(error =>
+        console.log('[Moxia] adopt card failed', error),
+      );
+    },
+    [messageId, onAdoptCard],
+  );
+  const handleOpenCard = useCallback(
+    (cardIndex: number) => onOpenCard(messageId, cardIndex),
+    [messageId, onOpenCard],
+  );
+  const handleCreate = useCallback(() => {
+    onCreate().catch(error => console.log('[Moxia] create work failed', error));
+  }, [onCreate]);
+  return (
+    <MessageBubble
+      role={item.role}
+      content={item.content}
+      status={item.status}
+      metaJson={item.meta_json}
+      traces={traces}
+      live={live}
+      questionAnswered={questionAnswered}
+      questionAnswerText={questionAnswerText}
+      onAnswerQuestion={onAnswer}
+      onReroll={onReroll}
+      onAdoptCard={handleAdoptCard}
+      onOpenCard={handleOpenCard}
+      onCreate={handleCreate}
+      createDisabled={createDisabled}
+      createLabel={createLabel}
+    />
+  );
+});
 
 /** Group persisted agent steps by the message they belong to. */
 function groupTraces(rows: AiTraceRow[]): Map<string, AiTraceRow[]> {
@@ -195,6 +268,31 @@ export function BookIdeaScreen() {
     }
     setActiveSession(sessionId);
     const unsubscribe = subscribe(sessionId, delta => {
+      if (delta.status === 'streaming') {
+        setLiveByMessage(previous => {
+          const next = new Map(previous);
+          if (delta.live) {
+            next.set(delta.messageId, delta.live);
+          } else {
+            next.delete(delta.messageId);
+          }
+          return next;
+        });
+        setStreaming(true);
+        if (stickToBottomRef.current) {
+          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+        }
+        return;
+      }
+      setStreaming(false);
+      setLiveByMessage(previous => {
+        if (!previous.has(delta.messageId)) {
+          return previous;
+        }
+        const next = new Map(previous);
+        next.delete(delta.messageId);
+        return next;
+      });
       setMessages(previous => {
         const index = previous.findIndex(message => message.id === delta.messageId);
         if (index === -1) {
@@ -204,40 +302,24 @@ export function BookIdeaScreen() {
         next[index] = { ...next[index], content: delta.content, status: delta.status };
         return next;
       });
-      setLiveByMessage(previous => {
-        const next = new Map(previous);
-        if (delta.live) {
-          next.set(delta.messageId, delta.live);
-        } else {
-          next.delete(delta.messageId);
-        }
-        return next;
-      });
-      setStreaming(delta.status === 'streaming');
-      if (delta.status === 'streaming') {
-        if (stickToBottomRef.current) {
-          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
-        }
-      } else {
-        // Reload from DB so the final `meta_json` (type / error) and the
-        // persisted agent steps (reasoning / tool calls) take effect.
-        getDb()
-          .then(db =>
-            Promise.all([
-              getSession(db, sessionId),
-              listMessages(db, sessionId),
-              listTracesBySession(db, sessionId),
-            ]),
-          )
-          .then(([row, rows, traceRows]) => {
-            if (row) {
-              setSession(row);
-            }
-            setMessages(rows);
-            setTracesByMessage(groupTraces(traceRows));
-          })
-          .catch(error => console.log('[Moxia] refresh idea session failed', error));
-      }
+      // Reload from DB so the final `meta_json` (type / error) and the
+      // persisted agent steps (reasoning / tool calls) take effect.
+      getDb()
+        .then(db =>
+          Promise.all([
+            getSession(db, sessionId),
+            listMessages(db, sessionId),
+            listTracesBySession(db, sessionId),
+          ]),
+        )
+        .then(([row, rows, traceRows]) => {
+          if (row) {
+            setSession(row);
+          }
+          setMessages(rows);
+          setTracesByMessage(groupTraces(traceRows));
+        })
+        .catch(error => console.log('[Moxia] refresh idea session failed', error));
     });
     return () => unsubscribe();
   }, [sessionId]);
@@ -448,36 +530,88 @@ export function BookIdeaScreen() {
     }
   }, [session, creating, selectBook, navigation, toast]);
 
+  const questionContextByIndex = useMemo(() => {
+    const out: QuestionContext[] = new Array(messages.length);
+    let nextUserContent: string | undefined;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      out[i] = { answered: nextUserContent !== undefined, answerText: nextUserContent };
+      if (messages[i].role === 'user') {
+        nextUserContent = messages[i].content;
+      }
+    }
+    return out;
+  }, [messages]);
+
   const renderMessage = useCallback(
-    ({ item, index }: { item: AiMessageRow; index: number }) => (
-      <MessageBubble
-        role={item.role}
-        content={item.content}
-        status={item.status}
-        metaJson={item.meta_json}
-        traces={tracesByMessage.get(item.id)}
-        live={liveByMessage.get(item.id)}
-        questionAnswered={questionAnswered(messages, index)}
-        questionAnswerText={
-          messages.slice(index + 1).find(message => message.role === 'user')?.content
-        }
-        onAnswerQuestion={handleAnswer}
-        onReroll={handleReroll}
-        onAdoptCard={(card, cardIndex) => {
-          handleAdoptCard(item.id, card, cardIndex).catch(error =>
-            console.log('[Moxia] adopt card failed', error),
-          );
-        }}
-        onOpenCard={cardIndex => openCardDetail(item.id, cardIndex)}
-        onCreate={() => {
-          handleCreate().catch(error => console.log('[Moxia] create work failed', error));
-        }}
-        createDisabled={!canCreate || creating}
-        createLabel={creating ? '创建中…' : '创建作品'}
-      />
-    ),
-    [messages, tracesByMessage, liveByMessage, handleAnswer, handleReroll, handleAdoptCard, openCardDetail, handleCreate, canCreate, creating],
+    ({ item, index }: { item: AiMessageRow; index: number }) => {
+      const questionContext = questionContextByIndex[index];
+      return (
+        <IdeaMessageRowView
+          item={item}
+          traces={tracesByMessage.get(item.id)}
+          live={liveByMessage.get(item.id)}
+          questionAnswered={questionContext?.answered ?? false}
+          questionAnswerText={questionContext?.answerText}
+          onAnswer={handleAnswer}
+          onReroll={handleReroll}
+          onAdoptCard={handleAdoptCard}
+          onOpenCard={openCardDetail}
+          onCreate={handleCreate}
+          createDisabled={!canCreate || creating}
+          createLabel={creating ? '创建中…' : '创建作品'}
+        />
+      );
+    },
+    [
+      questionContextByIndex,
+      tracesByMessage,
+      liveByMessage,
+      handleAnswer,
+      handleReroll,
+      handleAdoptCard,
+      openCardDetail,
+      handleCreate,
+      canCreate,
+      creating,
+    ],
   );
+
+  const handleSelectModel = useCallback(
+    (configId: string, model: string) => {
+      handleModelSelect(configId, model).catch(error =>
+        console.log('[Moxia] model select failed', error),
+      );
+    },
+    [handleModelSelect],
+  );
+
+  const handleModelEmpty = useCallback(
+    () => toast.info('请先在设置 · AI 配置里添加模型。'),
+    [toast],
+  );
+
+  const handleHistorySelect = useCallback(
+    (target: AiSessionRow) => {
+      setHistoryOpen(false);
+      setInput('');
+      resolvedSessionIdRef.current = target.id;
+      if (target.id !== sessionIdParam) {
+        navigation.setParams({ sessionId: target.id });
+      }
+    },
+    [sessionIdParam, navigation],
+  );
+
+  const handleHistoryActiveDeleted = useCallback(() => {
+    setHistoryOpen(false);
+    setInput('');
+    resolvedSessionIdRef.current = null;
+    navigation.setParams({ sessionId: undefined });
+  }, [navigation]);
+
+  const handleHistoryChanged = useCallback(() => {}, []);
+  const handleCloseHistory = useCallback(() => setHistoryOpen(false), []);
+  const canSend = input.trim().length > 0;
 
   return (
     <View
@@ -534,7 +668,7 @@ export function BookIdeaScreen() {
             ref={listRef}
             style={styles.list}
             data={messages}
-            keyExtractor={item => item.id}
+            keyExtractor={keyExtractor}
             renderItem={renderMessage}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -583,12 +717,8 @@ export function BookIdeaScreen() {
               configId={modelChoice.configId}
               model={modelChoice.model}
               open="down"
-              onSelect={(configId, model) => {
-                handleModelSelect(configId, model).catch(error =>
-                  console.log('[Moxia] model select failed', error),
-                );
-              }}
-              onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+              onSelect={handleSelectModel}
+              onEmpty={handleModelEmpty}
             />
             <Pressable
               onPress={() => {
@@ -626,10 +756,10 @@ export function BookIdeaScreen() {
           ) : (
             <Pressable
               onPress={handleSend}
-              disabled={!input.trim()}
+              disabled={!canSend}
               accessibilityRole="button"
               accessibilityLabel="发送"
-              style={[styles.sendButton, !input.trim() && styles.disabled]}>
+              style={[styles.sendButton, !canSend && styles.disabled]}>
               <SendIcon color={colors.onAccent} size={20} />
             </Pressable>
           )}
@@ -641,22 +771,10 @@ export function BookIdeaScreen() {
         bookId={null}
         scope="global"
         activeSessionId={session?.id ?? null}
-        onSelect={target => {
-          setHistoryOpen(false);
-          setInput('');
-          resolvedSessionIdRef.current = target.id;
-          if (target.id !== sessionIdParam) {
-            navigation.setParams({ sessionId: target.id });
-          }
-        }}
-        onChanged={() => {}}
-        onActiveDeleted={() => {
-          setHistoryOpen(false);
-          setInput('');
-          resolvedSessionIdRef.current = null;
-          navigation.setParams({ sessionId: undefined });
-        }}
-        onClose={() => setHistoryOpen(false)}
+        onSelect={handleHistorySelect}
+        onChanged={handleHistoryChanged}
+        onActiveDeleted={handleHistoryActiveDeleted}
+        onClose={handleCloseHistory}
       />
     </View>
   );

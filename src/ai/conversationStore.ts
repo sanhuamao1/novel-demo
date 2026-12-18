@@ -570,21 +570,36 @@ async function sendLocked(
   let traceStep = 0;
   /** Serializes trace writes so finalize can wait for them. */
   let traceChain: Promise<void> = Promise.resolve();
+  /** Serializes streaming content writes so they can't overlap or land late. */
+  let persistChain: Promise<void> = Promise.resolve();
+  let lastPersistAt = 0;
+  /**
+   * Streaming only needs to reach the UI; persisting the whole growing buffer to
+   * SQLite every 120ms is O(L²) I/O. Throttle intermediate writes and let
+   * `finalize` persist the final content.
+   */
+  const STREAM_PERSIST_INTERVAL_MS = 1000;
 
-  const flush = async (status: AiMessageStatus) => {
+  const persistContent = (content: string) => {
+    runtime.lastFlushed = content;
+    persistChain = persistChain
+      .then(() => updateContent(db, assistant.id, content))
+      .catch(error => console.log('[Moxia] flush AI message failed', error));
+  };
+
+  const flush = (status: AiMessageStatus) => {
     const streaming = status === 'streaming';
-    const contentChanged = runtime.buffer !== runtime.lastFlushed;
     const liveSig = streaming ? liveSignature(runtime.live) : '';
+    const contentChanged = runtime.buffer !== runtime.lastFlushed;
     if (streaming && !contentChanged && liveSig === runtime.lastLiveSig) {
       return;
     }
     runtime.lastLiveSig = liveSig;
     if (contentChanged) {
-      runtime.lastFlushed = runtime.buffer;
-      try {
-        await updateContent(db, assistant.id, runtime.buffer);
-      } catch (error) {
-        console.log('[Moxia] flush AI message failed', error);
+      const now = Date.now();
+      if (!streaming || now - lastPersistAt >= STREAM_PERSIST_INTERVAL_MS) {
+        lastPersistAt = now;
+        persistContent(runtime.buffer);
       }
     }
     notify(current.id, {
@@ -596,7 +611,11 @@ async function sendLocked(
   };
 
   runtime.flushTimer = setInterval(() => {
-    flush('streaming').catch(error => console.log('[Moxia] AI flush failed', error));
+    try {
+      flush('streaming');
+    } catch (error) {
+      console.log('[Moxia] AI flush failed', error);
+    }
   }, 120);
 
   const finalize = async (status: AiMessageStatus, errorMessage?: string) => {
@@ -629,6 +648,7 @@ async function sendLocked(
       // A null result (plain no-tools streaming) is treated as text from buffer.
       const content = result ? (result.kind === 'text' ? result.text : '') : runtime.buffer;
       runtime.buffer = content;
+      await persistChain;
       await updateContent(db, assistant.id, content);
       await setStatus(db, assistant.id, status, JSON.stringify(meta));
       await touch(db, current.id, runtime.turnCount + 1);
@@ -708,8 +728,12 @@ async function sendLocked(
         if (runtime.live.pendingKind !== 'text') {
           return;
         }
+        // Only inspect the newly appended tail (plus a small overlap window) so
+        // markup leaking across chunk boundaries is still caught without
+        // re-scanning the whole growing reply on every delta.
+        const overlap = runtime.live.text.slice(-48);
         runtime.live.text += delta;
-        if (looksLikeToolMarkup(runtime.live.text)) {
+        if (looksLikeToolMarkup(overlap + delta)) {
           runtime.live.text = '';
         }
         // Keep the persisted buffer in sync so an error/timeout mid-stream still

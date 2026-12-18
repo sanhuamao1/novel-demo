@@ -26,8 +26,8 @@ async function cascadeRename(
 
   const categories = await queryAll<{ id: string; relations_text: string }>(
     tx,
-    "SELECT id, relations_text FROM lore_categories WHERE book_id = ? AND relations_text != ''",
-    [bookId],
+    "SELECT id, relations_text FROM lore_categories WHERE book_id = ? AND relations_text != '' AND relations_text LIKE ? ESCAPE '\\'",
+    [bookId, `%#${escapeLike(id)}%`],
   );
   for (const row of categories) {
     const result = rewriteRelationById(row.relations_text, id, newTitle);
@@ -251,15 +251,36 @@ export async function deleteItemCascade(
 /** Save a card inside an existing transaction/executor (no nested `transaction`). */
 export async function saveItemIn(
   db: Executor,
-  input: { id: string; title: string; contentMd: string; aliases?: string[] },
+  input: {
+    id: string;
+    title: string;
+    contentMd: string;
+    aliases?: string[];
+    /** Last saved title, when the caller already knows it (skips a SELECT). */
+    previousTitle?: string;
+  },
 ): Promise<CascadeCounts> {
   const title = input.title.trim() || '未命名';
   const ts = now();
-  const row = await queryOne<{ book_id: string; title: string }>(
-    db,
-    'SELECT book_id, title FROM lore_items WHERE id = ?',
-    [input.id],
-  );
+
+  let previousTitle = input.previousTitle;
+  let bookId: string | null = null;
+  if (previousTitle === undefined) {
+    const row = await queryOne<{ book_id: string; title: string }>(
+      db,
+      'SELECT book_id, title FROM lore_items WHERE id = ?',
+      [input.id],
+    );
+    previousTitle = row?.title;
+    bookId = row?.book_id ?? null;
+  } else if (previousTitle !== title) {
+    const row = await queryOne<{ book_id: string }>(
+      db,
+      'SELECT book_id FROM lore_items WHERE id = ?',
+      [input.id],
+    );
+    bookId = row?.book_id ?? null;
+  }
 
   if (input.aliases !== undefined) {
     const aliases_json = serializeAliases(input.aliases);
@@ -278,10 +299,10 @@ export async function saveItemIn(
 
   await pruneSourceMentions(db, 'lore_item', input.id, input.contentMd);
 
-  if (row && row.title !== title) {
+  if (previousTitle !== undefined && previousTitle !== title && bookId) {
     return cascadeRename(db, {
       id: input.id,
-      bookId: row.book_id,
+      bookId,
       newTitle: title,
     });
   }
@@ -290,7 +311,13 @@ export async function saveItemIn(
 
 export async function saveItem(
   db: DB,
-  input: { id: string; title: string; contentMd: string; aliases?: string[] },
+  input: {
+    id: string;
+    title: string;
+    contentMd: string;
+    aliases?: string[];
+    previousTitle?: string;
+  },
 ): Promise<CascadeCounts> {
   let counts: CascadeCounts = { relationCount: 0 };
   await db.transaction(async tx => {

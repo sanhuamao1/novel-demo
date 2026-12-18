@@ -511,6 +511,16 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       CREATE INDEX idx_mentions_book ON content_mentions(book_id);
     `);
   },
+  // v24: list queries filter by category_id / volume_id without a leading
+  // book_id predicate; index those paths directly so lists don't scan the table.
+  async (db: DB) => {
+    await db.execute(`
+      CREATE INDEX IF NOT EXISTS idx_items_category
+        ON lore_items(category_id, pinned DESC, sort ASC, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_chapters_volume
+        ON chapters(volume_id);
+    `);
+  },
 ];
 
 /** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */

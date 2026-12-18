@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -138,17 +139,90 @@ function normalizePositions(map: Positions, nodes: GraphNode[]): Positions {
   return out;
 }
 
+const EdgePathView = memo(function EdgePath({ d, forward }: { d: string; forward: boolean }) {
+  return (
+    <Path
+      d={d}
+      fill="none"
+      stroke={colors.accent}
+      strokeWidth={1.5}
+      markerEnd={forward ? `url(#${ARROW_ID})` : undefined}
+    />
+  );
+});
+
+const EdgeLabelView = memo(function EdgeLabel({
+  x,
+  y,
+  desc,
+}: {
+  x: number;
+  y: number;
+  desc: string;
+}) {
+  return (
+    <SvgText
+      x={x}
+      y={y - 4}
+      fill={colors.textMuted}
+      fontSize={10}
+      textAnchor="middle">
+      {desc}
+    </SvgText>
+  );
+});
+
+const NodeShapeView = memo(function NodeShape({
+  x,
+  y,
+  label,
+  selected,
+}: {
+  x: number;
+  y: number;
+  label: string;
+  selected: boolean;
+}) {
+  return (
+    <Svg
+      width={NODE_WIDTH}
+      height={NODE_HEIGHT}
+      pointerEvents="none"
+      style={[styles.nodeSvg, { left: x, top: y }]}>
+      <Rect
+        x={0.75}
+        y={0.75}
+        width={NODE_WIDTH - 1.5}
+        height={NODE_HEIGHT - 1.5}
+        rx={10}
+        fill={colors.surfaceAlt}
+        stroke={colors.accent}
+        strokeWidth={selected ? 2.5 : 1.5}
+      />
+      <SvgText
+        x={NODE_WIDTH / 2}
+        y={NODE_HEIGHT / 2 + 4}
+        fill={colors.text}
+        fontSize={12}
+        textAnchor="middle">
+        {truncate(label)}
+      </SvgText>
+    </Svg>
+  );
+});
+
 function computeBase(
   nodes: GraphNode[],
   edges: LayoutEdge[],
   persisted: Record<string, Pt>,
   kind: LayoutKind,
+  containmentPositions?: Positions,
 ): Positions {
   const base: Positions =
     kind === 'bfs'
       ? bfsLayers(nodes, edges)
       : kind === 'containment'
-        ? containmentLayout(nodes, edges).positions
+        ? containmentPositions ?? containmentLayout(nodes, edges).positions
         : ring(nodes);
   for (const node of nodes) {
     const point = persisted[node.id];
@@ -282,8 +356,8 @@ export function RelationGraph({
   );
 
   const base = useMemo<Positions>(
-    () => computeBase(nodes, edges, persisted, layoutKind),
-    [nodes, edges, persisted, layoutKind],
+    () => computeBase(nodes, edges, persisted, layoutKind, containment?.positions),
+    [nodes, edges, persisted, layoutKind, containment],
   );
 
   const positions = useMemo<Positions>(
@@ -318,9 +392,9 @@ export function RelationGraph({
   }, [nodes, parentOf]);
 
   const subtreeOf = useMemo(() => {
-    const memo = new Map<string, string[]>();
+    const cache = new Map<string, string[]>();
     const collect = (id: string): string[] => {
-      const cached = memo.get(id);
+      const cached = cache.get(id);
       if (cached) {
         return cached;
       }
@@ -328,7 +402,7 @@ export function RelationGraph({
       for (const child of childrenOf.get(id) ?? []) {
         out.push(...collect(child));
       }
-      memo.set(id, out);
+      cache.set(id, out);
       return out;
     };
     return (id: string) => (containment ? collect(id) : [id]);
@@ -370,10 +444,31 @@ export function RelationGraph({
     setSelectedId(current => (current === id ? null : id));
   };
 
+  const overridesRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (overridesRafRef.current !== null) {
+        cancelAnimationFrame(overridesRafRef.current);
+        overridesRafRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     overridesRef.current = {};
     setOverrides({});
   }, [resetNonce]);
+
+  // Coalesce drag pan events to at most one state update per frame.
+  const scheduleOverrides = useCallback((_next: Positions) => {
+    if (overridesRafRef.current !== null) {
+      return;
+    }
+    overridesRafRef.current = requestAnimationFrame(() => {
+      overridesRafRef.current = null;
+      setOverrides({ ...overridesRef.current });
+    });
+  }, []);
 
   useEffect(() => {
     setSelectedId(null);
@@ -393,14 +488,14 @@ export function RelationGraph({
         positionsRef,
         baseRef,
         overridesRef,
-        setOverrides,
+        scheduleOverrides,
         onLayoutChangeRef,
         onTapRef,
         subtreeRef.current,
       );
     }
     return map;
-  }, [nodeIds, locked]);
+  }, [nodeIds, locked, scheduleOverrides]);
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -631,10 +726,12 @@ export function RelationGraph({
       <View
         style={styles.canvasWrap}
         onLayout={event => {
-          setViewport({
-            w: event.nativeEvent.layout.width,
-            h: event.nativeEvent.layout.height,
-          });
+          const { width: nextW, height: nextH } = event.nativeEvent.layout;
+          setViewport(current =>
+            current.w === nextW && current.h === nextH
+              ? current
+              : { w: nextW, h: nextH },
+          );
           canvasRef.current?.measureInWindow((x, y) => {
             originRef.current = { x, y };
           });
@@ -701,27 +798,17 @@ export function RelationGraph({
                     ))}
 
                     {renderedEdges.map(edge => (
-                      <Path
-                        key={edge.key}
-                        d={edge.d}
-                        fill="none"
-                        stroke={colors.accent}
-                        strokeWidth={1.5}
-                        markerEnd={edge.forward ? `url(#${ARROW_ID})` : undefined}
-                      />
+                      <EdgePathView key={edge.key} d={edge.d} forward={edge.forward} />
                     ))}
 
                     {renderedEdges.map(edge =>
                       edge.desc ? (
-                        <SvgText
+                        <EdgeLabelView
                           key={`${edge.key}-desc`}
                           x={edge.mid.x}
-                          y={edge.mid.y - 4}
-                          fill={colors.textMuted}
-                          fontSize={10}
-                          textAnchor="middle">
-                          {edge.desc}
-                        </SvgText>
+                          y={edge.mid.y}
+                          desc={edge.desc}
+                        />
                       ) : null,
                     )}
                   </Svg>
@@ -735,31 +822,13 @@ export function RelationGraph({
                       return null;
                     }
                     return (
-                      <Svg
+                      <NodeShapeView
                         key={`node-svg-${node.id}`}
-                        width={NODE_WIDTH}
-                        height={NODE_HEIGHT}
-                        pointerEvents="none"
-                        style={[styles.nodeSvg, { left: point.x, top: point.y }]}>
-                        <Rect
-                          x={0.75}
-                          y={0.75}
-                          width={NODE_WIDTH - 1.5}
-                          height={NODE_HEIGHT - 1.5}
-                          rx={10}
-                          fill={colors.surfaceAlt}
-                          stroke={selectedId === node.id ? colors.accent : colors.accent}
-                          strokeWidth={selectedId === node.id ? 2.5 : 1.5}
-                        />
-                        <SvgText
-                          x={NODE_WIDTH / 2}
-                          y={NODE_HEIGHT / 2 + 4}
-                          fill={colors.text}
-                          fontSize={12}
-                          textAnchor="middle">
-                          {truncate(node.label)}
-                        </SvgText>
-                      </Svg>
+                        x={point.x}
+                        y={point.y}
+                        label={node.label}
+                        selected={selectedId === node.id}
+                      />
                     );
                   })}
 

@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -93,6 +94,10 @@ type Anchor = { x: number; y: number; w: number; h: number };
 /** Synthetic tab that aggregates every single-document lore category. */
 const DOCS_TAB_ID = '__docs__';
 
+const itemKeyExtractor = (item: LoreItemRow) => item.id;
+const docKeyExtractor = (entry: LoreDocumentEntry) => entry.itemId ?? entry.categoryId;
+const PIN_LEADING = <PinIcon color={colors.accent} size={13} />;
+
 /** A stand-in category so `CategoryTabs` can render the 文档 aggregate tab. */
 const DOCS_TAB: CategoryRow = {
   id: DOCS_TAB_ID,
@@ -129,6 +134,8 @@ export function CategoryListScreen() {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(
     route.params?.categoryId ?? '',
   );
+  const activeCategoryIdRef = useRef(activeCategoryId);
+  activeCategoryIdRef.current = activeCategoryId;
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorTarget, setGeneratorTarget] = useState<{
@@ -262,70 +269,74 @@ export function CategoryListScreen() {
     [docEntries],
   );
 
-  const load = useCallback(async () => {
-    const db = await getDb();
-    const cats = bookId ? await listLoreCategories(db, bookId) : [];
-    const cardIds = new Set(cats.filter(c => c.view === 'card').map(c => c.id));
-    const docIds = new Set(cats.filter(c => c.view === 'document').map(c => c.id));
-    const valid = new Set<string>([DOCS_TAB_ID, ...cardIds]);
-    const normalize = (id: string) => (docIds.has(id) ? DOCS_TAB_ID : id);
-    const remembered = bookId ? await getLoreActiveCategoryId(db, bookId) : null;
+  const load = useCallback(
+    async (overrideCategoryId?: string) => {
+      const db = await getDb();
+      const cats = bookId ? await listLoreCategories(db, bookId) : [];
+      const cardIds = new Set(cats.filter(c => c.view === 'card').map(c => c.id));
+      const docIds = new Set(cats.filter(c => c.view === 'document').map(c => c.id));
+      const valid = new Set<string>([DOCS_TAB_ID, ...cardIds]);
+      const normalize = (id: string) => (docIds.has(id) ? DOCS_TAB_ID : id);
+      const remembered = bookId ? await getLoreActiveCategoryId(db, bookId) : null;
+      const requested = overrideCategoryId ?? activeCategoryIdRef.current;
 
-    let resolvedId = '';
-    if (activeCategoryId) {
-      const next = normalize(activeCategoryId);
-      if (valid.has(next)) {
-        resolvedId = next;
+      let resolvedId = '';
+      if (requested) {
+        const next = normalize(requested);
+        if (valid.has(next)) {
+          resolvedId = next;
+        }
       }
-    }
-    if (!resolvedId && remembered) {
-      const next = normalize(remembered);
-      if (valid.has(next)) {
-        resolvedId = next;
+      if (!resolvedId && remembered) {
+        const next = normalize(remembered);
+        if (valid.has(next)) {
+          resolvedId = next;
+        }
       }
-    }
-    if (!resolvedId) {
-      resolvedId = DOCS_TAB_ID;
-    }
+      if (!resolvedId) {
+        resolvedId = DOCS_TAB_ID;
+      }
 
-    setCategories(cats);
-    if (resolvedId !== activeCategoryId) {
-      setActiveCategoryId(resolvedId);
-    }
-    if (bookId) {
-      setLoreActiveCategoryId(db, bookId, resolvedId).catch(error =>
-        console.log('[Moxia] remember lore category failed', error),
-      );
-    }
+      setCategories(cats);
+      if (resolvedId !== activeCategoryIdRef.current) {
+        setActiveCategoryId(resolvedId);
+      }
+      if (bookId && resolvedId !== remembered) {
+        setLoreActiveCategoryId(db, bookId, resolvedId).catch(error =>
+          console.log('[Moxia] remember lore category failed', error),
+        );
+      }
 
-    if (resolvedId === DOCS_TAB_ID) {
-      // Lore documents (作品 / 世界观) are user-created on demand; categories
-      // without a backing card simply don't show until the user adds them.
-      setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
-      setCategory(null);
-      setItems([]);
-      setRelationText('');
-      setGraphLayout({});
-      setGeneratorTarget(null);
-      setView('cards');
-      return;
-    }
+      if (resolvedId === DOCS_TAB_ID) {
+        // Lore documents (作品 / 世界观) are user-created on demand; categories
+        // without a backing card simply don't show until the user adds them.
+        setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
+        setCategory(null);
+        setItems([]);
+        setRelationText('');
+        setGraphLayout({});
+        setGeneratorTarget(null);
+        setView('cards');
+        return;
+      }
 
-    setDocEntries([]);
-    const cat = cats.find(c => c.id === resolvedId) ?? null;
-    setCategory(cat);
-    setRelationText(cat?.relations_text ?? '');
-    setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
-    setGeneratorTarget(cat ? { prefill: buildCategoryGeneratePrefill(cat) } : null);
-    if (cat && resolvedId) {
-      setItems(await listByCategory(db, resolvedId));
-    } else {
-      setItems([]);
-    }
-    if (cat && cat.enable_relation !== 1) {
-      setView('cards');
-    }
-  }, [bookId, activeCategoryId]);
+      setDocEntries([]);
+      const cat = cats.find(c => c.id === resolvedId) ?? null;
+      setCategory(cat);
+      setRelationText(cat?.relations_text ?? '');
+      setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
+      setGeneratorTarget(cat ? { prefill: buildCategoryGeneratePrefill(cat) } : null);
+      if (cat && resolvedId) {
+        setItems(await listByCategory(db, resolvedId));
+      } else {
+        setItems([]);
+      }
+      if (cat && cat.enable_relation !== 1) {
+        setView('cards');
+      }
+    },
+    [bookId],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -339,36 +350,41 @@ export function CategoryListScreen() {
 
   const switchCategory = useCallback(
     (id: string) => {
-      if (id === activeCategoryId) {
+      if (id === activeCategoryIdRef.current) {
         return;
       }
       flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
       flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
       setActiveCategoryId(id);
-      if (bookId) {
-        getDb()
-          .then(db => setLoreActiveCategoryId(db, bookId, id))
-          .catch(error => console.log('[Moxia] remember lore category failed', error));
-      }
       setView('cards');
       setNodePopover(null);
       setQuery('');
       setSearchOpen(false);
+      load(id).catch(error => console.log('[Moxia] load category failed', error));
     },
-    [activeCategoryId, bookId, flushLayout, flushRelations],
+    [load, flushLayout, flushRelations],
   );
 
+  // Precompute previews + lowercase search text once per loaded item list.
+  const itemMetaById = useMemo(() => {
+    const map = new Map<string, { preview: string; search: string }>();
+    for (const item of items) {
+      map.set(item.id, {
+        preview: previewText(item.content_md),
+        search: `${item.title}\n${item.content_md}`.toLowerCase(),
+      });
+    }
+    return map;
+  }, [items]);
+
+  const deferredQuery = useDeferredValue(query);
   const visible = useMemo(() => {
-    const term = query.trim().toLowerCase();
+    const term = deferredQuery.trim().toLowerCase();
     if (!term) {
       return items;
     }
-    return items.filter(
-      item =>
-        item.title.toLowerCase().includes(term) ||
-        item.content_md.toLowerCase().includes(term),
-    );
-  }, [items, query]);
+    return items.filter(item => (itemMetaById.get(item.id)?.search ?? '').includes(term));
+  }, [items, deferredQuery, itemMetaById]);
 
   const relationConfig = useMemo<RelationConfig>(
     () => ({
@@ -465,14 +481,14 @@ export function CategoryListScreen() {
     [renaming, cardActions],
   );
 
-  const handlePin = useCallback(
-    async (item: LoreItemRow) => {
-      const db = await getDb();
-      await setPinned(db, item.id, item.pinned === 1 ? 0 : 1);
-      await load();
-    },
-    [load],
-  );
+  const handlePin = useCallback(async (item: LoreItemRow) => {
+    const db = await getDb();
+    const nextPinned = item.pinned === 1 ? 0 : 1;
+    await setPinned(db, item.id, nextPinned);
+    setItems(prev =>
+      prev.map(row => (row.id === item.id ? { ...row, pinned: nextPinned } : row)),
+    );
+  }, []);
 
   const handleDelete = useCallback(async () => {
     const target = deleting;
@@ -739,27 +755,41 @@ export function CategoryListScreen() {
     [navigation],
   );
 
-  const renderItem = ({ item }: { item: LoreItemRow }) => (
-    <GridCard
-      title={item.title}
-      preview={previewText(item.content_md)}
-      leading={item.pinned === 1 ? <PinIcon color={colors.accent} size={13} /> : undefined}
-      onPress={() =>
-        navigation.navigate('ItemPreview', { itemId: item.id, categoryId: activeCategoryId })
-      }
-      onLongPress={() => setMenuItem(item)}
-    />
+  const renderItem = useCallback(
+    ({ item }: { item: LoreItemRow }) => (
+      <GridCard
+        title={item.title}
+        preview={itemMetaById.get(item.id)?.preview ?? ''}
+        leading={item.pinned === 1 ? PIN_LEADING : undefined}
+        onPress={() =>
+          navigation.navigate('ItemPreview', { itemId: item.id, categoryId: activeCategoryId })
+        }
+        onLongPress={() => setMenuItem(item)}
+      />
+    ),
+    [itemMetaById, navigation, activeCategoryId],
   );
 
-  const renderDocItem = ({ item }: { item: LoreDocumentEntry }) => (
-    <GridCard
-      title={item.title}
-      preview={previewText(item.contentMd)}
-      leading={<CategoryIcon name={item.icon || 'file'} size={13} color={colors.accent} />}
-      chip={item.categoryName}
-      onPress={() => openDocument(item)}
-      onLongPress={() => setDocMenu(item)}
-    />
+  const docMetaByCategoryId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of docEntries) {
+      map.set(entry.categoryId, previewText(entry.contentMd));
+    }
+    return map;
+  }, [docEntries]);
+
+  const renderDocItem = useCallback(
+    ({ item }: { item: LoreDocumentEntry }) => (
+      <GridCard
+        title={item.title}
+        preview={docMetaByCategoryId.get(item.categoryId) ?? ''}
+        leading={<CategoryIcon name={item.icon || 'file'} size={13} color={colors.accent} />}
+        chip={item.categoryName}
+        onPress={() => openDocument(item)}
+        onLongPress={() => setDocMenu(item)}
+      />
+    ),
+    [docMetaByCategoryId, openDocument],
   );
 
   const showRelationToggle = (category?.enable_relation ?? 0) === 1;
@@ -872,7 +902,7 @@ export function CategoryListScreen() {
         ) : (
           <FlatList
             data={visibleDocs}
-            keyExtractor={entry => entry.itemId ?? entry.categoryId}
+            keyExtractor={docKeyExtractor}
             renderItem={renderDocItem}
             numColumns={2}
             columnWrapperStyle={styles.row}
@@ -914,7 +944,7 @@ export function CategoryListScreen() {
           ) : (
             <FlatList
               data={visible}
-              keyExtractor={item => item.id}
+              keyExtractor={itemKeyExtractor}
               renderItem={renderItem}
               numColumns={2}
               columnWrapperStyle={styles.row}

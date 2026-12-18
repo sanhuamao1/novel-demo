@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -45,6 +45,43 @@ type Group = { key: string; title: string | null; items: Item[] };
 /** Synthetic group that folds every single-document category into one place. */
 const DOCS_GROUP_KEY = '__docs__';
 
+const PickerCellView = memo(function PickerCell({
+  item,
+  checked,
+  onToggle,
+}: {
+  item: Item;
+  checked: boolean;
+  onToggle: (ref: ContentRef) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onToggle(item.ref)}
+      style={[styles.cell, checked && styles.cellChecked]}>
+      <View style={styles.cellMain}>
+        <Text style={styles.cellTitle} numberOfLines={1}>
+          {item.title}
+        </Text>
+        {item.tag ? (
+          <View style={styles.cellTag}>
+            <Text style={styles.cellTagText} numberOfLines={1}>
+              {item.tag}
+            </Text>
+          </View>
+        ) : null}
+        {item.meta ? (
+          <Text style={styles.cellMeta} numberOfLines={1}>
+            {item.meta}
+          </Text>
+        ) : null}
+      </View>
+      <View style={[styles.check, checked && styles.checkOn]}>
+        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+      </View>
+    </Pressable>
+  );
+});
+
 /**
  * Association picker: a left tab rail (设定 / 模板 / 大纲 / 叙事 / 章节) with a
  * two-column grid on the right. 设定, 大纲 and 叙事 are grouped by category (small
@@ -89,7 +126,14 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
   const toggle = useCallback((ref: ContentRef) => {
     setSelected(current => {
       const key = refKey(ref);
-      if (current.some(existing => refKey(existing) === key)) {
+      let found = false;
+      for (const existing of current) {
+        if (refKey(existing) === key) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
         return current.filter(existing => refKey(existing) !== key);
       }
       return [...current, ref];
@@ -180,17 +224,34 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
     ];
   }, [tab, cards, templates, chapters]);
 
+  const cardPlacement = useMemo(
+    () => new Map(cards.map(card => [card.id, card.placement])),
+    [cards],
+  );
   const selectedCounts = useMemo(() => {
-    const count = (predicate: (ref: ContentRef) => boolean) => selected.filter(predicate).length;
-    const cardPlacement = new Map(cards.map(card => [card.id, card.placement]));
-    return {
-      lore: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'lore'),
-      outline: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'outline'),
-      narrative: count(ref => ref.kind === 'card' && cardPlacement.get(ref.id) === 'narrative'),
-      template: count(ref => ref.kind === 'template'),
-      chapter: count(ref => ref.kind === 'chapter' && ref.id !== 'current'),
-    } as Record<TabKey, number>;
-  }, [selected, cards]);
+    const counts: Record<TabKey, number> = {
+      lore: 0,
+      template: 0,
+      outline: 0,
+      narrative: 0,
+      chapter: 0,
+    };
+    for (const ref of selected) {
+      if (ref.kind === 'template') {
+        counts.template += 1;
+      } else if (ref.kind === 'chapter') {
+        if (ref.id !== 'current') {
+          counts.chapter += 1;
+        }
+      } else {
+        const placement = cardPlacement.get(ref.id);
+        if (placement === 'lore' || placement === 'outline' || placement === 'narrative') {
+          counts[placement] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [selected, cardPlacement]);
 
   const isEmpty = groups.every(group => group.items.length === 0);
 
@@ -247,33 +308,14 @@ export function ContentRefPicker({ visible, bookId, value, onClose, onChange }: 
                       ) : null}
                       <View style={styles.grid}>
                         {group.items.map(item => {
-                          const checked = selectedKeys.has(refKey(item.ref));
+                          const key = refKey(item.ref);
                           return (
-                            <Pressable
-                              key={refKey(item.ref)}
-                              onPress={() => toggle(item.ref)}
-                              style={[styles.cell, checked && styles.cellChecked]}>
-                              <View style={styles.cellMain}>
-                                <Text style={styles.cellTitle} numberOfLines={1}>
-                                  {item.title}
-                                </Text>
-                                {item.tag ? (
-                                  <View style={styles.cellTag}>
-                                    <Text style={styles.cellTagText} numberOfLines={1}>
-                                      {item.tag}
-                                    </Text>
-                                  </View>
-                                ) : null}
-                                {item.meta ? (
-                                  <Text style={styles.cellMeta} numberOfLines={1}>
-                                    {item.meta}
-                                  </Text>
-                                ) : null}
-                              </View>
-                              <View style={[styles.check, checked && styles.checkOn]}>
-                                {checked ? <Text style={styles.checkMark}>✓</Text> : null}
-                              </View>
-                            </Pressable>
+                            <PickerCellView
+                              key={key}
+                              item={item}
+                              checked={selectedKeys.has(key)}
+                              onToggle={toggle}
+                            />
                           );
                         })}
                       </View>

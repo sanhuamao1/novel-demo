@@ -1,7 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
 import {
-  countTermOccurrences,
+  activeMentions,
   targetAliases,
   type MentionTarget,
 } from '../../lib/mentions';
@@ -104,9 +104,12 @@ export async function pruneSourceMentions(
     return;
   }
   const ts = now();
+  // One pass over the body (single code-range scan) instead of re-scanning per row.
+  const active = activeMentions(content, rows);
+  const countById = new Map(active.map(item => [item.row.id, item.occurrenceCount]));
   for (const row of rows) {
-    const count = countTermOccurrences(content, row.mention_text);
-    if (count === 0) {
+    const count = countById.get(row.id);
+    if (count === undefined) {
       await db.execute('DELETE FROM content_mentions WHERE id = ?', [row.id]);
     } else if (count !== row.occurrence_count) {
       await db.execute(

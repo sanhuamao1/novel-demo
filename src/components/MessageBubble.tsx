@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { readMessageMeta } from '../lib/messageMeta';
 import type { AnswerPayload, ReplyQuestion } from '../lib/question';
@@ -187,6 +187,26 @@ export const MessageBubble = memo(function MessageBubbleView({
   );
 });
 
+/** Throttle a rapidly-updating value so expensive work runs at most every `ms`. */
+function useThrottledValue<T>(value: T, ms: number): T {
+  const [throttled, setThrottled] = useState(value);
+  const lastAtRef = useRef(0);
+  useEffect(() => {
+    const elapsed = Date.now() - lastAtRef.current;
+    if (elapsed >= ms) {
+      lastAtRef.current = Date.now();
+      setThrottled(value);
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastAtRef.current = Date.now();
+      setThrottled(value);
+    }, ms - elapsed);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return throttled;
+}
+
 /**
  * The streaming body of an assistant reply. Renders the real thing instead of a
  * "thinking / generating" placeholder:
@@ -199,8 +219,11 @@ function LiveReply({ live }: { live?: LiveStreamState }) {
   const steps = live?.steps ?? [];
   const phase = live?.phase ?? null;
   const reasoning = live?.reasoning ?? '';
-  const text = live?.text ?? '';
+  const rawText = live?.text ?? '';
   const pendingKind = live?.pendingKind ?? 'text';
+  // Re-lexing the whole accumulated Markdown on every streamed chunk is O(L²);
+  // throttle the Markdown input to a few updates per second.
+  const text = useThrottledValue(rawText, 250);
 
   const showCards = pendingKind === 'cards';
   const showQuestion = pendingKind === 'question';
@@ -284,7 +307,7 @@ function CardList({
   createDisabled?: boolean;
   createLabel?: string;
 }) {
-  const adoptedSet = new Set(adoptedIndices);
+  const adoptedSet = useMemo(() => new Set(adoptedIndices), [adoptedIndices]);
   const anyAdopted = adoptedIndices.length > 0;
 
   const resolved = useMemo(() => {

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -17,32 +18,46 @@ type Props = {
  * title (capped by `maxWidth`); tapping a title swaps the current preview in
  * place and the active card is marked with a subtle background.
  */
-export function CardRail({ items, activeId, maxWidth, onSelect, onAdd }: Props) {
+const RailRowView = memo(function RailRow({
+  item,
+  active,
+  onSelect,
+}: {
+  item: RailItem;
+  active: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onSelect(item.id)}
+      style={({ pressed }) => [
+        styles.row,
+        active && styles.rowActive,
+        pressed && styles.rowPressed,
+      ]}>
+      <Text style={[styles.rowText, active && styles.rowTextActive]} numberOfLines={1}>
+        {item.title}
+      </Text>
+    </Pressable>
+  );
+});
+
+export const CardRail = memo(function CardRailView({
+  items,
+  activeId,
+  maxWidth,
+  onSelect,
+  onAdd,
+}: Props) {
   return (
     <View style={[styles.rail, maxWidth != null ? { maxWidth } : null]}>
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}>
-        {items.map(item => {
-          const active = item.id === activeId;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => onSelect(item.id)}
-              style={({ pressed }) => [
-                styles.row,
-                active && styles.rowActive,
-                pressed && styles.rowPressed,
-              ]}>
-              <Text
-                style={[styles.rowText, active && styles.rowTextActive]}
-                numberOfLines={1}>
-                {item.title}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {items.map(item => (
+          <RailRowView key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
+        ))}
         <Pressable
           onPress={onAdd}
           style={({ pressed }) => [styles.row, styles.addRow, pressed && styles.rowPressed]}>
@@ -51,7 +66,7 @@ export function CardRail({ items, activeId, maxWidth, onSelect, onAdd }: Props) 
       </ScrollView>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   rail: {

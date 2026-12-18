@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -80,14 +80,25 @@ export function ItemPreviewScreen() {
     setActiveId(route.params.itemId);
   }, [route.params.itemId]);
 
-  const load = useCallback(async () => {
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  /** Category-level data cached across sibling switches. */
+  const metaRef = useRef<{
+    categoryId: string;
+    siblings: RailItem[];
+    relationText: string;
+  } | null>(null);
+  const firstFocusRef = useRef(true);
+
+  const loadCard = useCallback(async (targetId: string, forceMeta: boolean) => {
     // Only the first load blanks the whole screen; subsequent switches keep the
     // header + rail mounted and swap just the content column.
     setLoading(true);
     try {
       const db = await getDb();
-      const target = await getItem(db, activeId);
+      const target = await getItem(db, targetId);
       if (!target) {
+        metaRef.current = null;
         setItem(null);
         setSiblings([]);
         setContent('');
@@ -96,41 +107,77 @@ export function ItemPreviewScreen() {
       }
       const cat = await getCategory(db, target.category_id);
       if (!cat) {
+        metaRef.current = null;
         setItem(null);
         setSiblings([]);
         setContent('');
         setMentionRows([]);
         return;
       }
+      const sameCategory = !forceMeta && metaRef.current?.categoryId === cat.id;
+      const needsSiblings = !sameCategory && cat.view === 'card';
+      const needsRelations = !sameCategory && cat.enable_relation === 1;
+
       setCategory(cat);
       setItem(target);
       setContent(target.content_md);
-      setMentionRows(await listMentionsForSource(db, 'lore_item', target.id));
 
-      if (cat.view === 'card') {
-        const rows = await listByCategory(db, cat.id);
-        setSiblings(rows.map(row => ({ id: row.id, title: row.title })));
-      } else {
-        setSiblings([]);
-      }
+      // Item content + mentions + category meta are independent reads; run them
+      // together and skip category meta when switching within the same category.
+      const [mentions, siblingRows, relation] = await Promise.all([
+        listMentionsForSource(db, 'lore_item', target.id),
+        needsSiblings ? listByCategory(db, cat.id) : Promise.resolve(null),
+        needsRelations ? getRelationsText(db, cat.id) : Promise.resolve(null),
+      ]);
+      setMentionRows(mentions);
 
-      if (cat.enable_relation === 1) {
-        setRelationText(await getRelationsText(db, cat.id));
-      } else {
-        setRelationText('');
+      let nextSiblings = sameCategory
+        ? metaRef.current?.siblings ?? []
+        : cat.view === 'card'
+          ? []
+          : [];
+      let nextRelationText = sameCategory ? metaRef.current?.relationText ?? '' : '';
+      if (siblingRows) {
+        nextSiblings = siblingRows.map(row => ({ id: row.id, title: row.title }));
       }
+      if (relation !== null) {
+        nextRelationText = relation;
+      }
+      if (!sameCategory) {
+        setSiblings(nextSiblings);
+        setRelationText(nextRelationText);
+      }
+      metaRef.current = {
+        categoryId: cat.id,
+        siblings: nextSiblings,
+        relationText: nextRelationText,
+      };
     } finally {
       setLoading(false);
       setFirstLoadDone(true);
     }
-  }, [activeId]);
+  }, []);
 
+  const loadCardRef = useRef(loadCard);
+  loadCardRef.current = loadCard;
+
+  useEffect(() => {
+    loadCard(activeId, false).catch(error => {
+      console.log('[Moxia] load preview failed', error);
+    });
+  }, [activeId, loadCard]);
+
+  // On (re)focus refresh card + category meta so edits show up immediately.
   useFocusEffect(
     useCallback(() => {
-      load().catch(error => {
+      if (firstFocusRef.current) {
+        firstFocusRef.current = false;
+        return;
+      }
+      loadCardRef.current(activeIdRef.current, true).catch(error => {
         console.log('[Moxia] load preview failed', error);
       });
-    }, [load]),
+    }, []),
   );
 
   const relations = useMemo(
@@ -155,9 +202,9 @@ export function ItemPreviewScreen() {
       return;
     }
     const rows = await listMentionsForSource(db, 'lore_item', target.id);
-    const mentions = activeMentions(target.content_md, rows).map(item => ({
-      text: item.text,
-      targetId: item.targetId,
+    const mentions = activeMentions(target.content_md, rows).map(mention => ({
+      text: mention.text,
+      targetId: mention.targetId,
     }));
     setPopover({
       id: target.id,
@@ -169,9 +216,9 @@ export function ItemPreviewScreen() {
 
   const previewMentions = useMemo<MentionSelection[]>(
     () =>
-      activeMentions(content, mentionRows).map(item => ({
-        text: item.text,
-        targetId: item.targetId,
+      activeMentions(content, mentionRows).map(mention => ({
+        text: mention.text,
+        targetId: mention.targetId,
       })),
     [content, mentionRows],
   );

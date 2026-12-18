@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -81,7 +81,7 @@ import {
 } from '../../lib/stages';
 import { refToneColor, type RefTone } from '../../lib/refTone';
 import { parseSessionConfig } from '../../lib/sessionConfig';
-import { formatAnswer, questionAnswered, type ReplyQuestion } from '../../lib/question';
+import { formatAnswer, type ReplyQuestion } from '../../lib/question';
 import { readMessageMeta } from '../../lib/messageMeta';
 import type { RootStackParamList, TabParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
@@ -97,6 +97,82 @@ import {
 import { SessionSwitcherSheet } from './SessionSwitcherSheet';
 import { ViewPicker } from './ViewPicker';
 
+const keyExtractor = (item: AiMessageRow) => item.id;
+
+type QuestionContext = { answered: boolean; answerText?: string };
+
+type MessageRowProps = {
+  item: AiMessageRow;
+  categories: CategoryRow[];
+  cardCategoryIdById: Map<string, string>;
+  turnTags?: { key: string; label: string; color?: string }[];
+  traces?: AiTraceRow[];
+  live?: LiveStreamState;
+  dimmed: boolean;
+  nextStage?: { label: string; onPress: () => void };
+  questionAnswered: boolean;
+  questionAnswerText?: string;
+  onAdoptCard: (messageId: string, card: ParsedCard, index: number) => Promise<void>;
+  onOpenCard: (messageId: string, index: number, isUpdate: boolean) => void;
+  onAnswerQuestion: (
+    question: ReplyQuestion,
+    payload: Parameters<typeof formatAnswer>[1],
+  ) => void;
+  onReroll: (question: ReplyQuestion) => void;
+};
+
+const MessageRowView = memo(function MessageRow({
+  item,
+  categories,
+  cardCategoryIdById,
+  turnTags,
+  traces,
+  live,
+  dimmed,
+  nextStage,
+  questionAnswered,
+  questionAnswerText,
+  onAdoptCard,
+  onOpenCard,
+  onAnswerQuestion,
+  onReroll,
+}: MessageRowProps) {
+  const messageId = item.id;
+  const handleAdoptCard = useCallback(
+    (card: ParsedCard, cardIndex: number) => {
+      onAdoptCard(messageId, card, cardIndex).catch(error =>
+        console.log('[Moxia] adopt card failed', error),
+      );
+    },
+    [messageId, onAdoptCard],
+  );
+  const handleOpenCard = useCallback(
+    (cardIndex: number, isUpdate: boolean) => onOpenCard(messageId, cardIndex, isUpdate),
+    [messageId, onOpenCard],
+  );
+  return (
+    <MessageBubble
+      role={item.role}
+      content={item.content}
+      status={item.status}
+      metaJson={item.meta_json}
+      categories={categories}
+      cardCategoryIdById={cardCategoryIdById}
+      turnTags={turnTags}
+      traces={traces}
+      live={live}
+      onAdoptCard={handleAdoptCard}
+      onOpenCard={handleOpenCard}
+      dimmed={dimmed}
+      nextStage={nextStage}
+      questionAnswered={questionAnswered}
+      questionAnswerText={questionAnswerText}
+      onAnswerQuestion={onAnswerQuestion}
+      onReroll={onReroll}
+    />
+  );
+});
+
 export function AiTabScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<BottomTabNavigationProp<TabParamList, 'Ai'>>();
@@ -107,6 +183,16 @@ export function AiTabScreen() {
   const listRef = useRef<FlatList<AiMessageRow>>(null);
   /** True while the viewport is pinned to the bottom (so new content auto-follows). */
   const stickToBottomRef = useRef(true);
+  const scrollRafRef = useRef<number | null>(null);
+  const scheduleScrollToBottom = useCallback((animated = false) => {
+    if (scrollRafRef.current !== null) {
+      return;
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      listRef.current?.scrollToEnd({ animated });
+    });
+  }, []);
   /** Latest route params, read inside `load` without re-triggering it. */
   const paramsRef = useRef(route.params);
   paramsRef.current = route.params;
@@ -389,11 +475,48 @@ export function AiTabScreen() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!sessionId) {
       return;
     }
     setActiveSession(sessionId);
     const unsubscribe = subscribe(sessionId, delta => {
+      if (delta.status === 'streaming') {
+        // Streaming only touches the live map; `messages` (and every memo
+        // derived from it) stays stable until the turn finishes.
+        setLiveByMessage(previous => {
+          const next = new Map(previous);
+          if (delta.live) {
+            next.set(delta.messageId, delta.live);
+          } else {
+            next.delete(delta.messageId);
+          }
+          return next;
+        });
+        setStreaming(true);
+        if (stickToBottomRef.current) {
+          scheduleScrollToBottom(false);
+        }
+        return;
+      }
+      setStreaming(false);
+      setLiveByMessage(previous => {
+        if (!previous.has(delta.messageId)) {
+          return previous;
+        }
+        const next = new Map(previous);
+        next.delete(delta.messageId);
+        return next;
+      });
+      // Apply the final delta once, then reload persisted meta/traces.
       setMessages(previous => {
         const index = previous.findIndex(message => message.id === delta.messageId);
         if (index === -1) {
@@ -403,36 +526,21 @@ export function AiTabScreen() {
         next[index] = { ...next[index], content: delta.content, status: delta.status };
         return next;
       });
-      setLiveByMessage(previous => {
-        const next = new Map(previous);
-        if (delta.live) {
-          next.set(delta.messageId, delta.live);
-        } else {
-          next.delete(delta.messageId);
-        }
-        return next;
-      });
-      setStreaming(delta.status === 'streaming');
-      if (delta.status === 'streaming' && stickToBottomRef.current) {
-        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
-      }
-      if (delta.status !== 'streaming') {
-        getDb()
-          .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
-          .then(([row, rows]) => {
-            if (row) {
-              setSession(row);
-            }
-            setMessages(rows);
-            return refreshTraces(sessionId);
-          })
-          .catch(error => console.log('[Moxia] refresh session failed', error));
-      }
+      getDb()
+        .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
+        .then(([row, rows]) => {
+          if (row) {
+            setSession(row);
+          }
+          setMessages(rows);
+          return refreshTraces(sessionId);
+        })
+        .catch(error => console.log('[Moxia] refresh session failed', error));
     });
     return () => {
       unsubscribe();
     };
-  }, [sessionId, focusTick, refreshTraces]);
+  }, [sessionId, focusTick, refreshTraces, scheduleScrollToBottom]);
 
   const config = useMemo(
     () => parseSessionConfig(session?.config_json),
@@ -484,6 +592,38 @@ export function AiTabScreen() {
     const last = cardsIndices[cardsIndices.length - 1];
     return new Set(cardsIndices.filter(index => index !== last));
   }, [messages]);
+
+  // Question state per row in O(n): the nearest following user message answers
+  // any question before it. Avoids `slice`/forward scans inside renderItem.
+  const questionContextByIndex = useMemo(() => {
+    const out: QuestionContext[] = new Array(messages.length);
+    let nextUserContent: string | undefined;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      out[i] = { answered: nextUserContent !== undefined, answerText: nextUserContent };
+      if (messages[i].role === 'user') {
+        nextUserContent = messages[i].content;
+      }
+    }
+    return out;
+  }, [messages]);
+
+  const nextStage = useMemo(() => {
+    if (mode !== 'stage') {
+      return undefined;
+    }
+    const nextStageIdx = nextEnabledIndex(stageIndex);
+    if (nextStageIdx === null) {
+      return undefined;
+    }
+    return {
+      label: `下一阶段：${STAGES[nextStageIdx].label}`,
+      onPress: () => {
+        selectView(nextStageIdx + 1).catch(error =>
+          console.log('[Moxia] next stage failed', error),
+        );
+      },
+    };
+  }, [mode, stageIndex, selectView]);
 
   const modelOverride = useMemo(() => {
     const base = capability?.model ?? {};
@@ -851,64 +991,92 @@ export function AiTabScreen() {
 
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => {
-      const isStage = mode === 'stage';
-      const nextStageIdx = isStage ? nextEnabledIndex(stageIndex) : null;
+      const questionContext = questionContextByIndex[index];
       return (
-        <MessageBubble
-          role={item.role}
-          content={item.content}
-          status={item.status}
-          metaJson={item.meta_json}
+        <MessageRowView
+          item={item}
           categories={categories}
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
           traces={tracesByMessage.get(item.id)}
           live={liveByMessage.get(item.id)}
-          onAdoptCard={(card, cardIndex) => {
-            handleAdoptCard(item.id, card, cardIndex).catch(error =>
-              console.log('[Moxia] adopt card failed', error),
-            );
-          }}
-          onOpenCard={(cardIndex, isUpdate) => openCardDetail(item.id, cardIndex, isUpdate)}
           dimmed={supersededCardsIndices.has(index)}
-          nextStage={
-            isStage && nextStageIdx !== null
-              ? {
-                  label: `下一阶段：${STAGES[nextStageIdx].label}`,
-                  onPress: () => {
-                    selectView(nextStageIdx + 1).catch(error =>
-                      console.log('[Moxia] next stage failed', error),
-                    );
-                  },
-                }
-              : undefined
-          }
-          questionAnswered={questionAnswered(messages, index)}
-          questionAnswerText={messages
-            .slice(index + 1)
-            .find(message => message.role === 'user')?.content}
+          nextStage={nextStage}
+          questionAnswered={questionContext?.answered ?? false}
+          questionAnswerText={questionContext?.answerText}
+          onAdoptCard={handleAdoptCard}
+          onOpenCard={openCardDetail}
           onAnswerQuestion={handleAnswerQuestion}
           onReroll={handleRerollQuestion}
         />
       );
     },
     [
-      mode,
-      stageIndex,
-      selectView,
       categories,
       cardCategoryIdById,
       turnTagsByIndex,
       tracesByMessage,
       liveByMessage,
       supersededCardsIndices,
+      questionContextByIndex,
+      nextStage,
       handleAdoptCard,
       openCardDetail,
-      messages,
       handleAnswerQuestion,
       handleRerollQuestion,
     ],
   );
+
+  const stageOptions = useMemo(
+    () =>
+      (stageProgress?.stages ?? [])
+        .filter(stage => stage.enabled)
+        .map(stage => ({
+          key: stage.key,
+          label: stage.label,
+          done: stage.done,
+          enabled: stage.enabled,
+        })),
+    [stageProgress],
+  );
+
+  const handleSelectView = useCallback(
+    (viewIndex: number) => {
+      selectView(viewIndex).catch(error => console.log('[Moxia] switch view failed', error));
+    },
+    [selectView],
+  );
+
+  const handleSelectModel = useCallback(
+    (configId: string, model: string) => {
+      handleModelSelect(configId, model).catch(error =>
+        console.log('[Moxia] model select failed', error),
+      );
+    },
+    [handleModelSelect],
+  );
+
+  const handleModelEmpty = useCallback(
+    () => toast.info('请先在设置 · AI 配置里添加模型。'),
+    [toast],
+  );
+
+  const handleSwitcherSelect = useCallback(
+    (target: AiSessionRow) => {
+      handleSelectSession(target).catch(error =>
+        console.log('[Moxia] session select failed', error),
+      );
+    },
+    [handleSelectSession],
+  );
+
+  const handleSwitcherChanged = useCallback(() => {
+    refreshSession().catch(error => console.log('[Moxia] refresh session failed', error));
+  }, [refreshSession]);
+
+  const handleCloseSwitcher = useCallback(() => setSwitcher(false), []);
+  const handleClosePicker = useCallback(() => setPickerOpen(false), []);
+  const canSend = input.trim().length > 0;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
@@ -956,7 +1124,7 @@ export function AiTabScreen() {
             ref={listRef}
             style={styles.list}
             data={messages}
-            keyExtractor={item => item.id}
+            keyExtractor={keyExtractor}
             renderItem={renderMessage}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -971,19 +1139,8 @@ export function AiTabScreen() {
           <View style={styles.chips}>
             <ViewPicker
               activeView={activeView}
-              stages={(stageProgress?.stages ?? [])
-                .filter(stage => stage.enabled)
-                .map(stage => ({
-                  key: stage.key,
-                  label: stage.label,
-                  done: stage.done,
-                  enabled: stage.enabled,
-                }))}
-              onSelect={viewIndex => {
-                selectView(viewIndex).catch(error =>
-                  console.log('[Moxia] switch view failed', error),
-                );
-              }}
+              stages={stageOptions}
+              onSelect={handleSelectView}
             />
             {stageReady && currentStage ? (
               <Pressable
@@ -1002,12 +1159,8 @@ export function AiTabScreen() {
                   configId={currentConfig?.id}
                   model={currentModel}
                   open="up"
-                  onSelect={(configId, model) => {
-                    handleModelSelect(configId, model).catch(error =>
-                      console.log('[Moxia] model select failed', error),
-                    );
-                  }}
-                  onEmpty={() => toast.info('请先在设置 · AI 配置里添加模型。')}
+                  onSelect={handleSelectModel}
+                  onEmpty={handleModelEmpty}
                 />
                 {thinkingChip}
               </>
@@ -1073,10 +1226,10 @@ export function AiTabScreen() {
                 onPress={() => {
                   handleSend().catch(error => console.log('[Moxia] send failed', error));
                 }}
-                disabled={!input.trim()}
+                disabled={!canSend}
                 accessibilityRole="button"
                 accessibilityLabel="发送"
-                style={[styles.sendButton, styles.sendIconButton, !input.trim() && styles.sendDisabled]}>
+                style={[styles.sendButton, styles.sendIconButton, !canSend && styles.sendDisabled]}>
                 <SendIcon color={colors.onAccent} size={20} />
               </Pressable>
             )}
@@ -1091,7 +1244,7 @@ export function AiTabScreen() {
           bookId={bookId}
           value={pendingRefs}
           onChange={handlePendingRefsChange}
-          onClose={() => setPickerOpen(false)}
+          onClose={handleClosePicker}
         />
       ) : null}
 
@@ -1133,16 +1286,10 @@ export function AiTabScreen() {
         bookId={bookId}
         presetNames={presetNameById}
         activeSessionId={session?.id ?? null}
-        onSelect={target => {
-          handleSelectSession(target).catch(error =>
-            console.log('[Moxia] session select failed', error),
-          );
-        }}
-        onChanged={() => {
-          refreshSession().catch(error => console.log('[Moxia] refresh session failed', error));
-        }}
+        onSelect={handleSwitcherSelect}
+        onChanged={handleSwitcherChanged}
         onActiveDeleted={handleActiveDeleted}
-        onClose={() => setSwitcher(false)}
+        onClose={handleCloseSwitcher}
       />
     </View>
   );

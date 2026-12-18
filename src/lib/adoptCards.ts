@@ -174,7 +174,12 @@ export async function adoptCards(
         category &&
         existingById.category_id === category.id
       ) {
-        await saveItemIn(tx, { id: item.id, title, contentMd });
+        await saveItemIn(tx, {
+          id: item.id,
+          title,
+          contentMd,
+          previousTitle: existingById.title,
+        });
         result.overwritten += 1;
         result.items.push({ id: item.id, categoryId: category.id, title });
         continue;
@@ -192,7 +197,12 @@ export async function adoptCards(
       if (category.view === 'document') {
         const existing = await getDocumentItem(tx, category.id);
         if (existing) {
-          await saveItemIn(tx, { id: existing.id, title, contentMd });
+          await saveItemIn(tx, {
+            id: existing.id,
+            title,
+            contentMd,
+            previousTitle: existing.title,
+          });
           result.overwritten += 1;
           result.items.push({ id: existing.id, categoryId: category.id, title });
         } else {
@@ -237,7 +247,12 @@ export async function adoptCards(
       }
 
       if (item.policy === 'overwrite') {
-        await saveItemIn(tx, { id: duplicate.id, title, contentMd });
+        await saveItemIn(tx, {
+          id: duplicate.id,
+          title,
+          contentMd,
+          previousTitle: duplicate.title,
+        });
         result.overwritten += 1;
         result.items.push({ id: duplicate.id, categoryId: category.id, title });
         continue;

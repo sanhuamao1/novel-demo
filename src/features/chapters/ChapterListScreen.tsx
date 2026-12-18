@@ -1,5 +1,8 @@
 import {
+  memo,
   useCallback,
+  useDeferredValue,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -25,17 +28,19 @@ import { SearchInput } from '../../components/SearchInput';
 import { getDb } from '../../db/db';
 import { getVolumeCategory } from '../../db/repos/categories';
 import {
+  applyChapterReorder,
   createChapter,
   deleteChapter,
-  listChapters,
-  reorderChapters,
+  listChapterSummaries,
+  searchChapters,
   setChapterVolume,
   updateChapterStatus,
   updateChapterTitle,
   type ChapterFilter,
+  type ChapterSummary,
 } from '../../db/repos/chapters';
 import { createItem, listByCategory } from '../../db/repos/items';
-import type { CategoryRow, ChapterRow, ChapterStatus, LoreItemRow } from '../../db/types';
+import type { CategoryRow, ChapterStatus, LoreItemRow } from '../../db/types';
 import { useCardActions } from '../../hooks/useCardActions';
 import {
   CHAPTER_STATUS_COLOR,
@@ -67,25 +72,34 @@ type ListView = 'body' | 'outline';
 /** Flattened list model: folder headers (non-draggable) + chapter rows. */
 type Entry =
   | { kind: 'header'; key: string; volume: LoreItemRow; count: number }
-  | { kind: 'chapter'; key: string; chapter: ChapterRow; hidden: boolean; indented: boolean };
+  | { kind: 'chapter'; key: string; chapter: ChapterSummary; hidden: boolean; indented: boolean };
 
 type RowProps = {
-  chapter: ChapterRow;
+  chapter: ChapterSummary;
   view: ListView;
-  onOpen: () => void;
-  onMenu: () => void;
-  onStatus: (anchor: Anchor) => void;
+  onOpen: (chapter: ChapterSummary) => void;
+  onMenu: (chapter: ChapterSummary) => void;
+  onStatus: (chapter: ChapterSummary, anchor: Anchor) => void;
   onBeforeDrag: () => void;
 };
 
-function ChapterRowView({ chapter, view, onOpen, onMenu, onStatus, onBeforeDrag }: RowProps) {
+const keyExtractor = (item: Entry) => item.key;
+
+const ChapterRowItem = memo(function ChapterRowView({
+  chapter,
+  view,
+  onOpen,
+  onMenu,
+  onStatus,
+  onBeforeDrag,
+}: RowProps) {
   const drag = useReorderableDrag();
   const dotRef = useRef<ComponentRef<typeof View>>(null);
   const isOutline = view === 'outline';
   const previewLine = isOutline ? chapter.outline?.split('\n')[0] : chapter.summary?.split('\n')[0];
 
   const openStatus = () => {
-    dotRef.current?.measureInWindow((x, y, w, h) => onStatus({ x, y, w, h }));
+    dotRef.current?.measureInWindow((x, y, w, h) => onStatus(chapter, { x, y, w, h }));
   };
 
   const startDrag = () => {
@@ -105,7 +119,11 @@ function ChapterRowView({ chapter, view, onOpen, onMenu, onStatus, onBeforeDrag 
         <Text style={styles.handleText}>☰</Text>
       </Pressable>
 
-      <Pressable style={styles.rowBody} onPress={onOpen} onLongPress={onMenu} delayLongPress={350}>
+      <Pressable
+        style={styles.rowBody}
+        onPress={() => onOpen(chapter)}
+        onLongPress={() => onMenu(chapter)}
+        delayLongPress={350}>
         <View style={styles.titleRow}>
           <Text style={styles.rowTitle} numberOfLines={1}>
             {chapter.title}
@@ -132,7 +150,7 @@ function ChapterRowView({ chapter, view, onOpen, onMenu, onStatus, onBeforeDrag 
       </View>
     </View>
   );
-}
+});
 
 export function ChapterListScreen() {
   const navigation = useNavigation<Nav>();
@@ -140,7 +158,9 @@ export function ChapterListScreen() {
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
 
-  const [chapters, setChapters] = useState<ChapterRow[]>([]);
+  const [chapters, setChapters] = useState<ChapterSummary[]>([]);
+  const [searchResults, setSearchResults] = useState<ChapterSummary[] | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [volumes, setVolumes] = useState<LoreItemRow[]>([]);
   const [volumeCategory, setVolumeCategory] = useState<CategoryRow | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -152,12 +172,12 @@ export function ChapterListScreen() {
 
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
-  const [menuChapter, setMenuChapter] = useState<ChapterRow | null>(null);
-  const [renamingChapter, setRenamingChapter] = useState<ChapterRow | null>(null);
-  const [deletingChapter, setDeletingChapter] = useState<ChapterRow | null>(null);
-  const [statusChapter, setStatusChapter] = useState<ChapterRow | null>(null);
+  const [menuChapter, setMenuChapter] = useState<ChapterSummary | null>(null);
+  const [renamingChapter, setRenamingChapter] = useState<ChapterSummary | null>(null);
+  const [deletingChapter, setDeletingChapter] = useState<ChapterSummary | null>(null);
+  const [statusChapter, setStatusChapter] = useState<ChapterSummary | null>(null);
   const [statusAnchor, setStatusAnchor] = useState<Anchor | null>(null);
-  const [movingChapter, setMovingChapter] = useState<ChapterRow | null>(null);
+  const [movingChapter, setMovingChapter] = useState<ChapterSummary | null>(null);
 
   const [menuVolume, setMenuVolume] = useState<LoreItemRow | null>(null);
   const [renamingVolume, setRenamingVolume] = useState<LoreItemRow | null>(null);
@@ -169,13 +189,14 @@ export function ChapterListScreen() {
     }
     const db = await getDb();
     const [rows, cat] = await Promise.all([
-      listChapters(db, bookId),
+      listChapterSummaries(db, bookId),
       getVolumeCategory(db, bookId),
     ]);
     const volumeRows = cat ? await listByCategory(db, cat.id) : [];
     setChapters(rows);
     setVolumeCategory(cat);
     setVolumes(volumeRows);
+    setReloadTick(current => current + 1);
   }, [bookId]);
 
   const cardActions = useCardActions(load);
@@ -186,22 +207,38 @@ export function ChapterListScreen() {
     }, [load]),
   );
 
+  const deferredQuery = useDeferredValue(query);
+  const queryTerm = deferredQuery.trim();
+
+  // Search in SQLite so full chapter bodies never need to stay in list state.
+  useEffect(() => {
+    if (!bookId || !queryTerm) {
+      setSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    getDb()
+      .then(db => searchChapters(db, bookId, { status: statusFilter, query: queryTerm }))
+      .then(rows => {
+        if (!cancelled) {
+          setSearchResults(rows);
+        }
+      })
+      .catch(error => console.log('[Moxia] search chapters failed', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, queryTerm, statusFilter, reloadTick]);
+
   const visibleChapters = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return chapters.filter(chapter => {
-      if (statusFilter !== 'all' && chapter.status !== statusFilter) {
-        return false;
-      }
-      if (term) {
-        return (
-          chapter.title.toLowerCase().includes(term) ||
-          chapter.content.toLowerCase().includes(term) ||
-          chapter.outline.toLowerCase().includes(term)
-        );
-      }
-      return true;
-    });
-  }, [chapters, statusFilter, query]);
+    if (queryTerm) {
+      return searchResults ?? [];
+    }
+    if (statusFilter === 'all') {
+      return chapters;
+    }
+    return chapters.filter(chapter => chapter.status === statusFilter);
+  }, [queryTerm, searchResults, chapters, statusFilter]);
 
   const isFiltering = statusFilter !== 'all' || query.trim() !== '';
 
@@ -211,18 +248,35 @@ export function ChapterListScreen() {
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [];
     const volumeIds = new Set(volumes.map(v => v.id));
-    const ungrouped = visibleChapters.filter(
-      c => !c.volume_id || !volumeIds.has(c.volume_id),
-    );
+    const buckets = new Map<string, ChapterSummary[]>();
+    const ungrouped: ChapterSummary[] = [];
+    for (const chapter of visibleChapters) {
+      if (chapter.volume_id && volumeIds.has(chapter.volume_id)) {
+        const bucket = buckets.get(chapter.volume_id);
+        if (bucket) {
+          bucket.push(chapter);
+        } else {
+          buckets.set(chapter.volume_id, [chapter]);
+        }
+      } else {
+        ungrouped.push(chapter);
+      }
+    }
+    const totals = new Map<string, number>();
+    for (const chapter of chapters) {
+      if (chapter.volume_id) {
+        totals.set(chapter.volume_id, (totals.get(chapter.volume_id) ?? 0) + 1);
+      }
+    }
     for (const chapter of ungrouped) {
       out.push({ kind: 'chapter', key: `c:${chapter.id}`, chapter, hidden: false, indented: false });
     }
     for (const volume of volumes) {
-      const kids = visibleChapters.filter(c => c.volume_id === volume.id);
+      const kids = buckets.get(volume.id) ?? [];
       if (isFiltering && kids.length === 0) {
         continue;
       }
-      const count = chapters.filter(c => c.volume_id === volume.id).length;
+      const count = totals.get(volume.id) ?? 0;
       out.push({ kind: 'header', key: `h:${volume.id}`, volume, count });
       const hidden = !isFiltering && !!collapsed[volume.id];
       for (const chapter of kids) {
@@ -285,17 +339,25 @@ export function ChapterListScreen() {
     setCollapsed(current => ({ ...current, [id]: !current[id] }));
   }, []);
 
+  const patchChapter = useCallback((id: string, patch: Partial<ChapterSummary>) => {
+    setChapters(prev => prev.map(ch => (ch.id === id ? { ...ch, ...patch } : ch)));
+    setSearchResults(prev =>
+      prev ? prev.map(ch => (ch.id === id ? { ...ch, ...patch } : ch)) : prev,
+    );
+  }, []);
+
   const handleRenameChapter = useCallback(
     async (title: string) => {
       if (!renamingChapter) {
         return;
       }
       const db = await getDb();
+      const nextTitle = title.trim() || '未命名章节';
       await updateChapterTitle(db, renamingChapter.id, title);
       setRenamingChapter(null);
-      await load();
+      patchChapter(renamingChapter.id, { title: nextTitle });
     },
-    [renamingChapter, load],
+    [renamingChapter, patchChapter],
   );
 
   const handleDeleteChapter = useCallback(async () => {
@@ -304,30 +366,33 @@ export function ChapterListScreen() {
     }
     const db = await getDb();
     await deleteChapter(db, deletingChapter.id);
+    const id = deletingChapter.id;
     setDeletingChapter(null);
-    await load();
-  }, [deletingChapter, load]);
+    setChapters(prev => prev.filter(ch => ch.id !== id));
+    setSearchResults(prev => (prev ? prev.filter(ch => ch.id !== id) : prev));
+  }, [deletingChapter]);
 
   const handleStatus = useCallback(
-    async (chapter: ChapterRow, status: ChapterStatus) => {
+    async (chapter: ChapterSummary, status: ChapterStatus) => {
       const db = await getDb();
       await updateChapterStatus(db, chapter.id, status);
-      await load();
+      patchChapter(chapter.id, { status });
+      setStatusChapter(prev => (prev && prev.id === chapter.id ? { ...prev, status } : prev));
     },
-    [load],
+    [patchChapter],
   );
 
   const handleMoveChapter = useCallback(
-    async (chapter: ChapterRow, volumeId: string | null) => {
+    async (chapter: ChapterSummary, volumeId: string | null) => {
       setMovingChapter(null);
       if (chapter.volume_id === volumeId) {
         return;
       }
       const db = await getDb();
       await setChapterVolume(db, chapter.id, volumeId);
-      await load();
+      patchChapter(chapter.id, { volume_id: volumeId });
     },
-    [load],
+    [patchChapter],
   );
 
   const handleReorder = useCallback(
@@ -352,10 +417,7 @@ export function ChapterListScreen() {
       setCollapsed({});
       getDb()
         .then(async db => {
-          for (const change of changes) {
-            await setChapterVolume(db, change.id, change.volumeId);
-          }
-          await reorderChapters(db, orderedChapterIds);
+          await applyChapterReorder(db, orderedChapterIds, changes);
           await load();
         })
         .catch(error => console.log('[Moxia] reorder chapters failed', error));
@@ -450,61 +512,85 @@ export function ChapterListScreen() {
     setStatusAnchor(null);
   }, []);
 
-  const renderEntry = ({ item }: { item: Entry }) => {
-    if (item.kind === 'header') {
-      const volume = item.volume;
+  const handleOpenChapter = useCallback(
+    (chapter: ChapterSummary) => {
+      navigation.navigate('ChapterEditor', {
+        chapterId: chapter.id,
+        view: listView === 'outline' ? 'outline' : 'body',
+      });
+    },
+    [navigation, listView],
+  );
+
+  const handleMenuChapter = useCallback((chapter: ChapterSummary) => {
+    setMenuChapter(chapter);
+  }, []);
+
+  const handleStatusPress = useCallback((chapter: ChapterSummary, anchor: Anchor) => {
+    setStatusChapter(chapter);
+    setStatusAnchor(anchor);
+  }, []);
+
+  const handleBeforeDrag = useCallback(() => setCollapsed({}), []);
+
+  const renderEntry = useCallback(
+    ({ item }: { item: Entry }) => {
+      if (item.kind === 'header') {
+        const volume = item.volume;
+        return (
+          <View style={styles.folderHeader}>
+            <Pressable
+              style={styles.folderTitleRow}
+              onPress={() => toggleVolume(volume.id)}
+              onLongPress={() => setMenuVolume(volume)}
+              delayLongPress={350}>
+              <ChevronIcon open={!collapsed[volume.id]} color={colors.textMuted} size={16} />
+              <Text style={styles.folderTitle} numberOfLines={1}>
+                {volume.title}
+              </Text>
+              <Text style={styles.folderCount}>{item.count}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                handleAddInView(volume.id).catch(error =>
+                  console.log('[Moxia] add chapter to volume failed', error),
+                );
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="在本篇新建章节">
+              <Text style={styles.folderAddText}>＋</Text>
+            </Pressable>
+          </View>
+        );
+      }
+      if (item.hidden) {
+        return <View style={styles.hiddenRow} />;
+      }
       return (
-        <View style={styles.folderHeader}>
-          <Pressable
-            style={styles.folderTitleRow}
-            onPress={() => toggleVolume(volume.id)}
-            onLongPress={() => setMenuVolume(volume)}
-            delayLongPress={350}>
-            <ChevronIcon open={!collapsed[volume.id]} color={colors.textMuted} size={16} />
-            <Text style={styles.folderTitle} numberOfLines={1}>
-              {volume.title}
-            </Text>
-            <Text style={styles.folderCount}>{item.count}</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              handleAddInView(volume.id).catch(error =>
-                console.log('[Moxia] add chapter to volume failed', error),
-              );
-            }}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="在本篇新建章节">
-            <Text style={styles.folderAddText}>＋</Text>
-          </Pressable>
+        <View style={item.indented ? styles.indentedRow : undefined}>
+          <ChapterRowItem
+            chapter={item.chapter}
+            view={listView}
+            onOpen={handleOpenChapter}
+            onMenu={handleMenuChapter}
+            onStatus={handleStatusPress}
+            onBeforeDrag={handleBeforeDrag}
+          />
         </View>
       );
-    }
-    if (item.hidden) {
-      return <View style={styles.hiddenRow} />;
-    }
-    const chapter = item.chapter;
-    return (
-      <View style={item.indented ? styles.indentedRow : undefined}>
-        <ChapterRowView
-          chapter={chapter}
-          view={listView}
-          onOpen={() =>
-            navigation.navigate('ChapterEditor', {
-              chapterId: chapter.id,
-              view: listView === 'outline' ? 'outline' : 'body',
-            })
-          }
-          onMenu={() => setMenuChapter(chapter)}
-          onStatus={anchor => {
-            setStatusChapter(chapter);
-            setStatusAnchor(anchor);
-          }}
-          onBeforeDrag={() => setCollapsed({})}
-        />
-      </View>
-    );
-  };
+    },
+    [
+      collapsed,
+      toggleVolume,
+      handleAddInView,
+      listView,
+      handleOpenChapter,
+      handleMenuChapter,
+      handleStatusPress,
+      handleBeforeDrag,
+    ],
+  );
 
   const empty = entries.length === 0;
 
@@ -593,7 +679,7 @@ export function ChapterListScreen() {
       ) : (
         <ReorderableList
           data={entries}
-          keyExtractor={item => item.key}
+          keyExtractor={keyExtractor}
           renderItem={renderEntry}
           onReorder={handleReorder}
           dragEnabled={!isFiltering}
