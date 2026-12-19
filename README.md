@@ -1,43 +1,34 @@
 # 墨匣 Moxia
 
-在手机上写完一本书——章节、设定、大纲全存在本机，AI 只在你主动调用时，用你自己配置的模型接口参与写作。
+墨匣是一款基于 React Native 的本地优先小说创作 App。它将章节写作、作品规划、设定卡片和 AI 辅助创作整合在同一个作品空间中。
 
-- **数据本地**：SQLite 单库，无账号、无云同步、断网可写。
-- **一切皆卡片**：人物、地点、物品、组织、世界观、作品、大纲、事件都是「分类 → 卡片」，正文支持 Markdown 与卡片 / 模板关联，同类卡片间的关系可可视化成关系图。
-- **AI 可控**：OpenAI 兼容端点，多套厂商配置；用「能力」定义 AI 动作，用「预设」保存一次对话的完整装配。
-- **改稿不慌**：快照引擎覆盖润色采纳、回滚等关键节点，随时对比回滚。
+## 核心功能
 
-技术栈：React Native 0.88.1 / React 19.3（新架构）/ TypeScript，Android 优先。
+- **章节**：正文与章纲编辑、字数统计、润色、摘要、版本快照与对比。
+- **规划**：通过作品内的规划类卡片组织整体大纲、分卷和事件。
+- **设定**：管理人物、世界观、地点、组织、物品等分类与卡片；支持文档型分类、别名、正文提及识别和关系。
+- **AI**：作品内对话、资料检索、结构化卡片草稿、创作导向阶段、章节润色与摘要。
+- **配置**：管理模型服务商、模型、AI 预设、能力覆盖和 Markdown 模板。
 
-## 文档
+## 技术概览
 
-| 文档 | 内容 |
-|---|---|
-| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位、核心模型与流程 |
-| [docs/WIREFRAMES.md](docs/WIREFRAMES.md) | 页面地图与关键交互 |
-| [docs/TECH.md](docs/TECH.md) | 架构、模块、AI 链路 |
-| [docs/DATA.md](docs/DATA.md) | 数据字典（字段唯一事实源） |
-| [docs/RUN.md](docs/RUN.md) | 调试运行命令速查 |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | 环境、构建与常见问题 |
+- React Native、TypeScript
+- React Navigation
+- SQLite（`@op-engineering/op-sqlite`）
+- Jest、ESLint、TypeScript
 
-## 快速开始
+## 开始开发
 
 ```bash
 npm install
-
-# 终端 1：Metro
 npm start
-
-# 终端 2：构建并安装到真机
 npm run android
 ```
 
-环境配置见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+其他命令见 [开发维护](docs/DEVELOPMENT.md)。
 
-## 质量校验
+## 文档
 
-```bash
-npm run typecheck
-npm run lint
-npm test
-```
+完整文档索引见 [docs/README.md](docs/README.md)。
+
+> 本仓库文档以当前源代码为准。未在代码中实现的设想、历史功能和路线图不作为现行功能说明。

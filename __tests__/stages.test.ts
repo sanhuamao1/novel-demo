@@ -12,6 +12,7 @@ import {
   hasWorkCard,
   markCardAdopted,
   nextEnabledIndex,
+  normalizeStageKey,
   readAdoptedEntries,
   stageDepsChanged,
   stageEnabled,
@@ -30,9 +31,11 @@ function makeDb(handler: Handler): DB {
 }
 
 describe('stage wiring', () => {
-  it('exposes the five-stage flow', () => {
+  it('exposes the split creative flow', () => {
     expect(STAGES.map(stage => stage.key)).toEqual([
-      'setup',
+      'idea',
+      'work',
+      'character',
       'world',
       'event',
       'overall',
@@ -40,35 +43,67 @@ describe('stage wiring', () => {
     ]);
   });
 
-  it('① merges work + characters, has no kickoff and is wired', () => {
-    expect(STAGES[0].key).toBe('setup');
-    expect(STAGES[0].label).toBe('作品·人物');
+  it('starts with the inspiration stage', () => {
+    expect(STAGES[0].key).toBe('idea');
+    expect(STAGES[0].label).toBe('灵感');
     expect(STAGES[0].enabled).toBe(true);
-    expect(STAGES[0].instruction).toContain('read_template');
     expect(STAGES[0].kickoff).toBeUndefined();
     expect(stageEnabled(STAGES[0])).toBe(true);
   });
 
-  it('② is the world-building stage and is wired', () => {
-    expect(STAGES[1].key).toBe('world');
-    expect(STAGES[1].label).toBe('世界');
+  it('作品 only generates the work card', () => {
+    expect(STAGES[1].key).toBe('work');
+    expect(STAGES[1].label).toBe('作品');
     expect(STAGES[1].enabled).toBe(true);
-    expect(STAGES[1].kickoff).toBeDefined();
+    expect(STAGES[1].instruction).toContain('read_template');
+    expect(STAGES[1].instruction).toContain('只产出作品卡');
     expect(stageEnabled(STAGES[1])).toBe(true);
   });
 
-  it('enables ① and ② in this cut', () => {
-    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual(['setup', 'world']);
+  it('人物 is a separate stage based on the work card', () => {
+    expect(STAGES[2].key).toBe('character');
+    expect(STAGES[2].label).toBe('人物');
+    expect(STAGES[2].enabled).toBe(true);
+    expect(STAGES[2].instruction).toContain('character');
+    expect(STAGES[2].kickoff).toBeDefined();
+    expect(stageEnabled(STAGES[2])).toBe(true);
+  });
+
+  it('世界 is the world-building stage and is wired', () => {
+    expect(STAGES[3].key).toBe('world');
+    expect(STAGES[3].label).toBe('世界');
+    expect(STAGES[3].enabled).toBe(true);
+    expect(STAGES[3].kickoff).toBeDefined();
+    expect(stageEnabled(STAGES[3])).toBe(true);
+  });
+
+  it('enables 灵感 / 作品 / 人物 / 世界 in this cut', () => {
+    expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual([
+      'idea',
+      'work',
+      'character',
+      'world',
+    ]);
   });
 
   it('nextEnabledIndex skips disabled stages', () => {
     expect(nextEnabledIndex(0)).toBe(1);
-    expect(nextEnabledIndex(1)).toBeNull();
+    expect(nextEnabledIndex(1)).toBe(2);
+    expect(nextEnabledIndex(2)).toBe(3);
+    expect(nextEnabledIndex(3)).toBeNull();
     expect(nextEnabledIndex(-1)).toBe(0);
   });
 
-  it('② depends on the work and character cards', () => {
-    expect(STAGE_DEPS.setup).toEqual([]);
+  it('normalizes the retired setup stage key', () => {
+    expect(normalizeStageKey('setup')).toBe('work');
+    expect(normalizeStageKey('idea')).toBe('idea');
+    expect(normalizeStageKey(null)).toBe('');
+  });
+
+  it('人物 depends on the work card; 世界 depends on work and characters', () => {
+    expect(STAGE_DEPS.idea).toEqual([]);
+    expect(STAGE_DEPS.work).toEqual([]);
+    expect(STAGE_DEPS.character.map(dep => dep.categoryKey)).toEqual(['work']);
     expect(STAGE_DEPS.world.map(dep => dep.categoryKey)).toEqual(['work', 'character']);
   });
 
@@ -93,19 +128,28 @@ describe('deriveStageProgress', () => {
       return Object.entries(filled).map(([key, content_md]) => ({ key, content_md }));
     });
 
-  it('keeps ① open until both work and character cards exist', async () => {
-    const progress = await deriveStageProgress(makeProgressDb({ work: '正文' }), 'b1');
+  it('starts at 灵感 for a book without a work card', async () => {
+    const progress = await deriveStageProgress(makeProgressDb({}), 'b1');
     expect(progress.stages[0].done).toBe(false);
+    expect(progress.stages[1].done).toBe(false);
     expect(progress.currentIndex).toBe(0);
   });
 
-  it('completes ① when work and character cards both exist', async () => {
+  it('marks 灵感 and 作品 done once the work card exists', async () => {
+    const progress = await deriveStageProgress(makeProgressDb({ work: '正文' }), 'b1');
+    expect(progress.stages[0].done).toBe(true);
+    expect(progress.stages[1].done).toBe(true);
+    expect(progress.stages[2].done).toBe(false);
+    expect(progress.currentIndex).toBe(2);
+  });
+
+  it('marks 人物 done once character cards exist and moves to 世界', async () => {
     const progress = await deriveStageProgress(
       makeProgressDb({ work: '正文', character: '正文' }),
       'b1',
     );
-    expect(progress.stages[0].done).toBe(true);
-    expect(progress.currentIndex).toBe(1);
+    expect(progress.stages[2].done).toBe(true);
+    expect(progress.currentIndex).toBe(3);
   });
 });
 

@@ -521,6 +521,14 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
         ON chapters(volume_id);
     `);
   },
+  // v25: 导向阶段拆分：原 `setup`（作品·人物）拆为「作品」+「人物」，并在前面
+  // 增加「灵感」。旧会话与记住的阶段键统一迁移到 `work`。
+  async (db: DB) => {
+    await db.execute("UPDATE ai_sessions SET stage_key = 'work' WHERE stage_key = 'setup'");
+    await db.execute(
+      "UPDATE app_settings SET value = 'work' WHERE key = 'aiTabStage' AND value = 'setup'",
+    );
+  },
 ];
 
 /** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */

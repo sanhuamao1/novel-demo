@@ -1,18 +1,29 @@
-# 墨匣 Moxia · 文档索引
+# 文档索引
 
-文档只保留当前核心业务与核心逻辑，不记录历史方案。
+本目录按职责拆分项目说明，避免产品、功能、代码和数据规则互相重复。
 
-| 文档 | 内容 |
+| 文档 | 解决的问题 |
 |---|---|
-| `PRODUCT.md` | 产品定位、信息架构、核心模型、主要流程、默认规则 |
-| `WIREFRAMES.md` | 页面地图与关键交互，不写数据结构 |
-| `TECH.md` | 工程结构、数据流、AI 链路、迁移与快照机制 |
-| **`DATA.md`** | **字段与 JSON 契约的唯一事实源**、内置分类 / 骨架 / 能力清单 |
-| `RUN.md` | 调试运行命令 |
-| `../DEVELOPMENT.md` | 环境、构建与常见问题 |
+| [PROJECT.md](PROJECT.md) | 墨匣是什么，核心概念与产品边界是什么 |
+| [FEATURES.md](FEATURES.md) | 当前版本有哪些功能，各模块如何协作 |
+| [USER_GUIDE.md](USER_GUIDE.md) | 用户如何完成常见创作操作 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 工程如何组织，页面、状态和业务层如何连接 |
+| [DATA_MODEL.md](DATA_MODEL.md) | SQLite 中保存什么数据，实体如何关联 |
+| [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、Agent、工具和结果处理如何工作 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查和维护项目 |
 
-约定：
+## 文档边界
 
-- 字段、枚举、JSON 结构查 `DATA.md`；权威 DDL 是 `src/db/migrations.ts`。
-- 开发期数据不做回填。结构或预设数据变化时递增 `db/presets.ts` 的 `PRESET_VERSION`，启动时清业务表并重播种，仅保留 `ai_configs`。
-- 代码是最终事实；文档与代码冲突时先修文档，再检查实现意图。
+- 产品定位与核心概念只在 `PROJECT.md` 详细说明。
+- 功能行为与规则只在 `FEATURES.md` 详细说明；操作步骤放在 `USER_GUIDE.md`。
+- 工程结构放在 `ARCHITECTURE.md`；数据库字段和关系放在 `DATA_MODEL.md`。
+- AI 专属运行机制放在 `AI_SYSTEM.md`。
+- 开发命令、测试与迁移规范放在 `DEVELOPMENT.md`。
+
+## 维护原则
+
+1. 以 `src/` 当前实现为事实来源，旧文档不作为功能依据。
+2. 新增或删除功能时，同步更新 `FEATURES.md`；影响用户操作时更新 `USER_GUIDE.md`。
+3. 数据库变更以 `src/db/migrations.ts` 和 `src/db/types.ts` 为准。
+4. AI 行为变更以 `src/ai/`、`src/lib/`、`src/db/repos/` 的实现为准。
+5. 不记录未实现的计划、假设中的能力或已废弃设计。

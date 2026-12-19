@@ -19,11 +19,10 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Line } from 'react-native-svg';
 import { BackButton } from '../../components/BackButton';
-import { ChipSkeleton } from '../../components/Skeleton';
 import { HistoryIcon } from '../../components/HistoryIcon';
+import { IdeaSeedsPanel } from '../../components/IdeaSeedsPanel';
 import { MessageBubble } from '../../components/MessageBubble';
 import { ModelPicker } from '../../components/ModelPicker';
-import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
@@ -42,8 +41,8 @@ import {
   subscribe,
   type LiveStreamState,
 } from '../../ai/conversationStore';
-import { generateIdeaSeeds } from '../../ai/ideaSeedsRuntime';
 import { chooseModel } from '../../lib/sceneModel';
+import { useIdeaSeeds } from '../../hooks/useIdeaSeeds';
 import { formatAnswer, type ReplyQuestion } from '../../lib/question';
 import type { ParsedCard } from '../../lib/cards';
 import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
@@ -179,8 +178,6 @@ export function BookIdeaScreen() {
   const [configured, setConfigured] = useState(true);
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
-  const [seeds, setSeeds] = useState<string[]>([]);
-  const [seedsLoading, setSeedsLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   /** True once a work card has been adopted (enables 「创建作品」). */
   const [canCreate, setCanCreate] = useState(false);
@@ -205,7 +202,7 @@ export function BookIdeaScreen() {
       target = await getSession(db, resolvedSessionIdRef.current);
     }
     if (!target) {
-      target = await openSession(null, { stageKey: 'setup' });
+      target = await openSession(null, { stageKey: 'work' });
     }
     resolvedSessionIdRef.current = target.id;
     const [rows, cards, traceRows] = await Promise.all([
@@ -245,6 +242,20 @@ export function BookIdeaScreen() {
       }),
     [configs, session, lastUsed],
   );
+
+  const seedModel = useMemo(
+    () =>
+      modelChoice.configId
+        ? { configId: modelChoice.configId, model: modelChoice.model }
+        : null,
+    [modelChoice.configId, modelChoice.model],
+  );
+  const {
+    seeds,
+    loading: seedsLoading,
+    refresh: refreshSeeds,
+    clear: clearSeeds,
+  } = useIdeaSeeds(seedModel);
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -324,35 +335,13 @@ export function BookIdeaScreen() {
     return () => unsubscribe();
   }, [sessionId]);
 
-  const refreshSeeds = useCallback(
-    async (model?: { configId: string; model: string } | null) => {
-      if (seedsLoading) {
-        return;
-      }
-      setSeedsLoading(true);
-      try {
-        const choice =
-          model ??
-          (modelChoice.configId
-            ? { configId: modelChoice.configId, model: modelChoice.model }
-            : null);
-        setSeeds(await generateIdeaSeeds(4, choice));
-      } catch (error) {
-        console.log('[Moxia] idea seeds failed', error);
-      } finally {
-        setSeedsLoading(false);
-      }
-    },
-    [seedsLoading, modelChoice],
-  );
-
   // Generate one-line story suggestions for an empty conversation (once).
   useEffect(() => {
     if (loading || !configured || messages.length > 0 || seedsRequestedRef.current) {
       return;
     }
     seedsRequestedRef.current = true;
-    refreshSeeds().catch(error => console.log('[Moxia] idea seeds failed', error));
+    refreshSeeds();
   }, [loading, configured, messages.length, refreshSeeds]);
 
   const showSeeds = !loading && messages.length === 0;
@@ -414,9 +403,7 @@ export function BookIdeaScreen() {
         setLastUsed({ configId, model });
         // Refresh the idea suggestions with the newly chosen model while empty.
         if (messages.length === 0) {
-          refreshSeeds({ configId, model }).catch(error =>
-            console.log('[Moxia] idea seeds failed', error),
-          );
+          refreshSeeds({ configId, model });
         }
       } catch (error) {
         console.log('[Moxia] set model failed', error);
@@ -481,7 +468,7 @@ export function BookIdeaScreen() {
     }
     setHistoryOpen(false);
     try {
-      const target = await openSession(null, { stageKey: 'setup', forceNew: true });
+      const target = await openSession(null, { stageKey: 'work', forceNew: true });
       resolvedSessionIdRef.current = target.id;
       if (sessionIdParam) {
         navigation.setParams({ sessionId: undefined });
@@ -493,19 +480,16 @@ export function BookIdeaScreen() {
       setCanCreate(false);
       setStreaming(false);
       setInput('');
-      setSeeds([]);
+      clearSeeds();
       stickToBottomRef.current = true;
       // Regenerate stories for the fresh (empty) conversation.
       seedsRequestedRef.current = true;
-      const model = modelChoice.configId
-        ? { configId: modelChoice.configId, model: modelChoice.model }
-        : null;
-      refreshSeeds(model).catch(error => console.log('[Moxia] idea seeds failed', error));
+      refreshSeeds(seedModel);
       requestAnimationFrame(() => inputRef.current?.focus());
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '请稍后重试。');
     }
-  }, [streaming, session, sessionIdParam, navigation, modelChoice, refreshSeeds, toast]);
+  }, [streaming, session, sessionIdParam, navigation, seedModel, refreshSeeds, clearSeeds, toast]);
 
   /** Create the book from all adopted cards, then enter the in-book 导向 mode. */
   const handleCreate = useCallback(async () => {
@@ -521,7 +505,7 @@ export function BookIdeaScreen() {
       }
       setCreating(true);
       const bookId = await createWorkFromAdopted(db, cards, session.id);
-      await setAiTabStage(db, 'setup');
+      await setAiTabStage(db, 'character');
       await selectBook(bookId);
       navigation.reset({ index: 0, routes: [{ name: 'Main', params: { tab: 'Ai' } }] });
     } catch (error) {
@@ -680,34 +664,17 @@ export function BookIdeaScreen() {
         )}
 
         {showSeeds ? (
-          <View style={styles.seeds}>
-            {seedsLoading && seeds.length === 0 ? (
-              <ChipSkeleton />
-            ) : (
-              seeds.map((seed, index) => (
-                <Pressable
-                  key={`${index}-${seed}`}
-                  onPress={() => {
-                    submitText(seed).catch(error =>
-                      console.log('[Moxia] idea seed send failed', error),
-                    );
-                  }}
-                  disabled={streaming}
-                  style={({ pressed }) => [styles.seedChip, pressed && styles.seedPressed]}>
-                  <Text style={styles.seedText}>{seed}</Text>
-                </Pressable>
-              ))
-            )}
-            <Pressable
-              onPress={() => {
-                refreshSeeds().catch(error => console.log('[Moxia] idea seeds failed', error));
-              }}
-              disabled={seedsLoading}
-              hitSlop={6}
-              style={styles.reroll}>
-              <Text style={[styles.rerollText, seedsLoading && styles.disabled]}>换一组</Text>
-            </Pressable>
-          </View>
+          <IdeaSeedsPanel
+            seeds={seeds}
+            loading={seedsLoading}
+            disabled={streaming}
+            onSelect={seed => {
+              submitText(seed).catch(error =>
+                console.log('[Moxia] idea seed send failed', error),
+              );
+            }}
+            onReroll={() => refreshSeeds()}
+          />
         ) : null}
 
         {configured ? (
@@ -720,19 +687,6 @@ export function BookIdeaScreen() {
               onSelect={handleSelectModel}
               onEmpty={handleModelEmpty}
             />
-            <Pressable
-              onPress={() => {
-                handleNewIdea().catch(error =>
-                  console.log('[Moxia] new idea failed', error),
-                );
-              }}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="生成灵感故事"
-              style={({ pressed }) => [styles.newIdeaButton, pressed && styles.seedPressed]}>
-              <ResetIcon color={colors.accent} size={15} />
-              <Text style={styles.newIdeaText}>生成灵感故事</Text>
-            </Pressable>
           </View>
         ) : null}
 
@@ -831,23 +785,6 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     paddingBottom: spacing.xs,
   },
-  newIdeaButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginLeft: 'auto',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.accent,
-    backgroundColor: 'rgba(56,189,248,0.12)',
-  },
-  newIdeaText: {
-    color: colors.accent,
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-  },
   content: {
     flex: 1,
   },
@@ -857,36 +794,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
     gap: spacing.sm,
-  },
-  seeds: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xs,
-    gap: spacing.sm,
-  },
-  seedChip: {
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  seedPressed: {
-    opacity: 0.7,
-  },
-  seedText: {
-    color: colors.text,
-    fontSize: fontSize.sm,
-    lineHeight: 20,
-  },
-  reroll: {
-    alignSelf: 'flex-end',
-  },
-  rerollText: {
-    color: colors.accent,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
   },
   list: {
     flex: 1,

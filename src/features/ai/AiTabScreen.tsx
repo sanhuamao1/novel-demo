@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
+import { IdeaSeedsPanel } from '../../components/IdeaSeedsPanel';
 import { ModelPicker } from '../../components/ModelPicker';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
@@ -75,10 +76,12 @@ import {
   adoptCardFromDraft,
   deriveStageProgress,
   nextEnabledIndex,
+  normalizeStageKey,
   stageDepsChanged,
   STAGES,
   type StageProgress,
 } from '../../lib/stages';
+import { useIdeaSeeds } from '../../hooks/useIdeaSeeds';
 import { refToneColor, type RefTone } from '../../lib/refTone';
 import { parseSessionConfig } from '../../lib/sessionConfig';
 import { formatAnswer, type ReplyQuestion } from '../../lib/question';
@@ -243,6 +246,8 @@ export function AiTabScreen() {
   const currentStage = stageIndex >= 0 ? stageProgress?.stages[stageIndex] ?? null : null;
   const mode: 'chat' | 'stage' = stageIndex >= 0 ? 'stage' : 'chat';
   const stageReady = mode === 'stage' && !!currentStage && currentStage.enabled;
+  const isIdeaStage = stageReady && currentStage?.key === 'idea';
+  const ideaSeedsRequestedRef = useRef(false);
 
   const loadMeta = useCallback(async () => {
     if (!bookId) {
@@ -312,7 +317,13 @@ export function AiTabScreen() {
   const selectView = useCallback(
     async (
       viewIndex: number,
-      options: { forceNew?: boolean; refreshOnly?: boolean } = {},
+      options: {
+        forceNew?: boolean;
+        refreshOnly?: boolean;
+        /** Send this text into the target session right after switching. */
+        autoSend?: string;
+        autoRefs?: ContentRef[];
+      } = {},
     ): Promise<AiSessionRow | null> => {
       if (!bookId) {
         return null;
@@ -370,6 +381,27 @@ export function AiTabScreen() {
         } else {
           setInput('');
         }
+
+        const autoText = options.autoSend?.trim();
+        if (autoText) {
+          Keyboard.dismiss();
+          setInput('');
+          setPendingRefs([]);
+          await send(target, autoText, options.autoRefs ?? []);
+          const [nextRows, nextRow] = await Promise.all([
+            listMessages(db, target.id),
+            getSession(db, target.id),
+          ]);
+          if (nextRow) {
+            setSession(nextRow);
+          }
+          setMessages(nextRows);
+          setStreaming(true);
+          requestAnimationFrame(() => {
+            stickToBottomRef.current = true;
+            listRef.current?.scrollToEnd({ animated: true });
+          });
+        }
         return target;
       } catch (error) {
         setActiveView(previous);
@@ -406,9 +438,16 @@ export function AiTabScreen() {
       refreshOnly = true;
     } else {
       viewInitializedRef.current = true;
-      const savedKey = await getAiTabStage(db);
-      const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
-      view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
+      // A book without a work card always starts at the 灵感 stage.
+      const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
+      const ideaIdx = STAGES.findIndex(stage => stage.key === 'idea');
+      if (!workDone && ideaIdx >= 0 && STAGES[ideaIdx].enabled) {
+        view = ideaIdx + 1;
+      } else {
+        const savedKey = normalizeStageKey(await getAiTabStage(db));
+        const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
+        view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
+      }
     }
 
     const current = await selectView(view, { refreshOnly, forceNew });
@@ -643,6 +682,28 @@ export function AiTabScreen() {
     [configs, modelOverride, session, lastUsed],
   );
 
+  const seedModel = useMemo(
+    () =>
+      modelChoice.configId
+        ? { configId: modelChoice.configId, model: modelChoice.model }
+        : null,
+    [modelChoice.configId, modelChoice.model],
+  );
+  const {
+    seeds: ideaSeeds,
+    loading: ideaSeedsLoading,
+    refresh: refreshIdeaSeeds,
+    clear: clearIdeaSeeds,
+  } = useIdeaSeeds(seedModel);
+
+  useEffect(() => {
+    if (loading || !isIdeaStage || configs.length === 0 || ideaSeedsRequestedRef.current) {
+      return;
+    }
+    ideaSeedsRequestedRef.current = true;
+    refreshIdeaSeeds();
+  }, [loading, isIdeaStage, configs.length, refreshIdeaSeeds]);
+
   const currentConfig = useMemo(
     () => configs.find(item => item.id === modelChoice.configId) ?? null,
     [configs, modelChoice.configId],
@@ -739,6 +800,23 @@ export function AiTabScreen() {
     [session, bookId, streaming, toast],
   );
 
+  const sendFromIdea = useCallback(
+    async (raw: string, refs: ContentRef[]) => {
+      const text = raw.trim();
+      if (!text || !bookId) {
+        return;
+      }
+      const workIdx = STAGES.findIndex(stage => stage.key === 'work');
+      if (workIdx < 0) {
+        return;
+      }
+      setInput('');
+      setPendingRefs([]);
+      await selectView(workIdx + 1, { autoSend: text, autoRefs: refs });
+    },
+    [bookId, selectView],
+  );
+
   const handleSend = useCallback(async () => {
     const text = input.trim();
     if (!text) {
@@ -746,8 +824,25 @@ export function AiTabScreen() {
     }
     Keyboard.dismiss();
     setInput('');
-    await submitText(text, pendingRefs);
-  }, [input, pendingRefs, submitText]);
+    if (isIdeaStage) {
+      await sendFromIdea(text, pendingRefs);
+    } else {
+      await submitText(text, pendingRefs);
+    }
+  }, [input, pendingRefs, submitText, isIdeaStage, sendFromIdea]);
+
+  const handleIdeaSeedSelect = useCallback(
+    (seed: string) => {
+      if (streaming) {
+        return;
+      }
+      Keyboard.dismiss();
+      sendFromIdea(seed, pendingRefs).catch(error =>
+        console.log('[Moxia] idea seed send failed', error),
+      );
+    },
+    [streaming, pendingRefs, sendFromIdea],
+  );
 
   const handleAnswerQuestion = useCallback(
     (question: ReplyQuestion, payload: Parameters<typeof formatAnswer>[1]) => {
@@ -878,10 +973,15 @@ export function AiTabScreen() {
       if (originInput) {
         setInput(originInput);
       }
+      if (stage.key === 'idea') {
+        clearIdeaSeeds();
+        ideaSeedsRequestedRef.current = true;
+        refreshIdeaSeeds();
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '重置环节失败，请稍后重试。');
     }
-  }, [bookId, session, streaming, selectView, toast]);
+  }, [bookId, session, streaming, selectView, toast, clearIdeaSeeds, refreshIdeaSeeds]);
 
   const handleActiveDeleted = useCallback(() => {
     handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
@@ -952,11 +1052,15 @@ export function AiTabScreen() {
         await setLastUsedModel(db, { configId, model });
         setSession({ ...session, ai_config_id: configId, model });
         setLastUsed({ configId, model });
+        if (isIdeaStage) {
+          ideaSeedsRequestedRef.current = true;
+          refreshIdeaSeeds({ configId, model });
+        }
       } catch (error) {
         console.log('[Moxia] set model failed', error);
       }
     },
-    [session],
+    [session, isIdeaStage, refreshIdeaSeeds],
   );
 
   const handleListScroll = useCallback(
@@ -1086,10 +1190,10 @@ export function AiTabScreen() {
         </Pressable>
         <Pressable style={styles.titleWrap} onPress={() => setSwitcher(true)} hitSlop={6}>
           <Text style={styles.title} numberOfLines={1}>
-            {session?.title ?? 'AI'}
+            {isIdeaStage ? '灵感' : session?.title ?? 'AI'}
           </Text>
         </Pressable>
-        {contextWindow ? <ContextRing ratio={contextRatio} /> : null}
+        {contextWindow && !isIdeaStage ? <ContextRing ratio={contextRatio} /> : null}
         <Pressable
           onPress={() => {
             handleNewSession().catch(error => console.log('[Moxia] new session failed', error));
@@ -1104,6 +1208,17 @@ export function AiTabScreen() {
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={colors.accent} />
+          </View>
+        ) : isIdeaStage ? (
+          <View style={styles.ideaStage}>
+            <Text style={styles.ideaHint}>选一条灵感，进入作品阶段</Text>
+            <IdeaSeedsPanel
+              seeds={ideaSeeds}
+              loading={ideaSeedsLoading}
+              disabled={streaming}
+              onSelect={handleIdeaSeedSelect}
+              onReroll={() => refreshIdeaSeeds()}
+            />
           </View>
         ) : mode === 'stage' && !stageReady ? (
           <View style={styles.center}>
@@ -1210,7 +1325,13 @@ export function AiTabScreen() {
               style={styles.composerInput}
               value={input}
               onChangeText={setInput}
-              placeholder={mode === 'stage' ? '描述你想生成的内容…' : '输入消息…'}
+              placeholder={
+                mode === 'stage'
+                  ? isIdeaStage
+                    ? '输入一句灵感，或从上方选一条…'
+                    : '描述你想生成的内容…'
+                  : '输入消息…'
+              }
               placeholderTextColor={colors.textMuted}
               selectionColor={colors.accent}
               multiline
@@ -1468,6 +1589,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
+  },
+  ideaStage: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  ideaHint: {
+    color: colors.textMuted,
+    fontSize: fontSize.sm,
+    textAlign: 'center',
+    marginBottom: spacing.xs,
+    paddingHorizontal: spacing.lg,
   },
   emptyBody: {
     color: colors.textMuted,

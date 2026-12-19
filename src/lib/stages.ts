@@ -18,7 +18,14 @@ import { CATEGORY } from './keys';
  *
  * 进度不额外存状态：直接由书内数据推导（作品/总纲文档有正文、人物/篇纲有卡片等）。
  */
-export type StageKey = 'setup' | 'world' | 'event' | 'overall' | 'volume';
+export type StageKey =
+  | 'idea'
+  | 'work'
+  | 'character'
+  | 'world'
+  | 'event'
+  | 'overall'
+  | 'volume';
 
 export type StageDef = {
   key: StageKey;
@@ -37,10 +44,14 @@ export type StageDef = {
   kickoff?: string;
 };
 
-const SETUP_INSTRUCTION =
-  '你是网文创意助手，正在「作品与核心人物」阶段。根据用户的灵感，用 emit_cards 同时产出作品卡与核心人物卡：' +
-  '先用 read_template 读取 key 为「work」的骨架并按其小节与 guide 撰写作品卡；' +
-  '再据此用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（角色类型填「主角」），' +
+const WORK_INSTRUCTION =
+  '你是网文创意助手，正在「作品」阶段。根据用户给出的灵感，用 emit_cards 产出且只产出作品卡：' +
+  '先用 read_template 读取 key 为「work」的骨架并按其小节与 guide 撰写作品卡。' +
+  '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成人物、世界设定或剧情。';
+
+const CHARACTER_INSTRUCTION =
+  '你是网文创意助手，正在「核心人物」阶段。基于作品卡，用 emit_cards 产出核心人物卡：' +
+  '先用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（角色类型填「主角」），' +
   '再加与主线紧密相关的核心角色 1–3 张（按作用填「配角」或「反派」）。' +
   '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成世界设定或剧情。';
 
@@ -52,11 +63,25 @@ const WORLD_INSTRUCTION =
 
 export const STAGES: StageDef[] = [
   {
-    key: 'setup',
-    label: '作品·人物',
-    title: '作品与核心人物',
+    key: 'idea',
+    label: '灵感',
+    title: '灵感',
     enabled: true,
-    instruction: SETUP_INSTRUCTION,
+  },
+  {
+    key: 'work',
+    label: '作品',
+    title: '作品定位',
+    enabled: true,
+    instruction: WORK_INSTRUCTION,
+  },
+  {
+    key: 'character',
+    label: '人物',
+    title: '核心人物',
+    enabled: true,
+    instruction: CHARACTER_INSTRUCTION,
+    kickoff: '请基于作品卡，设计核心人物：主角 1–2 张，核心配角 / 反派 1–3 张。',
   },
   {
     key: 'world',
@@ -73,11 +98,20 @@ export const STAGES: StageDef[] = [
 
 const STAGE_BY_KEY = new Map(STAGES.map(stage => [stage.key, stage]));
 
+/** Map retired stage keys (`setup`) onto the split stages. */
+export function normalizeStageKey(key: string | null | undefined): string {
+  if (key === 'setup') {
+    return 'work';
+  }
+  return key ?? '';
+}
+
 export function getStageByKey(key: string | null | undefined): StageDef | null {
-  if (!key) {
+  const normalized = normalizeStageKey(key);
+  if (!normalized) {
     return null;
   }
-  return STAGE_BY_KEY.get(key as StageKey) ?? null;
+  return STAGE_BY_KEY.get(normalized as StageKey) ?? null;
 }
 
 /** The instruction for a stage tag (empty string when none). */
@@ -90,7 +124,9 @@ export type StageDep = { categoryKey: string; filter?: (contentMd: string) => bo
 
 /** Which cards feed each stage (mirrors the stage capability's sources). */
 export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
-  setup: [],
+  idea: [],
+  work: [],
+  character: [{ categoryKey: CATEGORY.work }],
   world: [{ categoryKey: CATEGORY.work }, { categoryKey: CATEGORY.character }],
   event: [
     { categoryKey: CATEGORY.work },
@@ -206,7 +242,9 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
     }
   }
   return {
-    setup: filled.has(CATEGORY.work) && filled.has(CATEGORY.character),
+    idea: filled.has(CATEGORY.work),
+    work: filled.has(CATEGORY.work),
+    character: filled.has(CATEGORY.character),
     world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
     event:
       filled.has(CATEGORY.event) || narrativeKeys.some(key => filled.has(key)),
