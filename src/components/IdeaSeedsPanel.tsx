@@ -22,7 +22,7 @@ export function IdeaSeedsPanel({
 }: Props) {
   return (
     <View style={[styles.seeds, style]}>
-      {loading && seeds.length === 0 ? (
+      {loading ? (
         <ChipSkeleton />
       ) : seeds.length > 0 ? (
         seeds.map((seed, index) => (
@@ -46,7 +46,9 @@ export function IdeaSeedsPanel({
         disabled={loading}
         hitSlop={6}
         style={styles.reroll}>
-        <Text style={[styles.rerollText, loading && styles.disabled]}>换一组</Text>
+        <Text style={[styles.rerollText, loading && styles.disabled]}>
+          {loading ? '生成中…' : '换一组'}
+        </Text>
       </Pressable>
     </View>
   );
