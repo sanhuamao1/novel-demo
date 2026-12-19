@@ -16,6 +16,8 @@ export type MessageMeta = {
   items: ParsedCard[];
   question: ReplyQuestion | null;
   reasoning: string;
+  /** Display-only prose emitted before a cards/question tool call. */
+  preamble: string;
 };
 
 const EMPTY: MessageMeta = {
@@ -27,6 +29,7 @@ const EMPTY: MessageMeta = {
   items: [],
   question: null,
   reasoning: '',
+  preamble: '',
 };
 
 function readAdoptedIndices(value: unknown): number[] {
@@ -77,5 +80,6 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
     items,
     question,
     reasoning: typeof source.reasoning === 'string' ? source.reasoning : '',
+    preamble: typeof source.preamble === 'string' ? source.preamble : '',
   };
 }

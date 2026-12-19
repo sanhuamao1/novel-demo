@@ -11,8 +11,8 @@ import { isTerminalTool } from './tools';
  */
 export type AgentResult =
   | { kind: 'text'; text: string }
-  | { kind: 'cards'; items: ParsedCard[] }
-  | { kind: 'question'; question: ReplyQuestion };
+  | { kind: 'cards'; items: ParsedCard[]; preamble?: string }
+  | { kind: 'question'; question: ReplyQuestion; preamble?: string };
 
 function parseArgs(rawArgs: string): Record<string, unknown> {
   if (!rawArgs || !rawArgs.trim()) {

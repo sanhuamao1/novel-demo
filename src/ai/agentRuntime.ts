@@ -314,11 +314,22 @@ export function runAgent(args: AgentRunArgs): () => void {
             terminal.function.name,
             terminal.function.arguments,
           );
+          // Prose emitted before the terminal tool call is kept as display-only
+          // preamble (persisted with the message, never replayed to the model).
+          const preamble = stripToolCallMarkup(result.content ?? '').trim();
+          let finalResult: AgentResult;
+          if (!agentResult) {
+            finalResult = { kind: 'text', text: stripToolCallMarkup(result.content) };
+          } else if (!preamble || agentResult.kind === 'text') {
+            finalResult = agentResult;
+          } else if (agentResult.kind === 'cards') {
+            finalResult = { kind: 'cards', items: agentResult.items, preamble };
+          } else {
+            finalResult = { kind: 'question', question: agentResult.question, preamble };
+          }
           cancelled = true;
           args.onPhase?.(null);
-          args.onFinal(
-            agentResult ?? { kind: 'text', text: stripToolCallMarkup(result.content) },
-          );
+          args.onFinal(finalResult);
           return;
         }
 

@@ -47,7 +47,7 @@ import { buildSystem, renderRelated } from './contextBuilder';
 import { resolveProvider } from './provider';
 import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
-import { runAgent, type AgentTrace } from './agentRuntime';
+import { runAgent, stripToolCallMarkup, type AgentTrace } from './agentRuntime';
 import type { AgentResult } from './agentResult';
 import { AGENT_TOOLS } from './tools';
 import { buildWorkspaceSystem } from './workspaceContext';
@@ -644,6 +644,9 @@ async function sendLocked(
       } else if (result?.kind === 'question') {
         meta.question = result.question;
       }
+      if (result && result.kind !== 'text' && result.preamble) {
+        meta.preamble = result.preamble;
+      }
       // `content` stores TEXT only; structured results live in `meta_json`.
       // A null result (plain no-tools streaming) is treated as text from buffer.
       const content = result ? (result.kind === 'text' ? result.text : '') : runtime.buffer;
@@ -732,9 +735,12 @@ async function sendLocked(
         // markup leaking across chunk boundaries is still caught without
         // re-scanning the whole growing reply on every delta.
         const overlap = runtime.live.text.slice(-48);
-        runtime.live.text += delta;
-        if (looksLikeToolMarkup(overlap + delta)) {
-          runtime.live.text = '';
+        const nextText = runtime.live.text + delta;
+        if (looksLikeToolMarkup(overlap + delta) || looksLikeToolMarkup(nextText)) {
+          // Keep any prose that preceded the leaked markup instead of dropping it.
+          runtime.live.text = stripToolCallMarkup(nextText);
+        } else {
+          runtime.live.text = nextText;
         }
         // Keep the persisted buffer in sync so an error/timeout mid-stream still
         // finalizes with whatever text had already streamed out.
@@ -744,13 +750,16 @@ async function sendLocked(
         runtime.live.reasoning += delta;
       },
       onToolCallName: fragment => {
-        // Any tool call means this step isn't the final answer — drop its prose.
-        runtime.live.text = '';
-        runtime.buffer = '';
         const pending = detectTerminal(fragment);
         if (pending) {
+          // Terminal tool: keep the streamed explanation visible; it becomes
+          // the message's display-only preamble and collapses once finalized.
           runtime.live.pendingKind = pending;
+          return;
         }
+        // Any other tool call means this step isn't the final answer — drop its prose.
+        runtime.live.text = '';
+        runtime.buffer = '';
       },
       onPhase: label => {
         if (label) {

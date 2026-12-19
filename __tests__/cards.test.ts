@@ -64,6 +64,18 @@ describe('readMessageMeta', () => {
     expect(meta.question).toBeNull();
   });
 
+  it('parses the display-only preamble', () => {
+    const meta = readMessageMeta(
+      JSON.stringify({
+        type: 'cards',
+        items: [{ categoryName: '作品', title: '作品', contentMd: '正文' }],
+        preamble: '先补齐作品卡的定位与卖点。',
+      }),
+    );
+    expect(meta.preamble).toBe('先补齐作品卡的定位与卖点。');
+    expect(readMessageMeta(JSON.stringify({ type: 'cards' })).preamble).toBe('');
+  });
+
   it('parses a question payload', () => {
     const meta = readMessageMeta(
       JSON.stringify({
@@ -90,6 +102,7 @@ describe('readMessageMeta', () => {
       items: [],
       question: null,
       reasoning: '',
+      preamble: '',
     };
     expect(readMessageMeta(undefined)).toEqual(empty);
     expect(readMessageMeta('')).toEqual(empty);

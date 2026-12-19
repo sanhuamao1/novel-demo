@@ -91,6 +91,7 @@ export const MessageBubble = memo(function MessageBubbleView({
     return content.trim() ? { type: 'text' as const, content } : null;
   }, [meta.type, meta.items, meta.question, content]);
   const thinking = meta.reasoning;
+  const preamble = meta.preamble;
 
   if (isUser) {
     return (
@@ -142,6 +143,7 @@ export const MessageBubble = memo(function MessageBubbleView({
           <>
             {traces && traces.length > 0 ? <TraceBlock traces={traces} /> : null}
             {thinking ? <ThinkingBlock text={thinking} /> : null}
+            {preamble ? <PreambleBlock text={preamble} /> : null}
             {view && view.type === 'question' && onAnswerQuestion ? (
           <QuestionCard
             question={view.question}
@@ -234,9 +236,15 @@ function LiveReply({ live }: { live?: LiveStreamState }) {
       {reasoning ? <ThinkingBlock text={reasoning} live /> : null}
       {steps.length > 0 ? <ProcessPanel steps={steps} phase={phase} /> : null}
       {showCards ? (
-        <CardListSkeleton label="整理卡片…" />
+        <>
+          {text ? <MarkdownBlock value={text} selectable /> : null}
+          <CardListSkeleton label="整理卡片…" />
+        </>
       ) : showQuestion ? (
-        <QuestionSkeleton label="整理选项…" />
+        <>
+          {text ? <MarkdownBlock value={text} selectable /> : null}
+          <QuestionSkeleton label="整理选项…" />
+        </>
       ) : text ? (
         <View>
           <MarkdownBlock value={text} selectable />
@@ -389,6 +397,29 @@ function CardList({
           ]}>
           <Text style={styles.nextStageText}>{createLabel ?? '创建作品'}</Text>
         </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** Collapsible prose emitted before a cards/question tool call. Collapsed by default. */
+function PreambleBlock({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.thinkingBox}>
+      <Pressable
+        onPress={() => setOpen(value => !value)}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel={open ? '收起说明' : '展开说明'}>
+        <Text style={styles.thinkingToggle}>{open ? '▾ 说明' : '▸ 说明'}</Text>
+      </Pressable>
+      {open ? (
+        <ScrollView style={styles.thinkingScroll} nestedScrollEnabled>
+          <Text style={styles.thinkingText} selectable>
+            {text}
+          </Text>
+        </ScrollView>
       ) : null}
     </View>
   );
