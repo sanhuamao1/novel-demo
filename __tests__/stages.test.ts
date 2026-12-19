@@ -78,12 +78,21 @@ describe('stage wiring', () => {
     expect(stageEnabled(STAGES[3])).toBe(true);
   });
 
-  it('enables 灵感 / 作品 / 人物 / 世界 in this cut', () => {
+  it('总纲 is based on upstream cards and is wired', () => {
+    expect(STAGES[5].key).toBe('overall');
+    expect(STAGES[5].label).toBe('总纲');
+    expect(STAGES[5].enabled).toBe(true);
+    expect(STAGES[5].instruction).toContain('outline_overall');
+    expect(STAGES[5].kickoff).toBeDefined();
+  });
+
+  it('enables 灵感 / 作品 / 人物 / 世界 / 总纲 in this cut', () => {
     expect(STAGES.filter(stageEnabled).map(stage => stage.key)).toEqual([
       'idea',
       'work',
       'character',
       'world',
+      'overall',
     ]);
   });
 
@@ -91,7 +100,9 @@ describe('stage wiring', () => {
     expect(nextEnabledIndex(0)).toBe(1);
     expect(nextEnabledIndex(1)).toBe(2);
     expect(nextEnabledIndex(2)).toBe(3);
-    expect(nextEnabledIndex(3)).toBeNull();
+    expect(nextEnabledIndex(3)).toBe(5);
+    expect(nextEnabledIndex(4)).toBe(5);
+    expect(nextEnabledIndex(5)).toBeNull();
     expect(nextEnabledIndex(-1)).toBe(0);
   });
 
@@ -216,7 +227,12 @@ describe('resolveLandingView', () => {
   });
 
   it('falls back to default chat when every enabled stage is done', async () => {
-    const progress = await progressWith({ work: '正文', character: '正文', world: '正文' });
+    const progress = await progressWith({
+      work: '正文',
+      character: '正文',
+      world: '正文',
+      outline_overall: '正文',
+    });
     expect(resolveLandingView(progress, 'idea')).toBe(0);
   });
 });

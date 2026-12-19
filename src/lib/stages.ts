@@ -45,9 +45,16 @@ export type StageDef = {
 };
 
 const WORK_INSTRUCTION =
-  '你是网文创意助手，正在「作品」阶段。根据用户给出的灵感，用 emit_cards 产出且只产出作品卡：' +
-  '先用 read_template 读取 key 为「work」的骨架并按其小节与 guide 撰写作品卡。' +
-  '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成人物、世界设定或剧情。';
+  '你是小说创意共创助手，正在「作品」阶段。你的职责不只是填写作品卡，还要主动访谈作者，帮助其明确故事。' +
+  '先用 read_template 读取 key 为「work」的骨架及 guide，并严格遵循作品卡与总纲的职责边界。' +
+  '不要只在完全无法判断时才提问：发现主角动机、核心目标、独特阻碍、关键规则、因果逻辑或故事持续动力存在重要缺口时，优先调用 ask_question；普通灵感通常进行 2～4 轮有效提问，每轮只问一个问题，最多 5 轮，不为凑轮数而问。' +
+  '用户回答后重新判断是否仍有关键缺口；信息足够后再用 emit_cards 产出作品卡。用户明确要求直接生成时不强制提问，未知内容标记待探索。' +
+  '本阶段只产出作品卡，不生成总纲、篇纲、人物、世界设定或具体剧情规划。';
+
+const OVERALL_INSTRUCTION =
+  '你是小说创意共创助手，正在「总纲」阶段。总纲与作品卡分工明确：作品卡保存作品定位和核心故事，总纲负责全书故事引擎、结构、主线阶段、人物发展、谜团揭露与结局规划。' +
+  '先用 read_template 读取 key 为「outline_overall」的骨架及 guide。生成前主动检查主线目标、核心冲突、结局方向、阶段划分和关键人物变化是否存在重大未决事项；凡不同答案会明显改变全书结构或结局的，先调用 ask_question 逐项访谈作者，通常 2～4 轮，每轮一个问题，最多 5 轮。' +
+  '用户要求直接生成时可跳过访谈，未确认的关键方案标记为待讨论。信息足够后用 emit_cards 只产出「总纲」文档；不要重复作品卡，不生成篇纲或具体事件卡。';
 
 const CHARACTER_INSTRUCTION =
   '你是网文创意助手，正在「核心人物」阶段。基于作品卡，用 emit_cards 产出核心人物卡：' +
@@ -92,7 +99,14 @@ export const STAGES: StageDef[] = [
     kickoff: '请基于作品卡与核心人物卡，建立故事所需的世界观、地点。再按需补充组织。',
   },
   { key: 'event', label: '素材', title: '故事要素准备', enabled: false },
-  { key: 'overall', label: '总纲', title: '全书规划', enabled: false },
+  {
+    key: 'overall',
+    label: '总纲',
+    title: '全书规划',
+    enabled: true,
+    instruction: OVERALL_INSTRUCTION,
+    kickoff: '请基于作品卡、核心人物卡及世界设定，先与我确认会影响全书结构的关键决策，再规划全书总纲。',
+  },
   { key: 'volume', label: '篇纲', title: '分篇规划', enabled: false },
 ];
 
