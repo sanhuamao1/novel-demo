@@ -1,4 +1,3 @@
-import { CATEGORY } from '../../../lib/keys';
 
 /**
  * 「导向」分阶段创作流。

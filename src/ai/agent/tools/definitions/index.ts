@@ -119,6 +119,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   tool(
     'emit_cards',
     '产出卡片时调用：把要新建或修改的卡片作为参数提交。\n' +
+      '终结工具必须单独调用；不要与检索工具或其他终结工具放在同一批调用中。\n' +
       '【卡片格式】\n' +
       '- 一张卡片只对应一个实体。\n' +
       '- categoryName 用分类名称本身，title 只写名称本身。\n' +
@@ -165,6 +166,8 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   tool(
     'ask_question',
     `向作者确认重要创作决策的工具。
+
+本工具必须单独调用；不要与检索工具或其他终结工具放在同一批调用中。
 
 仅当存在无法在不改变作者创作意图的前提下合理决定的重大事项时使用。
 

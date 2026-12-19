@@ -2,17 +2,17 @@
 
 ## 当前基线
 
-- 基线项目：用户上传的 `react-native-app.zip`（包含阶段 1、阶段 2 修改）
+- 基线项目：用户本轮上传的 `react-native-app.zip`（包含阶段 1–3 实施代码及阶段 4 方案文档）
 - 技术栈：React Native、TypeScript、SQLite、Jest
-- 当前进度：阶段 0 审查完成；阶段 1、阶段 2 已完成代码修改，完整环境验证待执行
+- 当前进度：阶段 1、2、3 已完成代码实施（历史完整验证仍有环境欠账）；阶段 4A 已实施代码但尚未通过完整验证，4B 未开始
 
 ## 已确认的现有能力
 
-- Agent 多步工具调用与终结工具：`src/ai/agentRuntime.ts`
-- 会话编排、消息持久化和系统提示词快照：`src/ai/conversationStore.ts`
-- 工作区目录与检索规则：`src/ai/workspaceContext.ts`
-- 按需读取卡片、模板和章节：`src/ai/tools/index.ts`
-- 卡片关联与章节/模板上下文：`src/lib/contentRefs.ts`、`src/ai/contextBuilder.ts`
+- Agent 多步工具调用与终结工具：`src/ai/agent/runtime/agentRuntime.ts`
+- 会话编排、消息持久化和系统提示词快照：`src/ai/agent/session/conversationStore.ts`
+- 工作区目录与检索规则：`src/ai/context/workspace/workspaceContext.ts`
+- 按需读取卡片、模板和章节：`src/ai/agent/tools/{definitions,permissions,executors}/`
+- 卡片关联与章节/模板上下文：`src/lib/contentRefs.ts`、`src/ai/context/related/renderer.ts`
 - 卡片别名已存储在 `lore_items.aliases_json`，并由卡片 Repository 读写
 
 ## 本轮已实施
@@ -79,7 +79,7 @@
 - 不保留旧路径兼容层；原路径已删除，调用方已更新。
 
 
-## 阶段 4：Agent 决策能力优化（方案已完成，等待实施）
+## 阶段 4：Agent 决策能力优化（方案已完成，4A 实施中）
 
 - 本阶段基线为本次上传压缩包中的最新代码；不使用阶段 3 之前的旧目录作为修改依据。
 - 详细审查、问题分析、目标设计、文件范围、数据策略、分批实施和验收标准见 `docs/AI_PHASE_04_PLAN.md`。
@@ -91,4 +91,46 @@
 - 初步建议新增 `src/ai/agent/task/`，管理任务目标、状态、已确认决策、待解决问题和已读取资料；状态存储优先评估复用 `ai_messages.meta_json`，先验证现有读写兼容性，不预设新增数据库表。
 - 当前压缩包未包含 `*.test.ts` / `*.spec.ts` 测试文件，且没有 `node_modules`；第三阶段完整 TypeScript、Jest、ESLint 验证仍待依赖环境。第四阶段需要建立 AI 测试并执行可用的完整验证。
 - `AI_ARCHITECTURE_AUDIT.md` 是阶段 3 重构前的历史材料；第四阶段必须以当前代码和 `AI_PHASE_04_PLAN.md` 为准。
-- 本阶段尚未修改任何业务代码；当前状态为方案待确认。
+- 4A 已开始实施：Runtime 与工具执行边界已修改，新增工具错误协议和 Runtime 单元测试；由于依赖安装环境 DNS 失败，Jest、完整 TypeScript 与 ESLint 尚无法执行，4A 暂不判定完成，也不进入 4B。
+
+
+### 阶段 4A：Runtime 与工具机制加固（代码已实施，验证受环境阻塞）
+
+**本轮实际修改：**
+- `src/ai/agent/runtime/agentRuntime.ts`
+  - 终结工具只有在单独调用且当前可用时才会提交结果。
+  - 同批出现读取工具与终结工具时，先执行全部读取工具；终结工具返回 `terminal_deferred` 工具结果，要求模型读取结果后重新单独提交终结输出，不再静默丢弃读取调用。
+  - 多个终结工具同批出现时不任意选择一个，统一延迟并要求模型重新提交单个终结工具。
+  - 工具调用按当前轮实际提供的工具白名单执行；预算或步骤耗尽后只保留终结工具，拒绝继续读取。
+  - 暂时性工具错误最多重试 1 次；参数、权限、未找到和不可恢复错误不自动重试。
+  - 取消后不再执行后续工具；流式请求失败并回退 `chatOnce` 时也通过 AbortController 传递取消信号。
+  - 保留流式回调、预算估算、WireLog 参数、Trace 与本轮重复调用缓存。
+- `src/ai/agent/tools/executors/toolErrors.ts`（新增）
+  - 统一错误结构：`error`、`errorCode`、`retryable`。
+  - 错误类别包括参数错误、权限拒绝、资料不存在、未知工具、暂时性错误和不可恢复执行错误。
+- `src/ai/agent/tools/executors/index.ts`
+  - 所有工具执行入口统一返回 JSON；参数解析、权限检查、未知工具、业务未找到和数据库异常进入统一错误协议。
+  - 成功结果保持原有数据形状；空检索仍是正常的零结果，不作为执行异常重试。
+- `src/ai/agent/tools/definitions/index.ts`
+  - 明确终结工具必须单独调用，作为模型侧约束；Runtime 同时提供代码级约束。
+- `src/ai/core/transport/sse.ts`
+  - `chatOnce` 增加可选 AbortSignal，支持 Runtime 在流式连接失败回退期间取消请求。
+- 新增 `__tests__/ai/agent/agentRuntime.test.ts`、`toolExecution.test.ts`、`toolErrors.test.ts`，覆盖混合调用、预算终结输出、有限重试、永久错误不重试、取消和工具错误分类。
+
+**调用关系复核：**
+- `conversationStore.ts` 仍是 `runAgent` 的唯一业务调用方。
+- `runAgent` 是 `executeTool` 的唯一调用方。
+- `executeTool` 只执行 Definitions/Permissions 已定义的只读工具；`emit_cards` / `ask_question` 仍由 Runtime 转换为现有 `AgentResult`。
+- 作品资料写入和草稿采纳流程未修改；数据库 schema、卡片字段、骨架模板及会话持久化结构未修改。
+
+**验证结果：**
+- 修改文件与新增测试均通过 TypeScript `transpileModule` 语法转译检查；相对路径导入目标检查通过；另用真实 Runtime 源码和模拟 Transport / Tool 执行隔离 Smoke Test，混合调用与暂时性错误单次重试场景通过。
+- `npm ci --ignore-scripts --no-audit --no-fund` 两次尝试均因依赖源域名 DNS 解析失败（`EAI_AGAIN`）超时，`node_modules` 未能完整安装。
+- `npm run typecheck` 未能进入项目诊断：缺少 `@react-native/typescript-config` 及多个 `@types` 包。
+- `npm test -- --runInBand` 未能运行：`jest` 不存在。
+- `npm run lint` 未能运行：`eslint` 不存在。
+- 因完整类型检查和 Jest 尚未实际运行，不能将新增测试标记为通过；4A 仍处于待验证状态。
+
+**阻塞与下一步：**
+- 在可访问 npm 依赖源的环境安装锁定依赖后，必须运行 TypeScript、Jest 和 ESLint，并修复实际发现的问题。
+- 在 4A 测试通过前不进入 4B；当前没有新增数据库结构，也没有推进任务状态设计。

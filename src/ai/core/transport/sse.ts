@@ -603,7 +603,7 @@ export function streamChat({
 export async function chatOnce(
   config: RequestConfig,
   messages: ChatMessage[],
-  extras?: { tools?: ChatTool[]; toolChoice?: ToolChoice; wire?: { sessionId: string } },
+  extras?: { tools?: ChatTool[]; toolChoice?: ToolChoice; wire?: { sessionId: string }; signal?: AbortSignal },
 ): Promise<ChatResult> {
   const startedAt = Date.now();
   const body = bodyFor(config, messages, false, extras);
@@ -637,6 +637,7 @@ export async function chatOnce(
       method: 'POST',
       headers: headersFor(config),
       body,
+      signal: extras?.signal,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : '网络错误';

@@ -4,6 +4,7 @@ import { CONTEXT_MAX_CHARS } from '../../../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../../../db/sql';
 import { rankCardMatches } from '../../../retrieval/cardSearch';
 import { isBookRetrievalTool, BOOK_NOT_BOUND_ERROR } from '../permissions';
+import { classifyToolFailure, toolError } from './toolErrors';
 
 export type ToolContext = { db: DB; bookId: string | null; stageKey?: string | null };
 
@@ -287,9 +288,9 @@ const EXECUTORS: Record<
 };
 
 /**
- * Execute one tool call. Always returns a JSON string (never throws) so a bad
- * argument or missing row becomes an in-band tool message the model can recover
- * from, rather than aborting the whole turn.
+ * Execute one read tool. Errors are returned in a stable, machine-readable
+ * envelope so Runtime can distinguish recoverable failures from hard stops.
+ * Successful payloads keep their existing JSON shape for model compatibility.
  */
 export async function executeTool(
   name: string,
@@ -298,25 +299,36 @@ export async function executeTool(
 ): Promise<string> {
   const executor = EXECUTORS[name];
   if (!executor) {
-    return JSON.stringify({ error: `未知工具 ${name}` });
+    return toolError('unknown_tool', `未知工具 ${name}`);
   }
   if (isBookRetrievalTool(name) && !ctx.bookId) {
-    return JSON.stringify({ error: BOOK_NOT_BOUND_ERROR });
+    return toolError('permission_denied', BOOK_NOT_BOUND_ERROR);
   }
+
   let args: Record<string, unknown> = {};
   if (rawArgs && rawArgs.trim()) {
     try {
-      const parsed = JSON.parse(rawArgs);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        args = parsed as Record<string, unknown>;
+      const parsed: unknown = JSON.parse(rawArgs);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return toolError('invalid_arguments', '工具参数必须是 JSON 对象');
       }
+      args = parsed as Record<string, unknown>;
     } catch {
-      return JSON.stringify({ error: `参数不是合法 JSON：${rawArgs.slice(0, 120)}` });
+      return toolError('invalid_arguments', `参数不是合法 JSON：${rawArgs.slice(0, 120)}`);
     }
   }
+
   try {
-    return JSON.stringify(await executor(ctx, args));
+    const result = await executor(ctx, args);
+    if (result && typeof result === 'object' && 'error' in result) {
+      const message = String((result as { error: unknown }).error);
+      const classified = classifyToolFailure(message);
+      return toolError(classified.errorCode, classified.error, classified.retryable);
+    }
+    return JSON.stringify(result) ?? 'null';
   } catch (error) {
-    return JSON.stringify({ error: error instanceof Error ? error.message : String(error) });
+    const message = error instanceof Error ? error.message : String(error);
+    const classified = classifyToolFailure(message);
+    return toolError(classified.errorCode, classified.error, classified.retryable);
   }
 }

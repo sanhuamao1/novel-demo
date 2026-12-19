@@ -10,6 +10,7 @@ import {
 } from '../../core/transport/sse';
 import { estimateTokens } from '../../context/budget/tokenEstimate';
 import { executeTool, isTerminalTool, type ToolContext } from '../tools';
+import { parseToolError } from '../tools/executors/toolErrors';
 import { agentResultFromTerminal, type AgentResult } from '../result/agentResult';
 
 /**
@@ -57,6 +58,7 @@ export type AgentRunArgs = {
 
 const DEFAULT_MAX_STEPS = 12;
 const DEFAULT_TOKEN_BUDGET = 120_000;
+const MAX_TRANSIENT_TOOL_RETRIES = 1;
 
 /**
  * Appended to the system prompt on the final turn, which carries no tools
@@ -217,7 +219,13 @@ function streamStep(
       onDone: resolve,
       onError: error => {
         if (isConnectionError(error) && !sawOutput) {
-          chatOnce(config, messages, tools ? { tools, wire } : { wire })
+          const controller = new AbortController();
+          registerAbort(() => controller.abort());
+          chatOnce(
+            config,
+            messages,
+            tools ? { tools, wire, signal: controller.signal } : { wire, signal: controller.signal },
+          )
             .then(resolve)
             .catch(reject);
           return;
@@ -236,8 +244,12 @@ function streamStep(
 export function runAgent(args: AgentRunArgs): () => void {
   let cancelled = false;
   let currentAbort: (() => void) | null = null;
-  const maxSteps = args.maxSteps ?? DEFAULT_MAX_STEPS;
-  const budget = args.maxTokensBudget ?? DEFAULT_TOKEN_BUDGET;
+  const requestedMaxSteps = args.maxSteps ?? DEFAULT_MAX_STEPS;
+  const maxSteps = Number.isFinite(requestedMaxSteps)
+    ? Math.max(0, Math.floor(requestedMaxSteps))
+    : DEFAULT_MAX_STEPS;
+  const requestedBudget = args.maxTokensBudget ?? DEFAULT_TOKEN_BUDGET;
+  const budget = Number.isFinite(requestedBudget) ? Math.max(0, requestedBudget) : DEFAULT_TOKEN_BUDGET;
   const toolList = args.tools && args.tools.length > 0 ? args.tools : null;
 
   const registerAbort = (abort: () => void) => {
@@ -268,12 +280,17 @@ export function runAgent(args: AgentRunArgs): () => void {
           return;
         }
         const overBudget = workingTokenEstimate(args.system, working) > budget;
-        const useTools = step < maxSteps && !overBudget ? toolList : null;
+        const forcedFinal = step >= maxSteps || overBudget;
+        // When retrieval is disabled by the step/token budget, retain terminal
+        // output tools so structured drafts and author questions still work.
+        const terminalTools = toolList?.filter(item => isTerminalTool(item.function.name)) ?? [];
+        const finalTools = terminalTools.length > 0 ? terminalTools : null;
+        const useTools = step < maxSteps && !overBudget ? toolList : finalTools;
 
         const messages: ChatMessage[] = [];
-        const systemText = useTools
-          ? args.system
-          : [args.system, FORCE_FINAL_INSTRUCTION].filter(Boolean).join('\n\n');
+        const systemText = forcedFinal
+          ? [args.system, FORCE_FINAL_INSTRUCTION].filter(Boolean).join('\n\n')
+          : args.system;
         if (systemText) {
           messages.push({ role: 'system', content: systemText });
         }
@@ -307,15 +324,25 @@ export function runAgent(args: AgentRunArgs): () => void {
           ? result.toolCalls
           : parseTextToolCalls(result.content ?? '');
 
-        // A terminal tool carries the final structured result — end the turn.
-        const terminal = toolCalls.find(call => isTerminalTool(call.function.name));
-        if (terminal) {
+        const allowedToolNames = new Set((useTools ?? []).map(item => item.function.name));
+        const terminalCalls = toolCalls.filter(call => isTerminalTool(call.function.name));
+        const readCalls = toolCalls.filter(call => !isTerminalTool(call.function.name));
+
+        // A terminal result is authoritative only when it is the sole call in
+        // the model response. Mixed batches are resolved below: execute every
+        // read call, return an explicit deferred result for terminal calls, and
+        // let the model submit its final result on the next step with the data.
+        const terminalCall = terminalCalls.length === 1 ? terminalCalls[0] : null;
+        const isValidTerminalBatch =
+          terminalCall !== null &&
+          readCalls.length === 0 &&
+          allowedToolNames.has(terminalCall.function.name);
+        if (isValidTerminalBatch && terminalCall) {
+          const terminal = terminalCall;
           const agentResult = agentResultFromTerminal(
             terminal.function.name,
             terminal.function.arguments,
           );
-          // Prose emitted before the terminal tool call is kept as display-only
-          // preamble (persisted with the message, never replayed to the model).
           const preamble = stripToolCallMarkup(result.content ?? '').trim();
           let finalResult: AgentResult;
           if (!agentResult) {
@@ -333,8 +360,13 @@ export function runAgent(args: AgentRunArgs): () => void {
           return;
         }
 
-        // No (usable) tool call: the model answered directly.
-        if (toolCalls.length === 0 || !useTools) {
+        // No (usable) tool call: the model answered directly. If tools were
+        // disabled by step/token budget, never execute calls from this response.
+        if (
+          toolCalls.length === 0 ||
+          !useTools ||
+          (forcedFinal && !isValidTerminalBatch)
+        ) {
           cancelled = true;
           args.onPhase?.(null);
           args.onFinal({ kind: 'text', text: stripToolCallMarkup(result.content) });
@@ -354,15 +386,56 @@ export function runAgent(args: AgentRunArgs): () => void {
             return;
           }
           args.onPhase?.(phaseLabel(call.function.name, call.function.arguments));
-          const cacheKey = `${call.function.name}\n${call.function.arguments}`;
-          let toolResult = toolCache.get(cacheKey);
-          if (toolResult === undefined) {
-            toolResult = await executeTool(
-              call.function.name,
-              call.function.arguments,
-              args.toolContext,
-            );
-            toolCache.set(cacheKey, toolResult);
+          let toolResult: string;
+
+          if (!allowedToolNames.has(call.function.name)) {
+            toolResult = JSON.stringify({
+              error: `当前执行阶段不允许调用工具 ${call.function.name}。请使用当前可用工具，或直接完成本轮。`,
+              errorCode: 'tool_not_available',
+              retryable: false,
+            });
+          } else if (isTerminalTool(call.function.name)) {
+            toolResult = JSON.stringify({
+              error: '终结工具必须单独调用。本轮已先执行同批读取工具，请根据读取结果重新提交一个终结工具。',
+              errorCode: 'terminal_deferred',
+              retryable: false,
+            });
+          } else {
+            const cacheKey = `${call.function.name}\n${call.function.arguments}`;
+            const cached = toolCache.get(cacheKey);
+            if (cached !== undefined) {
+              toolResult = cached;
+            } else {
+              toolResult = await executeTool(
+                call.function.name,
+                call.function.arguments,
+                args.toolContext,
+              );
+              let parsedError = parseToolError(toolResult);
+              let retries = 0;
+              while (
+                parsedError?.retryable &&
+                retries < MAX_TRANSIENT_TOOL_RETRIES &&
+                !cancelled
+              ) {
+                retries += 1;
+                toolResult = await executeTool(
+                  call.function.name,
+                  call.function.arguments,
+                  args.toolContext,
+                );
+                parsedError = parseToolError(toolResult);
+              }
+              // Do not cache a transient failure after its local retry budget is
+              // exhausted; a later model step may retry with the same arguments.
+              if (!parsedError?.retryable) {
+                toolCache.set(cacheKey, toolResult);
+              }
+            }
+          }
+
+          if (cancelled) {
+            return;
           }
           args.onTrace?.({
             kind: 'tool',
