@@ -2,9 +2,9 @@
 
 ## 当前基线
 
-- 基线项目：用户上传的 `react-native-app (2).zip`
+- 基线项目：用户上传的 `react-native-app-phase1(1).zip`（包含阶段 1 修改）
 - 技术栈：React Native、TypeScript、SQLite、Jest
-- 当前进度：阶段 0 审查完成；阶段 1 检索能力增强已完成代码修改，等待完整环境验证
+- 当前进度：阶段 0 审查完成；阶段 1、阶段 2 已完成代码修改，完整环境验证待执行
 
 ## 已确认的现有能力
 
@@ -32,8 +32,24 @@
   - `npm test -- --runInBand`
   - `npm run lint`
 
-## 下一步
+## 当前待办
 
 - 在依赖可用环境执行完整 TypeScript、Jest、ESLint 检查。
-- 在目标 SQLite 运行时验证别名 JSON 的 LIKE 候选查询。
-- 验证通过后进入阶段 2：提示词组装与职责边界。
+- 在目标 SQLite 运行时验证阶段 1 的别名 JSON LIKE 候选查询。
+- 阶段 2 的组装器纯逻辑严格 TypeScript 检查与 smoke test 已通过；完整项目检查仍待执行。
+- 完成回归验证后进入阶段 3：Agent 决策与创作协作。
+
+## 阶段 2 已实施：提示词组装与职责边界
+
+- 新增 `src/ai/promptAssembler.ts`：统一 Agent 系统提示词组装，提供通用分段拼接能力。
+- 修改 `src/ai/conversationStore.ts`：Agent 会话系统提示词改由统一入口组装，顺序为核心协作规则、工作区规则与目录、能力提示词、阶段/预设/会话指令。
+- 系统提示词快照版本由 `2` 升至 `3`，使旧版本快照在下一次发送时重建；同一会话的新快照仍保持冻结。
+- 修改 `src/ai/contextBuilder.ts`：关联内容和模板的拼接复用统一的分段拼接函数；关联资料仍按原有轮次机制注入。
+- 新增 `__tests__/promptAssembler.test.ts`：覆盖组装顺序、空段省略、骨架模板职责边界和通用拼接。
+- 没有修改骨架模板内容、数据库结构、工具 schema、阶段工作流或关联数据结构。
+
+### 阶段 2 验证状态
+
+- 已进行静态代码检查与差异审查。
+- Jest、TypeScript 全项目检查和 ESLint 尚未运行：压缩包不包含 `node_modules`，当前执行环境未安装项目依赖。
+- 需在本地执行 `npm ci` 后运行 `npm test -- --runInBand`、`npm run typecheck`、`npm run lint`。

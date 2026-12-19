@@ -1,4 +1,5 @@
 import type { DB } from '@op-engineering/op-sqlite';
+import { assemblePromptParts } from './promptAssembler';
 import {
   resolveContentRefs,
   type ContentRef,
@@ -65,18 +66,11 @@ export function renderRelated(blocks: ResolvedBlock[]): string | null {
  * inject.
  */
 export function assembleSystem(input: SystemAssemblyInput): string | null {
-  const parts: string[] = [];
-  const body = input.prompt ? input.prompt.trim() : '';
-  if (body) {
-    parts.push(body);
-  }
-
   const relatedBlock = renderRelated(input.related ?? []);
-  if (relatedBlock) {
-    parts.push(relatedBlock);
-  }
-
-  return parts.length > 0 ? parts.join('\n\n') : null;
+  return assemblePromptParts([
+    { content: input.prompt },
+    { content: relatedBlock },
+  ]);
 }
 
 export type BuildSystemArgs = {

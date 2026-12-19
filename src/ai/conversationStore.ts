@@ -43,7 +43,8 @@ import {
   streamChat,
   type ChatMessage,
 } from '../lib/sse';
-import { buildSystem, renderRelated } from './contextBuilder';
+import { renderRelated } from './contextBuilder';
+import { assembleAgentSystem } from './promptAssembler';
 import { resolveProvider } from './provider';
 import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
@@ -186,7 +187,7 @@ function looksLikeToolMarkup(text: string): boolean {
 }
 
 /** Bump when system prompt/workspace rules change so old snapshots rebuild. */
-const PROMPT_VERSION = '2';
+const PROMPT_VERSION = '3';
 
 function buildSnapshotTag(
   bookId: string | null,
@@ -447,17 +448,6 @@ async function sendLocked(
   if (current.turn_count > 0 && cachedSnapshot && cachedSnapshot.startsWith(snapshotTag)) {
     system = cachedSnapshot.slice(snapshotTag.length).replace(/^\n/, '') || null;
   } else {
-    const legacyPrompt =
-      [capability.prompt, config.instruction]
-        .filter(part => part && part.trim())
-        .join('\n\n') || null;
-    const legacySystem = legacyPrompt
-      ? await buildSystem(db, {
-          bookId: current.book_id,
-          prompt: legacyPrompt,
-          refs: [],
-        })
-      : null;
     const bookRow = current.book_id
       ? await queryOne<{ title: string }>(db, 'SELECT title FROM books WHERE id = ?', [
           current.book_id,
@@ -470,14 +460,18 @@ async function sendLocked(
       toolsEnabled: supportsTools,
       allowedTools: allowedToolNames,
     });
-    // Output rules for card/question production live in the terminal tools'
-    // descriptions (emit_cards / ask_question); no separate injection needed.
-    system = [
-      legacySystem,
+    // Central assembly keeps workspace rules above task-specific instructions.
+    // Card schemas and terminal output contracts remain owned by tool definitions.
+    system = assembleAgentSystem({
       workspace,
-    ]
-      .filter((part): part is string => !!part && !!part.trim())
-      .join('\n\n');
+      capabilityPrompt: capability.prompt,
+      sessionInstruction: config.instruction,
+      instructionLabel: current.preset_id
+        ? '预设指令'
+        : current.stage_key
+          ? '阶段指令'
+          : '会话指令',
+    });
     await setSnapshot(db, current.id, `${snapshotTag}\n${system}`);
   }
   if (current.turn_count === 0) {
