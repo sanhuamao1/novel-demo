@@ -19,6 +19,7 @@ async function logBootStats(instance: DB): Promise<void> {
     'presets',
     'lore_categories',
     'lore_items',
+    'lore_relations',
     'ai_configs',
     'ai_sessions',
     'content_mentions',
@@ -62,6 +63,13 @@ async function syncPresetData(instance: DB): Promise<void> {
     await instance.transaction(async tx => {
       for (const table of [
         'content_mentions',
+        'chapter_characters',
+        'narrative_beats',
+        'event_volumes',
+        'event_chapters',
+        'event_participants',
+        'event_places',
+        'lore_relations',
         'ai_traces',
         'ai_messages',
         'ai_sessions',

@@ -55,11 +55,10 @@ export async function createBookWithPresets(
       const templateId = templateIdByKey.get(c.key) ?? null;
       await tx.execute(
         `INSERT INTO lore_categories
-           (id, book_id, name, icon, placement, view, enable_relation,
-            rel_forward, rel_both, rel_own, rel_desc, relations_text, graph_layout_json,
+           (id, book_id, name, icon, placement, view,
             card_template_id, key,
             sort, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', '{}', ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           categoryId,
           bookId,
@@ -67,10 +66,6 @@ export async function createBookWithPresets(
           DEFAULT_CATEGORY_ICONS[c.key] ?? 'file',
           c.placement,
           c.view,
-          c.relForward,
-          c.relBoth,
-          c.relOwn,
-          c.relDesc,
           templateId,
           c.key,
           i,

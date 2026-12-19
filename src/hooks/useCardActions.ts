@@ -1,39 +1,22 @@
 import { useCallback, useMemo } from 'react';
-import { useToast } from '../components/Toast';
 import { getDb } from '../db/db';
-import {
-  deleteItemCascade,
-  duplicateItem,
-  renameItemCascade,
-  type CascadeCounts,
-} from '../db/repos/items';
+import { deleteItemCascade, duplicateItem, renameItemCascade } from '../db/repos/items';
 import type { LoreItemRow } from '../db/types';
 
 type CardRef = Pick<LoreItemRow, 'id' | 'book_id' | 'title'>;
 
 /**
- * Rename / duplicate / delete a card with its cascades, reloading the list and
- * reporting cascade counts. Shared by the lore and outline card grids.
+ * Rename / duplicate / delete a card with its cascades, reloading the list.
+ * Shared by the lore and outline card grids.
  */
 export function useCardActions(reload: () => Promise<void> | void) {
-  const toast = useToast();
-
   const rename = useCallback(
-    async (item: CardRef, title: string): Promise<CascadeCounts> => {
+    async (item: CardRef, title: string): Promise<void> => {
       const db = await getDb();
-      const result = await renameItemCascade(db, {
-        id: item.id,
-        bookId: item.book_id,
-        oldTitle: item.title,
-        newTitle: title,
-      });
+      await renameItemCascade(db, { id: item.id, newTitle: title });
       await reload();
-      if (result.relationCount > 0) {
-        toast.success(`关系 ${result.relationCount} 处已同步新名称。`);
-      }
-      return result;
     },
-    [reload, toast],
+    [reload],
   );
 
   const duplicate = useCallback(

@@ -3,6 +3,22 @@ import type { ChatTool } from '../../lib/aiRequest';
 import { extractAttributes, readSections, sectionTitles } from '../../lib/cardAttributes';
 import { CONTEXT_MAX_CHARS } from '../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../db/sql';
+import {
+  cardMatchesKind,
+  getItemCard,
+  listRelationsByItem,
+} from '../../db/repos/relations';
+import { listEventPlaces, listEventsByPlace } from '../../db/repos/eventPlaces';
+import {
+  listEventParticipants,
+  listEventsByCharacter,
+} from '../../db/repos/eventParticipants';
+import { listEventChapters } from '../../db/repos/eventChapters';
+import { listEventVolumes } from '../../db/repos/eventVolumes';
+import {
+  listNarrativeBeats,
+  listNarrativeBeatsByEvent,
+} from '../../db/repos/narrativeBeats';
 
 /**
  * Tools the agent may call.
@@ -93,6 +109,17 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
     {
       type: 'object',
       properties: { id: { type: 'string', description: '章节 id' } },
+      required: ['id'],
+    },
+  ),
+  tool(
+    'read_relations',
+    '读取一张卡片的结构化关联：通用卡片关联，以及事件参与人物/地点/章节/篇纲、叙事线元素、人物或地点参与的事件。返回稳定 id、标题、分类与关系描述，按需调用，不要一次性读取整本书。',
+    {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '卡片 id（来自检索结果）' },
+      },
       required: ['id'],
     },
   ),
@@ -412,6 +439,99 @@ async function readChapter(ctx: ToolContext, args: Record<string, unknown>): Pro
   return { id, title: row.title, content: truncate(row.content) };
 }
 
+async function readRelations(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
+  const id = asString(args.id).trim();
+  if (!id) {
+    return { error: '缺少 id' };
+  }
+  if (!ctx.bookId) {
+    return { error: '未打开作品' };
+  }
+  const card = await getItemCard(ctx.db, id);
+  if (!card || card.book_id !== ctx.bookId) {
+    return { error: `未找到卡片 ${id}（或不属于本书）` };
+  }
+  const relations = (await listRelationsByItem(ctx.db, id)).map(row => ({
+    id: row.id,
+    source: { id: row.source_item_id, title: row.source_title, category: row.source_category_name },
+    target: { id: row.target_item_id, title: row.target_title, category: row.target_category_name },
+    direction: row.direction,
+    description: row.description,
+    note: row.note,
+    position: row.position,
+  }));
+  const result: Record<string, unknown> = {
+    card: { id: card.id, title: card.title, category: card.category_name },
+    relations,
+  };
+  if (cardMatchesKind(card, 'event')) {
+    const [participants, places, chapters, volumes, beats] = await Promise.all([
+      listEventParticipants(ctx.db, id),
+      listEventPlaces(ctx.db, id),
+      listEventChapters(ctx.db, id),
+      listEventVolumes(ctx.db, id),
+      listNarrativeBeatsByEvent(ctx.db, id),
+    ]);
+    result.participants = participants.map(row => ({
+      id: row.character_id,
+      title: row.character_title,
+      category: row.category_name,
+      role: row.role,
+    }));
+    result.places = places.map(row => ({
+      id: row.place_id,
+      title: row.place_title,
+      category: row.category_name,
+    }));
+    result.chapters = chapters.map(row => ({
+      id: row.chapter_id,
+      title: row.chapter_title,
+    }));
+    result.volumes = volumes.map(row => ({
+      id: row.volume_id,
+      title: row.volume_title,
+      category: row.category_name,
+    }));
+    result.narrativeBeats = beats.map(row => ({
+      id: row.id,
+      lineId: row.line_id,
+      lineTitle: row.line_title,
+      sort: row.sort,
+      changeType: row.change_type,
+      changeDescription: row.change_description,
+      impact: row.impact,
+    }));
+  }
+  if (cardMatchesKind(card, 'character')) {
+    result.events = (await listEventsByCharacter(ctx.db, id)).map(row => ({
+      id: row.event_id,
+      title: row.event_title,
+      category: row.category_name,
+      role: row.role,
+    }));
+  }
+  if (cardMatchesKind(card, 'place')) {
+    result.events = (await listEventsByPlace(ctx.db, id)).map(row => ({
+      id: row.event_id,
+      title: row.event_title,
+      category: row.category_name,
+    }));
+  }
+  if (cardMatchesKind(card, 'narrative_line')) {
+    result.beats = (await listNarrativeBeats(ctx.db, id)).map(row => ({
+      id: row.id,
+      eventId: row.event_id,
+      eventTitle: row.event_title,
+      category: row.event_category_name,
+      sort: row.sort,
+      changeType: row.change_type,
+      changeDescription: row.change_description,
+      impact: row.impact,
+    }));
+  }
+  return result;
+}
+
 const EXECUTORS: Record<
   string,
   (ctx: ToolContext, args: Record<string, unknown>) => Promise<unknown>
@@ -422,6 +542,7 @@ const EXECUTORS: Record<
   read_card: readCard,
   read_template: readTemplate,
   read_chapter: readChapter,
+  read_relations: readRelations,
 };
 
 /**

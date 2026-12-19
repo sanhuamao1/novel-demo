@@ -121,7 +121,6 @@ export function ItemEditScreen() {
         title: nextTitle,
         contentMd: body,
         aliases: aliasesRef.current,
-        previousTitle: savedRef.current.title,
       });
       savedRef.current = { title: nextTitle, content: body, aliases: aliasesJson };
     } catch (error) {

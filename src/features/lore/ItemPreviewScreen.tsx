@@ -14,10 +14,13 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton } from '../../components/BackButton';
 import { CardRail, type RailItem } from '../../components/CardRail';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EditIcon } from '../../components/EditorModeIcon';
 import { MarkdownView } from '../../components/MarkdownView';
 import { RefPopover } from '../../components/RefPopover';
-import { RelationReadonly } from '../../components/RelationReadonly';
+import { RelationEditor } from '../../components/RelationEditor';
+import { RelationList } from '../../components/RelationList';
+import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { getCategory } from '../../db/repos/categories';
 import {
@@ -26,10 +29,17 @@ import {
   listByCategory,
 } from '../../db/repos/items';
 import { listMentionsForSource } from '../../db/repos/mentions';
-import { getRelationsText } from '../../db/repos/relations';
-import type { CategoryRow, ContentMentionRow, LoreItemRow } from '../../db/types';
+import {
+  deleteRelation,
+  listRelationsByItem,
+} from '../../db/repos/relations';
+import type {
+  CategoryRow,
+  ContentMentionRow,
+  LoreItemRow,
+  LoreRelationWithPosition,
+} from '../../db/types';
 import { activeMentions, type MentionSelection } from '../../lib/mentions';
-import { relationsOfItem } from '../../lib/relations';
 import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
@@ -62,13 +72,19 @@ export function ItemPreviewScreen() {
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
+  const toast = useToast();
 
   const [activeId, setActiveId] = useState(route.params.itemId);
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [item, setItem] = useState<LoreItemRow | null>(null);
   const [content, setContent] = useState('');
   const [siblings, setSiblings] = useState<RailItem[]>([]);
-  const [relationText, setRelationText] = useState('');
+  const [relations, setRelations] = useState<LoreRelationWithPosition[]>([]);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRelation, setEditingRelation] =
+    useState<LoreRelationWithPosition | null>(null);
+  const [deletingRelation, setDeletingRelation] =
+    useState<LoreRelationWithPosition | null>(null);
   const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -86,7 +102,6 @@ export function ItemPreviewScreen() {
   const metaRef = useRef<{
     categoryId: string;
     siblings: RailItem[];
-    relationText: string;
   } | null>(null);
   const firstFocusRef = useRef(true);
 
@@ -102,6 +117,7 @@ export function ItemPreviewScreen() {
         setItem(null);
         setSiblings([]);
         setContent('');
+        setRelations([]);
         setMentionRows([]);
         return;
       }
@@ -111,46 +127,40 @@ export function ItemPreviewScreen() {
         setItem(null);
         setSiblings([]);
         setContent('');
+        setRelations([]);
         setMentionRows([]);
         return;
       }
       const sameCategory = !forceMeta && metaRef.current?.categoryId === cat.id;
       const needsSiblings = !sameCategory && cat.view === 'card';
-      const needsRelations = !sameCategory && cat.enable_relation === 1;
 
       setCategory(cat);
       setItem(target);
       setContent(target.content_md);
 
-      // Item content + mentions + category meta are independent reads; run them
-      // together and skip category meta when switching within the same category.
-      const [mentions, siblingRows, relation] = await Promise.all([
+      // Item content + mentions + relations + category meta are independent reads.
+      const [mentions, siblingRows, relationRows] = await Promise.all([
         listMentionsForSource(db, 'lore_item', target.id),
         needsSiblings ? listByCategory(db, cat.id) : Promise.resolve(null),
-        needsRelations ? getRelationsText(db, cat.id) : Promise.resolve(null),
+        listRelationsByItem(db, target.id),
       ]);
       setMentionRows(mentions);
+      setRelations(relationRows);
 
       let nextSiblings = sameCategory
         ? metaRef.current?.siblings ?? []
         : cat.view === 'card'
           ? []
           : [];
-      let nextRelationText = sameCategory ? metaRef.current?.relationText ?? '' : '';
       if (siblingRows) {
         nextSiblings = siblingRows.map(row => ({ id: row.id, title: row.title }));
       }
-      if (relation !== null) {
-        nextRelationText = relation;
-      }
       if (!sameCategory) {
         setSiblings(nextSiblings);
-        setRelationText(nextRelationText);
       }
       metaRef.current = {
         categoryId: cat.id,
         siblings: nextSiblings,
-        relationText: nextRelationText,
       };
     } finally {
       setLoading(false);
@@ -180,20 +190,39 @@ export function ItemPreviewScreen() {
     }, []),
   );
 
-  const relations = useMemo(
-    () => relationsOfItem(relationText, item?.id ?? ''),
-    [relationText, item?.id],
-  );
-
   const handleOpenRelation = useCallback(
     (otherId: string) => {
       if (!otherId) {
         return;
       }
-      navigation.push('ItemPreview', { itemId: otherId, categoryId: category?.id });
+      navigation.push('ItemPreview', { itemId: otherId });
     },
-    [category?.id, navigation],
+    [navigation],
   );
+
+  const reloadRelations = useCallback(() => {
+    loadCardRef.current(activeIdRef.current, true).catch(error => {
+      console.log('[Moxia] reload preview failed', error);
+    });
+  }, []);
+
+  const handleConfirmDeleteRelation = useCallback(async () => {
+    const target = deletingRelation;
+    if (!target) {
+      return;
+    }
+    try {
+      const db = await getDb();
+      await deleteRelation(db, target.id);
+      setDeletingRelation(null);
+      const next = await listRelationsByItem(db, activeIdRef.current);
+      setRelations(next);
+    } catch (error) {
+      console.log('[Moxia] delete relation failed', error);
+      toast.error('删除关联失败。');
+      setDeletingRelation(null);
+    }
+  }, [deletingRelation, toast]);
 
   const handleRefPress = useCallback(async (id: string) => {
     const db = await getDb();
@@ -276,6 +305,11 @@ export function ItemPreviewScreen() {
   );
 
   const isCardList = category?.view === 'card';
+  const deletingOtherTitle = deletingRelation
+    ? deletingRelation.position === 'source'
+      ? deletingRelation.target_title
+      : deletingRelation.source_title
+    : '';
 
   if (!firstLoadDone) {
     return (
@@ -355,7 +389,19 @@ export function ItemPreviewScreen() {
             </View>
           ) : (
             <>
-              <RelationReadonly relations={relations} onOpen={handleOpenRelation} />
+              <RelationList
+                relations={relations}
+                onOpenItem={handleOpenRelation}
+                onAdd={() => {
+                  setEditingRelation(null);
+                  setEditorOpen(true);
+                }}
+                onEdit={relation => {
+                  setEditingRelation(relation);
+                  setEditorOpen(true);
+                }}
+                onDelete={setDeletingRelation}
+              />
               <MarkdownView
                 value={content}
                 mentions={previewMentions}
@@ -375,6 +421,33 @@ export function ItemPreviewScreen() {
         onRefPress={handleRefPress}
         onOpenItem={handleOpenItem}
         onClose={() => setPopover(null)}
+      />
+
+      <RelationEditor
+        visible={editorOpen}
+        bookId={item.book_id}
+        currentItemId={item.id}
+        currentItemTitle={item.title}
+        relation={editingRelation}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditingRelation(null);
+        }}
+        onSaved={reloadRelations}
+      />
+
+      <ConfirmDialog
+        visible={deletingRelation !== null}
+        title={`删除与「${deletingOtherTitle}」的关联？`}
+        message="只删除这条关联记录，关联两端的卡片都会保留。"
+        confirmLabel="删除"
+        destructive
+        onConfirm={() => {
+          handleConfirmDeleteRelation().catch(error =>
+            console.log('[Moxia] confirm delete relation failed', error),
+          );
+        }}
+        onCancel={() => setDeletingRelation(null)}
       />
     </View>
   );

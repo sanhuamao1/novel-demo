@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
@@ -39,29 +38,6 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryEdit'>;
 type Route = RouteProp<LoreStackParamList, 'CategoryEdit'>;
 
-function CheckRow({
-  label,
-  checked,
-  disabled,
-  onToggle,
-}: {
-  label: string;
-  checked: boolean;
-  disabled?: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={disabled ? undefined : onToggle}
-      style={[styles.checkRow, disabled && styles.checkRowDisabled]}>
-      <View style={[styles.checkbox, checked && styles.checkboxOn]}>
-        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
-      </View>
-      <Text style={styles.checkLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
 export function CategoryEditScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -80,11 +56,6 @@ export function CategoryEditScreen() {
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
   const [view, setView] = useState<CategoryView>(mode);
-  const [enableRelation, setEnableRelation] = useState(false);
-  const [relForward, setRelForward] = useState(false);
-  const [relBoth, setRelBoth] = useState(false);
-  const [relOwn, setRelOwn] = useState(false);
-  const [relDesc, setRelDesc] = useState(false);
   const [cardTemplateId, setCardTemplateId] = useState<string | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
@@ -107,11 +78,6 @@ export function CategoryEditScreen() {
         setName(cat.name);
         setIcon(cat.icon);
         setView(cat.view);
-        setEnableRelation(cat.enable_relation === 1);
-        setRelForward(cat.rel_forward === 1);
-        setRelBoth(cat.rel_both === 1);
-        setRelOwn(cat.rel_own === 1);
-        setRelDesc(cat.rel_desc === 1);
         setCardTemplateId(cat.card_template_id);
       }
       const counts = await countCardsByCategory(db, bookId);
@@ -169,18 +135,10 @@ export function CategoryEditScreen() {
     try {
       const db = await getDb();
       if (category) {
-        // Relations only apply to card-list categories; document categories
-        // always persist as relation-off.
-        const relationsOn = !isDocument && enableRelation;
         await updateCategory(db, category.id, {
           name: trimmed,
           icon,
           ...(isPreset ? {} : { view }),
-          enable_relation: relationsOn ? 1 : 0,
-          rel_forward: relationsOn && relForward ? 1 : 0,
-          rel_both: relationsOn && relBoth ? 1 : 0,
-          rel_own: relationsOn && relOwn ? 1 : 0,
-          rel_desc: relationsOn && relDesc ? 1 : 0,
           card_template_id: cardTemplateId,
         });
       } else {
@@ -205,15 +163,9 @@ export function CategoryEditScreen() {
     saving,
     category,
     view,
-    isDocument,
     cardCount,
     icon,
     isPreset,
-    enableRelation,
-    relForward,
-    relBoth,
-    relOwn,
-    relDesc,
     cardTemplateId,
     navigation,
     toast,
@@ -292,45 +244,6 @@ export function CategoryEditScreen() {
           <Text style={styles.iconHint}>选择图标</Text>
         </Pressable>
 
-        {isDocument ? null : (
-          <>
-            <Text style={styles.label}>关系</Text>
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>开启关系</Text>
-              <Switch
-                value={enableRelation}
-                onValueChange={setEnableRelation}
-                trackColor={{ false: colors.surfaceAlt, true: colors.accent }}
-                thumbColor={colors.text}
-              />
-            </View>
-            <CheckRow
-              label="单向 A → B"
-              checked={relForward}
-              disabled={!enableRelation}
-              onToggle={() => setRelForward(v => !v)}
-            />
-            <CheckRow
-              label="双向 A — B"
-              checked={relBoth}
-              disabled={!enableRelation}
-              onToggle={() => setRelBoth(v => !v)}
-            />
-            <CheckRow
-              label="归属 A > B（父级包含子级）"
-              checked={relOwn}
-              disabled={!enableRelation}
-              onToggle={() => setRelOwn(v => !v)}
-            />
-            <CheckRow
-              label="关系描述"
-              checked={relDesc}
-              disabled={!enableRelation}
-              onToggle={() => setRelDesc(v => !v)}
-            />
-          </>
-        )}
-
         <Text style={styles.label}>卡片模板</Text>
         {isPreset ? (
           <View style={[styles.pickerRow, styles.pickerRowDisabled]}>
@@ -360,7 +273,7 @@ export function CategoryEditScreen() {
       <ConfirmDialog
         visible={deleting}
         title={`删除「${category?.name ?? ''}」？`}
-        message="该自定义分类下的卡片与关系文本将被一并删除，无法恢复。"
+        message="该自定义分类下的卡片及相关关联将被一并删除，无法恢复。"
         confirmLabel="删除"
         destructive
         onConfirm={handleDelete}

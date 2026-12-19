@@ -20,10 +20,6 @@ export type PresetCategory = {
   name: string;
   placement: PresetPlacement;
   view: PresetView;
-  relForward: 0 | 1;
-  relBoth: 0 | 1;
-  relOwn: 0 | 1;
-  relDesc: 0 | 1;
 };
 
 export type PresetTemplate = {
@@ -36,21 +32,21 @@ export type PresetTemplate = {
 
 /** Preset categories: 9 setting/outline categories + 6 叙事线 (narrative). */
 export const PRESET_CATEGORIES: PresetCategory[] = [
-  { key: CATEGORY.work, name: '作品', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.character, name: '人物', placement: 'lore', view: 'card', relForward: 1, relBoth: 1, relOwn: 0, relDesc: 1 },
-  { key: CATEGORY.place, name: '地点', placement: 'lore', view: 'card', relForward: 0, relBoth: 1, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.org, name: '组织', placement: 'lore', view: 'card', relForward: 1, relBoth: 0, relOwn: 1, relDesc: 1 },
-  { key: CATEGORY.item, name: '物品', placement: 'lore', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.world, name: '世界观', placement: 'lore', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.outline_overall, name: '总纲', placement: 'outline', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.outline_volume, name: '篇纲', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.event, name: '事件', placement: 'outline', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_goal, name: '目标线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_relation, name: '关系线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_growth, name: '成长线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_suspense, name: '悬疑线', placement: 'narrative', view: 'card', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_world, name: '世界线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
-  { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'document', relForward: 0, relBoth: 0, relOwn: 0, relDesc: 0 },
+  { key: CATEGORY.work, name: '作品', placement: 'lore', view: 'document' },
+  { key: CATEGORY.character, name: '人物', placement: 'lore', view: 'card' },
+  { key: CATEGORY.place, name: '地点', placement: 'lore', view: 'card' },
+  { key: CATEGORY.org, name: '组织', placement: 'lore', view: 'card' },
+  { key: CATEGORY.item, name: '物品', placement: 'lore', view: 'card' },
+  { key: CATEGORY.world, name: '世界观', placement: 'lore', view: 'document' },
+  { key: CATEGORY.outline_overall, name: '总纲', placement: 'outline', view: 'document' },
+  { key: CATEGORY.outline_volume, name: '篇纲', placement: 'outline', view: 'card' },
+  { key: CATEGORY.event, name: '事件', placement: 'outline', view: 'card' },
+  { key: CATEGORY.narrative_goal, name: '目标线', placement: 'narrative', view: 'document' },
+  { key: CATEGORY.narrative_relation, name: '关系线', placement: 'narrative', view: 'card' },
+  { key: CATEGORY.narrative_growth, name: '成长线', placement: 'narrative', view: 'card' },
+  { key: CATEGORY.narrative_suspense, name: '悬疑线', placement: 'narrative', view: 'card' },
+  { key: CATEGORY.narrative_world, name: '世界线', placement: 'narrative', view: 'document' },
+  { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'document' },
 ];
 
 /** 15 skeleton templates + 1 rule template, identified by `key`. */

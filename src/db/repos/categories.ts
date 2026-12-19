@@ -8,11 +8,6 @@ export type CategoryPatch = Partial<{
   name: string;
   icon: string;
   view: CategoryView;
-  enable_relation: number;
-  rel_forward: number;
-  rel_both: number;
-  rel_own: number;
-  rel_desc: number;
   card_template_id: string | null;
 }>;
 
@@ -164,11 +159,10 @@ export async function createCategory(
   await db.transaction(async tx => {
     await tx.execute(
       `INSERT INTO lore_categories
-         (id, book_id, name, icon, placement, view, enable_relation,
-          rel_forward, rel_both, rel_own, rel_desc, relations_text, graph_layout_json,
+         (id, book_id, name, icon, placement, view,
           card_template_id, key,
           sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'lore', ?, 0, 0, 0, 0, 0, '', '{}', ?, NULL, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'lore', ?, ?, NULL, ?, ?, ?)`,
       [
         id,
         input.bookId,
@@ -199,13 +193,6 @@ export async function createCategory(
     icon,
     placement: 'lore',
     view: input.view,
-    enable_relation: 0,
-    rel_forward: 0,
-    rel_both: 0,
-    rel_own: 0,
-    rel_desc: 0,
-    relations_text: '',
-    graph_layout_json: '{}',
     card_template_id: templateId,
     key: null,
     sort,

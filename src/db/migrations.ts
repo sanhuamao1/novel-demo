@@ -1,4 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
+import { makeId } from '../lib/id';
+import type { RelationDirection } from './types';
 
 /**
  * v1 full DDL (TECH §5.1). The statements are ordered so foreign keys always
@@ -529,7 +531,274 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       "UPDATE app_settings SET value = 'work' WHERE key = 'aiTabStage' AND value = 'setup'",
     );
   },
+  // v26: structured relations replace the category-level `relations_text`
+  // system, and dedicated event/narrative link tables are introduced. Legacy
+  // relations are migrated first; the old category columns are dropped last.
+  async (db: DB) => {
+    await db.transaction(async tx => {
+      await tx.execute(`
+        CREATE TABLE lore_relations (
+          id TEXT PRIMARY KEY,
+          source_item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          target_item_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          direction TEXT NOT NULL CHECK (direction IN ('directed', 'bidirectional', 'undirected')),
+          description TEXT NOT NULL DEFAULT '',
+          note TEXT,
+          sort REAL NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          CHECK (source_item_id <> target_item_id)
+        );
+        CREATE INDEX idx_relations_source ON lore_relations(source_item_id, sort);
+        CREATE INDEX idx_relations_target ON lore_relations(target_item_id, sort);
+
+        CREATE TABLE event_places (
+          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          place_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          PRIMARY KEY (event_id, place_id)
+        );
+        CREATE INDEX idx_event_places_place ON event_places(place_id);
+
+        CREATE TABLE event_participants (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          character_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          role TEXT NOT NULL DEFAULT '',
+          sort REAL NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE(event_id, character_id)
+        );
+        CREATE INDEX idx_event_participants_character ON event_participants(character_id);
+
+        CREATE TABLE event_chapters (
+          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+          PRIMARY KEY (event_id, chapter_id)
+        );
+        CREATE INDEX idx_event_chapters_chapter ON event_chapters(chapter_id);
+
+        CREATE TABLE event_volumes (
+          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          volume_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          PRIMARY KEY (event_id, volume_id)
+        );
+        CREATE INDEX idx_event_volumes_volume ON event_volumes(volume_id);
+
+        CREATE TABLE narrative_beats (
+          id TEXT PRIMARY KEY,
+          line_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          sort REAL NOT NULL DEFAULT 0,
+          change_type TEXT NOT NULL DEFAULT '',
+          change_description TEXT NOT NULL DEFAULT '',
+          impact TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX idx_narrative_beats_line ON narrative_beats(line_id, sort);
+        CREATE INDEX idx_narrative_beats_event ON narrative_beats(event_id);
+
+        CREATE TABLE chapter_characters (
+          chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+          character_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+          way TEXT NOT NULL CHECK (way IN ('actual', 'mentioned', 'flashback', 'other')),
+          PRIMARY KEY (chapter_id, character_id)
+        );
+        CREATE INDEX idx_chapter_characters_character ON chapter_characters(character_id);
+      `);
+
+      await migrateLegacyRelations(tx);
+
+      for (const column of [
+        'enable_relation',
+        'rel_forward',
+        'rel_both',
+        'rel_own',
+        'rel_desc',
+        'relations_text',
+        'graph_layout_json',
+      ]) {
+        await tx.execute(`ALTER TABLE lore_categories DROP COLUMN ${column}`);
+      }
+    });
+  },
 ];
+
+export type LegacyRelationLine = {
+  fromTitle: string;
+  fromId: string;
+  toTitle: string;
+  toId: string;
+  direction: RelationDirection;
+  description: string;
+};
+
+export type LegacyParseResult = {
+  relations: LegacyRelationLine[];
+  errors: { line: number; raw: string; reason: string }[];
+};
+
+const LEGACY_LINE_RE = /^\s*([^->=|\n]+?)\s*(->|>|-)\s*([^>|\n]+?)\s*(?:\|\s*(.*?))?\s*$/;
+const LEGACY_END_ID_RE = /^(.*)#([0-9a-z]{12})$/;
+
+function splitLegacyEnd(raw: string): { title: string; id: string } {
+  const text = raw.trim();
+  const match = LEGACY_END_ID_RE.exec(text);
+  return match ? { title: match[1].trim(), id: match[2] } : { title: text, id: '' };
+}
+
+/** Parse the legacy category-level relation text (migration only). */
+export function parseLegacyRelations(text: string): LegacyParseResult {
+  const relations: LegacyRelationLine[] = [];
+  const errors: LegacyParseResult['errors'] = [];
+  if (!text) {
+    return { relations, errors };
+  }
+  text.split('\n').forEach((raw, line) => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return;
+    }
+    const match = LEGACY_LINE_RE.exec(raw);
+    if (!match) {
+      errors.push({ line, raw, reason: '无法解析的关系行' });
+      return;
+    }
+    const from = splitLegacyEnd(match[1]);
+    const to = splitLegacyEnd(match[3]);
+    if (!from.title || !to.title) {
+      errors.push({ line, raw, reason: '关系参与方不能为空' });
+      return;
+    }
+    const kind = match[2];
+    const isOwn = kind === '>';
+    relations.push({
+      fromTitle: from.title,
+      fromId: from.id,
+      toTitle: to.title,
+      toId: to.id,
+      direction: kind === '->' ? 'directed' : kind === '>' ? 'directed' : 'bidirectional',
+      description: isOwn ? '归属' : (match[4] ?? '').trim(),
+    });
+  });
+  return { relations, errors };
+}
+
+type LegacyTx = Parameters<Parameters<DB['transaction']>[0]>[0];
+
+async function resolveLegacyItemId(
+  tx: LegacyTx,
+  bookId: string,
+  id: string,
+  title: string,
+): Promise<string | null> {
+  if (id) {
+    const row = (await tx.execute('SELECT id FROM lore_items WHERE id = ? AND book_id = ?', [
+      id,
+      bookId,
+    ])).rows?.[0] as { id?: string } | undefined;
+    return row?.id ?? null;
+  }
+  if (!title) {
+    return null;
+  }
+  const rows = ((await tx.execute('SELECT id FROM lore_items WHERE book_id = ? AND title = ?', [
+    bookId,
+    title,
+  ])).rows ?? []) as { id?: string }[];
+  return rows.length === 1 && rows[0]?.id ? rows[0].id : null;
+}
+
+async function legacyDuplicateExists(
+  tx: LegacyTx,
+  sourceId: string,
+  targetId: string,
+  direction: RelationDirection,
+  description: string,
+): Promise<boolean> {
+  const sql =
+    direction === 'directed'
+      ? `SELECT id FROM lore_relations
+          WHERE source_item_id = ? AND target_item_id = ?
+            AND direction = 'directed' AND description = ? LIMIT 1`
+      : `SELECT id FROM lore_relations
+          WHERE direction = ? AND description = ?
+            AND ((source_item_id = ? AND target_item_id = ?)
+              OR (source_item_id = ? AND target_item_id = ?)) LIMIT 1`;
+  const params =
+    direction === 'directed'
+      ? [sourceId, targetId, description]
+      : [direction, description, sourceId, targetId, targetId, sourceId];
+  const res = await tx.execute(sql, params);
+  return (res.rows?.length ?? 0) > 0;
+}
+
+async function migrateLegacyRelations(tx: LegacyTx): Promise<void> {
+  const categories = ((await tx.execute(
+    "SELECT id, book_id, relations_text FROM lore_categories WHERE relations_text != ''",
+  )).rows ?? []) as { id: string; book_id: string | null; relations_text: string }[];
+  const ts = Date.now();
+  let sort = 0;
+
+  for (const category of categories) {
+    if (!category.book_id) {
+      continue;
+    }
+    const parsed = parseLegacyRelations(category.relations_text);
+    for (const error of parsed.errors) {
+      console.warn(
+        `[Moxia] relation migration skipped unparseable line (category ${category.id}, line ${error.line}): ${error.raw}`,
+      );
+    }
+    for (const relation of parsed.relations) {
+      const sourceId = await resolveLegacyItemId(
+        tx,
+        category.book_id,
+        relation.fromId,
+        relation.fromTitle,
+      );
+      const targetId = await resolveLegacyItemId(
+        tx,
+        category.book_id,
+        relation.toId,
+        relation.toTitle,
+      );
+      if (!sourceId || !targetId || sourceId === targetId) {
+        console.warn(
+          `[Moxia] relation migration skipped unresolved endpoint (category ${category.id}): ${relation.fromTitle} -> ${relation.toTitle}`,
+        );
+        continue;
+      }
+      if (
+        await legacyDuplicateExists(
+          tx,
+          sourceId,
+          targetId,
+          relation.direction,
+          relation.description,
+        )
+      ) {
+        continue;
+      }
+      await tx.execute(
+        `INSERT INTO lore_relations
+           (id, source_item_id, target_item_id, direction, description, note, sort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        [
+          makeId(),
+          sourceId,
+          targetId,
+          relation.direction,
+          relation.description,
+          sort++,
+          ts,
+          ts,
+        ],
+      );
+    }
+  }
+}
 
 /** Remove the legacy thinking/reasoning_effort body fields from surviving rows. */
 async function stripThinkingFields(db: DB): Promise<void> {

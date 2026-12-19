@@ -44,19 +44,93 @@ export type CategoryRow = {
   icon: string;
   placement: Placement;
   view: CategoryView;
-  enable_relation: number;
-  rel_forward: number;
-  rel_both: number;
-  rel_own: number;
-  rel_desc: number;
-  relations_text: string;
-  graph_layout_json: string;
   card_template_id: string | null;
   /** Stable preset key (`'outline_volume'` etc.); null for custom categories. */
   key: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
+};
+
+export type RelationDirection = 'directed' | 'bidirectional' | 'undirected';
+export type RelationPosition = 'source' | 'target';
+
+export type LoreRelationRow = {
+  id: string;
+  source_item_id: string;
+  target_item_id: string;
+  direction: RelationDirection;
+  description: string;
+  note: string | null;
+  sort: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type LoreRelationWithPosition = LoreRelationRow & {
+  position: RelationPosition;
+  source_title: string;
+  target_title: string;
+  source_category_id: string;
+  target_category_id: string;
+  source_category_name: string;
+  target_category_name: string;
+};
+
+export type EventPlaceLink = {
+  event_id: string;
+  place_id: string;
+  place_title: string;
+  category_id: string;
+  category_name: string;
+};
+
+export type EventParticipantRow = {
+  id: string;
+  event_id: string;
+  character_id: string;
+  role: string;
+  sort: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type EventParticipantView = EventParticipantRow & {
+  character_title: string;
+  category_id: string;
+  category_name: string;
+};
+
+export type EventChapterLink = {
+  event_id: string;
+  chapter_id: string;
+  chapter_title: string;
+};
+
+export type EventVolumeLink = {
+  event_id: string;
+  volume_id: string;
+  volume_title: string;
+  category_id: string;
+  category_name: string;
+};
+
+export type NarrativeBeatRow = {
+  id: string;
+  line_id: string;
+  event_id: string;
+  sort: number;
+  change_type: string;
+  change_description: string;
+  impact: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type NarrativeBeatView = NarrativeBeatRow & {
+  event_title: string;
+  event_category_id: string;
+  event_category_name: string;
 };
 
 export type LoreItemRow = {

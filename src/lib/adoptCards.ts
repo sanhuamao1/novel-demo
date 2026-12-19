@@ -178,7 +178,6 @@ export async function adoptCards(
           id: item.id,
           title,
           contentMd,
-          previousTitle: existingById.title,
         });
         result.overwritten += 1;
         result.items.push({ id: item.id, categoryId: category.id, title });
@@ -201,7 +200,6 @@ export async function adoptCards(
             id: existing.id,
             title,
             contentMd,
-            previousTitle: existing.title,
           });
           result.overwritten += 1;
           result.items.push({ id: existing.id, categoryId: category.id, title });
@@ -251,7 +249,6 @@ export async function adoptCards(
           id: duplicate.id,
           title,
           contentMd,
-          previousTitle: duplicate.title,
         });
         result.overwritten += 1;
         result.items.push({ id: duplicate.id, categoryId: category.id, title });

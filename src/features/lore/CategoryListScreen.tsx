@@ -1,7 +1,6 @@
 import {
   useCallback,
   useDeferredValue,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -32,13 +31,9 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { useToast } from '../../components/Toast';
 import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
-import { CardsIcon, RelationIcon } from '../../components/ViewModeIcon';
 import { PinIcon } from '../../components/PinIcon';
-import { RefPopover } from '../../components/RefPopover';
-import { RelationGraph, type GraphNode } from '../../components/RelationGraph';
 import { GridCard } from '../../components/GridCard';
 import { getDb } from '../../db/db';
 import {
@@ -61,24 +56,10 @@ import {
   setPinned,
 } from '../../db/repos/items';
 import { getBook } from '../../db/repos/books';
-import {
-  setGraphLayout as saveGraphLayout,
-  setRelationsText,
-} from '../../db/repos/relations';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { CATEGORY } from '../../lib/keys';
-import { parseGraphLayout, type Pt } from '../../lib/graphLayout';
 import { previewText } from '../../lib/plaintext';
 import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
-import type { RelDir, Relation, RelationConfig } from '../../lib/relations';
-import {
-  addRelationText,
-  normalizeRelationText,
-  parseRelations,
-  removeRelationText,
-  serializeRelations,
-  setRelationDescText,
-} from '../../lib/relations';
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';
@@ -88,7 +69,6 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryList'>;
 type Route = RouteProp<LoreStackParamList, 'CategoryList'>;
 
-type ViewMode = 'cards' | 'relations';
 type Anchor = { x: number; y: number; w: number; h: number };
 
 /** Synthetic tab that aggregates every single-document lore category. */
@@ -106,13 +86,6 @@ const DOCS_TAB: CategoryRow = {
   icon: 'file',
   placement: 'lore',
   view: 'document',
-  enable_relation: 0,
-  rel_forward: 0,
-  rel_both: 0,
-  rel_own: 0,
-  rel_desc: 0,
-  relations_text: '',
-  graph_layout_json: '{}',
   card_template_id: null,
   key: null,
   sort: -1,
@@ -126,7 +99,6 @@ export function CategoryListScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
-  const toast = useToast();
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
@@ -136,12 +108,10 @@ export function CategoryListScreen() {
   );
   const activeCategoryIdRef = useRef(activeCategoryId);
   activeCategoryIdRef.current = activeCategoryId;
-  const [category, setCategory] = useState<CategoryRow | null>(null);
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorTarget, setGeneratorTarget] = useState<{
     prefill: string;
   } | null>(null);
-  const [view, setView] = useState<ViewMode>('cards');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [moreAnchor, setMoreAnchor] = useState<TabAnchor | null>(null);
@@ -155,95 +125,6 @@ export function CategoryListScreen() {
   const [docMenu, setDocMenu] = useState<LoreDocumentEntry | null>(null);
   const [docRenaming, setDocRenaming] = useState<LoreDocumentEntry | null>(null);
   const [docDeleting, setDocDeleting] = useState<LoreDocumentEntry | null>(null);
-
-  const [relationText, setRelationText] = useState('');
-  const [graphLayout, setGraphLayout] = useState<Record<string, Pt>>({});
-  const [relayoutNonce, setRelayoutNonce] = useState(0);
-  const [graphLocked, setGraphLocked] = useState(true);
-  const [nodePopover, setNodePopover] = useState<{
-    id: string;
-    name: string;
-    content: string;
-  } | null>(null);
-
-  const relationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const layoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRelationRef = useRef<{ categoryId: string; text: string } | null>(null);
-  const pendingLayoutRef = useRef<{
-    categoryId: string;
-    layout: Record<string, Pt>;
-  } | null>(null);
-
-  const flushRelations = useCallback(async () => {
-    if (relationTimerRef.current) {
-      clearTimeout(relationTimerRef.current);
-      relationTimerRef.current = null;
-    }
-    const pending = pendingRelationRef.current;
-    pendingRelationRef.current = null;
-    if (!pending) {
-      return;
-    }
-    try {
-      const db = await getDb();
-      await setRelationsText(db, pending.categoryId, pending.text);
-    } catch (error) {
-      console.log('[Moxia] save relations failed', error);
-    }
-  }, []);
-
-  const flushLayout = useCallback(async () => {
-    if (layoutTimerRef.current) {
-      clearTimeout(layoutTimerRef.current);
-      layoutTimerRef.current = null;
-    }
-    const pending = pendingLayoutRef.current;
-    pendingLayoutRef.current = null;
-    if (!pending) {
-      return;
-    }
-    try {
-      const db = await getDb();
-      await saveGraphLayout(db, pending.categoryId, pending.layout);
-    } catch (error) {
-      console.log('[Moxia] save graph layout failed', error);
-    }
-  }, []);
-
-  const scheduleRelationSave = useCallback(
-    (categoryId: string, text: string) => {
-      pendingRelationRef.current = { categoryId, text };
-      if (relationTimerRef.current) {
-        clearTimeout(relationTimerRef.current);
-      }
-      relationTimerRef.current = setTimeout(() => {
-        relationTimerRef.current = null;
-        flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
-      }, 500);
-    },
-    [flushRelations],
-  );
-
-  const scheduleLayoutSave = useCallback(
-    (categoryId: string, layout: Record<string, Pt>) => {
-      pendingLayoutRef.current = { categoryId, layout };
-      if (layoutTimerRef.current) {
-        clearTimeout(layoutTimerRef.current);
-      }
-      layoutTimerRef.current = setTimeout(() => {
-        layoutTimerRef.current = null;
-        flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
-      }, 300);
-    },
-    [flushLayout],
-  );
-
-  useEffect(() => {
-    return () => {
-      flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
-      flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
-    };
-  }, [flushRelations, flushLayout]);
 
   // Card-type categories only; document categories are aggregated under 文档.
   const cardCats = useMemo(
@@ -311,28 +192,18 @@ export function CategoryListScreen() {
         // Lore documents (作品 / 世界观) are user-created on demand; categories
         // without a backing card simply don't show until the user adds them.
         setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
-        setCategory(null);
         setItems([]);
-        setRelationText('');
-        setGraphLayout({});
         setGeneratorTarget(null);
-        setView('cards');
         return;
       }
 
       setDocEntries([]);
       const cat = cats.find(c => c.id === resolvedId) ?? null;
-      setCategory(cat);
-      setRelationText(cat?.relations_text ?? '');
-      setGraphLayout(parseGraphLayout(cat?.graph_layout_json));
       setGeneratorTarget(cat ? { prefill: buildCategoryGeneratePrefill(cat) } : null);
       if (cat && resolvedId) {
         setItems(await listByCategory(db, resolvedId));
       } else {
         setItems([]);
-      }
-      if (cat && cat.enable_relation !== 1) {
-        setView('cards');
       }
     },
     [bookId],
@@ -341,11 +212,7 @@ export function CategoryListScreen() {
   useFocusEffect(
     useCallback(() => {
       load().catch(error => console.log('[Moxia] load category failed', error));
-      return () => {
-        flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
-        flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
-      };
-    }, [load, flushRelations, flushLayout]),
+    }, [load]),
   );
 
   const switchCategory = useCallback(
@@ -353,16 +220,12 @@ export function CategoryListScreen() {
       if (id === activeCategoryIdRef.current) {
         return;
       }
-      flushRelations().catch(error => console.log('[Moxia] flush relations failed', error));
-      flushLayout().catch(error => console.log('[Moxia] flush layout failed', error));
       setActiveCategoryId(id);
-      setView('cards');
-      setNodePopover(null);
       setQuery('');
       setSearchOpen(false);
       load(id).catch(error => console.log('[Moxia] load category failed', error));
     },
-    [load, flushLayout, flushRelations],
+    [load],
   );
 
   // Precompute previews + lowercase search text once per loaded item list.
@@ -385,43 +248,6 @@ export function CategoryListScreen() {
     }
     return items.filter(item => (itemMetaById.get(item.id)?.search ?? '').includes(term));
   }, [items, deferredQuery, itemMetaById]);
-
-  const relationConfig = useMemo<RelationConfig>(
-    () => ({
-      forward: category?.rel_forward === 1,
-      both: category?.rel_both === 1,
-      own: category?.rel_own === 1,
-      desc: category?.rel_desc === 1,
-    }),
-    [category],
-  );
-
-  const graphNodes = useMemo<GraphNode[]>(
-    () => items.map(item => ({ id: item.id, label: item.title })),
-    [items],
-  );
-  const itemNameById = useMemo(
-    () => new Map(items.map(item => [item.id, item.title])),
-    [items],
-  );
-  const parsedRelations = useMemo(() => parseRelations(relationText), [relationText]);
-  const hasOwnRelation = useMemo(
-    () => parsedRelations.relations.some(relation => relation.dir === 'own'),
-    [parsedRelations],
-  );
-  const graphLayoutKind = hasOwnRelation
-    ? 'containment'
-    : category?.rel_forward === 1 && category?.rel_both === 0
-      ? 'bfs'
-      : 'ring';
-  const itemIdSet = useMemo(() => new Set(items.map(item => item.id)), [items]);
-  const invalidCount = useMemo(
-    () =>
-      parsedRelations.relations.filter(
-        relation => !itemIdSet.has(relation.fromId) || !itemIdSet.has(relation.toId),
-      ).length,
-    [parsedRelations, itemIdSet],
-  );
 
   const handleAdd = useCallback(async () => {
     if (!bookId || !activeCategoryId) {
@@ -507,12 +333,7 @@ export function CategoryListScreen() {
       }
       const db = await getDb();
       if (target.itemId) {
-        await renameItemCascade(db, {
-          id: target.itemId,
-          bookId: bookId ?? '',
-          oldTitle: target.title,
-          newTitle: title,
-        });
+        await renameItemCascade(db, { id: target.itemId, newTitle: title });
       }
       // Custom document categories also track their card title as the name.
       if (target.key === null) {
@@ -521,7 +342,7 @@ export function CategoryListScreen() {
       setDocRenaming(null);
       await load();
     },
-    [docRenaming, bookId, load],
+    [docRenaming, load],
   );
 
   const handleDocDelete = useCallback(async () => {
@@ -534,122 +355,6 @@ export function CategoryListScreen() {
     setDocDeleting(null);
     await load();
   }, [docDeleting, load]);
-
-  const handleRelationChange = useCallback(
-    (text: string) => {
-      setRelationText(text);
-      scheduleRelationSave(activeCategoryId, text);
-    },
-    [activeCategoryId, scheduleRelationSave],
-  );
-
-  const handleGraphLayoutChange = useCallback(
-    (layout: Record<string, Pt>) => {
-      setGraphLayout(layout);
-      scheduleLayoutSave(activeCategoryId, layout);
-    },
-    [activeCategoryId, scheduleLayoutSave],
-  );
-
-  const handleRelayout = useCallback(() => {
-    if (layoutTimerRef.current) {
-      clearTimeout(layoutTimerRef.current);
-      layoutTimerRef.current = null;
-    }
-    pendingLayoutRef.current = null;
-    setGraphLayout({});
-    setRelayoutNonce(current => current + 1);
-    getDb()
-      .then(db => saveGraphLayout(db, activeCategoryId, {}))
-      .catch(error => console.log('[Moxia] reset graph layout failed', error));
-  }, [activeCategoryId]);
-
-  const handleCleanInvalid = useCallback(() => {
-    const parsed = parseRelations(relationText);
-    const cleaned = parsed.lines.filter(
-      line =>
-        line.kind !== 'relation' ||
-        (itemIdSet.has(line.relation.fromId) && itemIdSet.has(line.relation.toId)),
-    );
-    handleRelationChange(normalizeRelationText(serializeRelations(cleaned)));
-  }, [relationText, itemIdSet, handleRelationChange]);
-
-  const handleCreateRelation = useCallback(
-    (fromId: string, toId: string, dir: RelDir) => {
-      const fromTitle = itemNameById.get(fromId);
-      const toTitle = itemNameById.get(toId);
-      if (!fromTitle || !toTitle) {
-        return;
-      }
-      const result = addRelationText(
-        relationText,
-        { id: fromId, title: fromTitle },
-        { id: toId, title: toTitle },
-        dir,
-      );
-      if (!result.ok) {
-        if (result.reason) {
-          toast.info(result.reason);
-        }
-        return;
-      }
-      handleRelationChange(result.text);
-    },
-    [relationText, itemNameById, handleRelationChange, toast],
-  );
-
-  const handleDeleteRelation = useCallback(
-    (relation: Relation) => {
-      handleRelationChange(
-        removeRelationText(
-          relationText,
-          { id: relation.fromId, title: relation.from },
-          { id: relation.toId, title: relation.to },
-          relation.dir,
-        ),
-      );
-    },
-    [relationText, handleRelationChange],
-  );
-
-  const handleUpdateDesc = useCallback(
-    (relation: Relation, desc: string) => {
-      handleRelationChange(
-        setRelationDescText(
-          relationText,
-          { id: relation.fromId, title: relation.from },
-          { id: relation.toId, title: relation.to },
-          relation.dir,
-          desc,
-        ),
-      );
-    },
-    [relationText, handleRelationChange],
-  );
-
-  const handleNodePress = useCallback(
-    (id: string) => {
-      const item = items.find(candidate => candidate.id === id);
-      if (!item) {
-        return;
-      }
-      setNodePopover({ id: item.id, name: item.title, content: item.content_md });
-    },
-    [items],
-  );
-
-  const handleOpenNodeItem = useCallback(() => {
-    const current = nodePopover;
-    setNodePopover(null);
-    if (!current) {
-      return;
-    }
-    Promise.all([flushRelations(), flushLayout()])
-      .catch(error => console.log('[Moxia] flush before open node failed', error))
-      .finally(() => {
-        navigation.push('ItemPreview', { itemId: current.id, categoryId: activeCategoryId });
-      });
-  }, [nodePopover, navigation, activeCategoryId, flushRelations, flushLayout]);
 
   const openAddPopover = useCallback(() => {
     addRef.current?.measureInWindow((x, y, w, h) => setAddAnchor({ x, y, w, h }));
@@ -792,7 +497,6 @@ export function CategoryListScreen() {
     [docMetaByCategoryId, openDocument],
   );
 
-  const showRelationToggle = (category?.enable_relation ?? 0) === 1;
   const searchActive = !isDocsTab && searchOpen;
 
   const moreItems: PopoverItem[] = useMemo(
@@ -851,18 +555,7 @@ export function CategoryListScreen() {
             />
             <View style={styles.actionRow}>
               <View style={styles.actionsLeft}>
-                {showRelationToggle ? (
-                  <Pressable
-                    onPress={() => setView(current => (current === 'cards' ? 'relations' : 'cards'))}
-                    hitSlop={10}>
-                    {view === 'cards' ? (
-                      <RelationIcon color={colors.textMuted} size={22} />
-                    ) : (
-                      <CardsIcon color={colors.accent} size={22} />
-                    )}
-                  </Pressable>
-                ) : null}
-                {!isDocsTab && view === 'cards' ? (
+                {!isDocsTab ? (
                   <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
                     <SearchIcon color={colors.textMuted} />
                   </Pressable>
@@ -914,57 +607,26 @@ export function CategoryListScreen() {
           />
         )
       ) : (
-        <>
-          {view === 'relations' ? (
-            <View style={styles.relationArea}>
-              <RelationGraph
-                nodes={graphNodes}
-                relations={parsedRelations.relations}
-                config={relationConfig}
-                persisted={graphLayout}
-                layoutKind={graphLayoutKind}
-                resetNonce={relayoutNonce}
-                invalidCount={invalidCount}
-                onOpenItem={handleNodePress}
-                onCreateRelation={handleCreateRelation}
-                onDeleteRelation={handleDeleteRelation}
-                onUpdateDesc={handleUpdateDesc}
-                onLayoutChange={handleGraphLayoutChange}
-                onRelayout={handleRelayout}
-                onCleanInvalid={handleCleanInvalid}
-                locked={graphLocked}
-                onToggleLock={() => setGraphLocked(current => !current)}
-              />
-            </View>
-          ) : visible.length === 0 ? (
-            <EmptyState
-              title={items.length === 0 ? '还没有卡片' : '没有匹配的卡片'}
-              body={items.length === 0 ? '点击右上角 ＋ 新建一张卡片。' : '换个关键词试试。'}
-            />
-          ) : (
-            <FlatList
-              data={visible}
-              keyExtractor={itemKeyExtractor}
-              renderItem={renderItem}
-              numColumns={2}
-              columnWrapperStyle={styles.row}
-              contentContainerStyle={[
-                styles.listContent,
-                { paddingBottom: insets.bottom + spacing.xl },
-              ]}
-              showsVerticalScrollIndicator={false}
-            />
-          )}
-        </>
+        visible.length === 0 ? (
+          <EmptyState
+            title={items.length === 0 ? '还没有卡片' : '没有匹配的卡片'}
+            body={items.length === 0 ? '点击右上角 ＋ 新建一张卡片。' : '换个关键词试试。'}
+          />
+        ) : (
+          <FlatList
+            data={visible}
+            keyExtractor={itemKeyExtractor}
+            renderItem={renderItem}
+            numColumns={2}
+            columnWrapperStyle={styles.row}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: insets.bottom + spacing.xl },
+            ]}
+            showsVerticalScrollIndicator={false}
+          />
+        )
       )}
-
-      <RefPopover
-        visible={nodePopover !== null}
-        name={nodePopover?.name ?? ''}
-        content={nodePopover?.content ?? ''}
-        onOpenItem={handleOpenNodeItem}
-        onClose={() => setNodePopover(null)}
-      />
 
       <Popover
         visible={addAnchor !== null}
@@ -1047,9 +709,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  relationArea: {
-    flex: 1,
   },
   header: {
     paddingHorizontal: spacing.lg,
