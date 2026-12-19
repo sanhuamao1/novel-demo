@@ -40,7 +40,7 @@ import type {
   LoreRelationWithPosition,
 } from '../../db/types';
 import { activeMentions, type MentionSelection } from '../../lib/mentions';
-import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
+import { buildCategoryGeneratePrefill } from '../../ai';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';

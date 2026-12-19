@@ -59,7 +59,7 @@ import { getBook } from '../../db/repos/books';
 import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { CATEGORY } from '../../lib/keys';
 import { previewText } from '../../lib/plaintext';
-import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
+import { buildCategoryGeneratePrefill } from '../../ai';
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';

@@ -37,9 +37,9 @@ import {
   serializeExtra,
   type ExtraJson,
   type ProviderKey,
-} from '../../lib/aiProviders';
-import { modelMaxOutputTokens } from '../../lib/modelLimits';
-import { listModels, testConnection } from '../../lib/sse';
+} from '../../ai';
+import { modelMaxOutputTokens } from '../../ai';
+import { listModels, testConnection } from '../../ai';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import { SettingIcon } from './SettingsIcons';

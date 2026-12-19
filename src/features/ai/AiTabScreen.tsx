@@ -58,19 +58,19 @@ import type {
   PresetRow,
 } from '../../db/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
-import { chooseModel } from '../../lib/sceneModel';
-import { providerOf } from '../../lib/aiProviders';
-import { hydrateThinking, setThinking as setThinkingGlobal, useAiThinking } from '../../ai/thinkingStore';
-import { modelContextWindow } from '../../lib/modelLimits';
-import { estimateRequestTokens } from '../../lib/tokenEstimate';
-import { getCapability } from '../../lib/capabilities';
+import { chooseModel } from '../../ai';
+import { providerOf } from '../../ai';
+import { hydrateThinking, setThinking as setThinkingGlobal, useAiThinking } from '../../ai';
+import { modelContextWindow } from '../../ai';
+import { estimateRequestTokens } from '../../ai';
+import { getCapability } from '../../ai';
 import {
   listContentRefCandidates,
   mergeContentRefs,
   refKey,
   type ContentRef,
 } from '../../lib/contentRefs';
-import { parseTurnContext } from '../../lib/turnContext';
+import { parseTurnContext } from '../../ai';
 import type { ParsedCard } from '../../lib/cards';
 import {
   adoptCardFromDraft,
@@ -80,10 +80,10 @@ import {
   stageDepsChanged,
   STAGES,
   type StageProgress,
-} from '../../lib/stages';
+} from '../creation/stageService';
 import { useIdeaSeeds } from '../../hooks/useIdeaSeeds';
 import { refToneColor, type RefTone } from '../../lib/refTone';
-import { parseSessionConfig } from '../../lib/sessionConfig';
+import { parseSessionConfig } from '../../ai';
 import { formatAnswer, type ReplyQuestion } from '../../lib/question';
 import { readMessageMeta } from '../../lib/messageMeta';
 import type { RootStackParamList, TabParamList } from '../../nav/types';
@@ -96,7 +96,7 @@ import {
   setActiveSession,
   subscribe,
   type LiveStreamState,
-} from '../../ai/conversationStore';
+} from '../../ai';
 import { SessionSwitcherSheet } from './SessionSwitcherSheet';
 import { ViewPicker } from './ViewPicker';
 

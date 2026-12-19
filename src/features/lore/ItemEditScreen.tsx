@@ -32,7 +32,7 @@ import { listMentionsForSource } from '../../db/repos/mentions';
 import type { CategoryRow, ContentMentionRow, LoreItemRow } from '../../db/types';
 import { normalizeAliases, parseAliases } from '../../lib/aliases';
 import { activeTargetCount } from '../../lib/mentions';
-import { buildCategoryGeneratePrefill } from '../../lib/categoryPrompt';
+import { buildCategoryGeneratePrefill } from '../../ai';
 import { useAutosave } from '../../hooks/useAutosave';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import type { ItemEditParams, TabParamList } from '../../nav/types';

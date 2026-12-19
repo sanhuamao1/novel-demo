@@ -3,8 +3,8 @@ import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { ActionSheet, type ActionSheetItem } from './ActionSheet';
 import type { AiConfigRow } from '../db/types';
-import { modelsOf, providerNameOf } from '../lib/aiProviders';
-import type { SceneModelJson } from '../lib/sceneModel';
+import { modelsOf, providerNameOf } from '../ai';
+import type { SceneModelJson } from '../ai';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
 type Props = {

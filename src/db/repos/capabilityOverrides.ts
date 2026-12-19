@@ -1,6 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import { parseSceneModel, serializeSceneModel, isEmptySceneModel } from '../../lib/sceneModel';
-import type { CapabilityOverride } from '../../lib/capabilities';
+import { parseSceneModel, serializeSceneModel, isEmptySceneModel } from '../../ai/core/providers/sceneModel';
+import type { CapabilityOverride } from '../../ai/prompts/capabilities';
 import { deleteSetting, getSetting, setSetting } from './settings';
 
 const SETTING_CAPABILITY_OVERRIDES = 'capabilityOverrides';

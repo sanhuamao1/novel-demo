@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { generateIdeaSeeds } from '../ai/ideaSeedsRuntime';
+import { generateIdeaSeeds } from '../ai';
 
 export type IdeaSeedModel = { configId: string; model: string } | null;
 

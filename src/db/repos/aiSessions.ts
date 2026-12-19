@@ -4,7 +4,7 @@ import {
   parseSessionConfig,
   serializeSessionConfig,
   type SessionConfig,
-} from '../../lib/sessionConfig';
+} from '../../ai/agent/session/sessionConfig';
 import { now, queryAll, queryOne, run } from '../sql';
 import type { AiSessionRow } from '../types';
 

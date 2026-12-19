@@ -26,7 +26,7 @@ import { listCategories } from '../../db/repos/categories';
 import { getItem } from '../../db/repos/items';
 import { resolveCardCategory, resolveCardIcon } from '../../lib/adoptCards';
 import { buildDiff } from '../../lib/diff';
-import { adoptCardFromDraft, markCardAdopted, readAdoptedEntries } from '../../lib/stages';
+import { adoptCardFromDraft, markCardAdopted, readAdoptedEntries } from '../creation/stageService';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import { readMessageMeta } from '../../lib/messageMeta';
 import type { ParsedCard } from '../../lib/cards';

@@ -10,7 +10,7 @@ import { SCHEMA_VERSION } from '../../db/migrations';
 import { PRESET_VERSION } from '../../db/presets';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
-import appPackage from '../../../package.json';
+import appPackage from '../../../package';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'About'>;
 

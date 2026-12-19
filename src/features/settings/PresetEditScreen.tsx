@@ -30,7 +30,7 @@ import {
   serializeContentRefs,
   type ContentRef,
 } from '../../lib/contentRefs';
-import { isEmptySceneModel, parseSceneModel, serializeSceneModel, type SceneModelJson } from '../../lib/sceneModel';
+import { isEmptySceneModel, parseSceneModel, serializeSceneModel, type SceneModelJson } from '../../ai';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';

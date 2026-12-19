@@ -40,12 +40,12 @@ import {
   setActiveSession,
   subscribe,
   type LiveStreamState,
-} from '../../ai/conversationStore';
-import { chooseModel } from '../../lib/sceneModel';
+} from '../../ai';
+import { chooseModel } from '../../ai';
 import { useIdeaSeeds } from '../../hooks/useIdeaSeeds';
 import { formatAnswer, type ReplyQuestion } from '../../lib/question';
 import type { ParsedCard } from '../../lib/cards';
-import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../../lib/stages';
+import { collectAdoptedCards, createWorkFromAdopted, hasWorkCard, markCardAdopted } from '../creation/stageService';
 import { setAiTabStage } from '../../db/repos/settings';
 import type { RootStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';

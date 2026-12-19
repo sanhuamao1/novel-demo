@@ -6,7 +6,7 @@ import type { CategoryLite } from '../lib/adoptCards';
 import { resolveCardDraft, resolveCardIcon } from '../lib/adoptCards';
 import type { ParsedCard } from '../lib/cards';
 import type { AiMessageStatus, AiTraceRow } from '../db/types';
-import type { LiveStreamState } from '../ai/conversationStore';
+import type { LiveStreamState } from '../ai';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CategoryIcon } from './CategoryIcon';
 import { CheckIcon } from './CheckIcon';

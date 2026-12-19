@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { BottomSheet } from '../../components/BottomSheet';
 import { TextSkeleton } from '../../components/Skeleton';
-import { runPolish } from '../../ai/polishRuntime';
+import { runPolish } from '../../ai';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
 type Props = {

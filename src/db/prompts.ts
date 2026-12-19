@@ -3,7 +3,7 @@
  *
  * 这里只放「文本内容」，不含结构 / 组装逻辑：
  *   - 骨架模板正文由 `db/presets.ts` 组装进 `SKELETONS` 并播种到 `md_templates`；
- *   - 能力提示词由 `lib/capabilities.ts` 直接引用（代码常量，不进数据库），
+ *   - 能力提示词由 `ai/prompts/capabilities` 直接引用（代码常量，不进数据库），
  *     所以改动即生效，无需 bump `PRESET_VERSION`。
  * 仅骨架正文改动时，才需要 bump `PRESET_VERSION` 触发重播种。
  *
@@ -14,24 +14,24 @@
  * 单段长提示词（如「一句话故事」种子）放在 `src/db/prompts/*.md`。
  */
 
-import characterMd from './skeletons/character.md';
-import placeMd from './skeletons/place.md';
-import orgMd from './skeletons/org.md';
-import itemMd from './skeletons/item.md';
-import worldMd from './skeletons/world.md';
-import workMd from './skeletons/work.md';
-import outlineOverallMd from './skeletons/outline_overall.md';
-import outlineVolumeMd from './skeletons/outline_volume.md';
-import eventMd from './skeletons/event.md';
-import narrativeGoalMd from './skeletons/narrative_goal.md';
-import narrativeRelationMd from './skeletons/narrative_relation.md';
-import narrativeGrowthMd from './skeletons/narrative_growth.md';
-import narrativeSuspenseMd from './skeletons/narrative_suspense.md';
-import narrativeWorldMd from './skeletons/narrative_world.md';
-import narrativeThemeMd from './skeletons/narrative_theme.md';
-import characterNameMd from './skeletons/character_name.md';
-import oneLineStoryMd from './prompts/one_line_story.md';
-import ideaSeedReviewMd from './prompts/idea_seed_review.md';
+import characterMd from './skeletons/character';
+import placeMd from './skeletons/place';
+import orgMd from './skeletons/org';
+import itemMd from './skeletons/item';
+import worldMd from './skeletons/world';
+import workMd from './skeletons/work';
+import outlineOverallMd from './skeletons/outline_overall';
+import outlineVolumeMd from './skeletons/outline_volume';
+import eventMd from './skeletons/event';
+import narrativeGoalMd from './skeletons/narrative_goal';
+import narrativeRelationMd from './skeletons/narrative_relation';
+import narrativeGrowthMd from './skeletons/narrative_growth';
+import narrativeSuspenseMd from './skeletons/narrative_suspense';
+import narrativeWorldMd from './skeletons/narrative_world';
+import narrativeThemeMd from './skeletons/narrative_theme';
+import characterNameMd from './skeletons/character_name';
+import oneLineStoryMd from './prompts/one_line_story';
+import ideaSeedReviewMd from './prompts/idea_seed_review';
 import { splitCardModule, type CardModule } from '../lib/cardModule';
 import { CATEGORY } from '../lib/keys';
 

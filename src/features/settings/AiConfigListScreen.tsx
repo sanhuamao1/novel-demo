@@ -10,7 +10,7 @@ import { AddButton, ScreenHeader } from '../../components/ScreenHeader';
 import { getDb } from '../../db/db';
 import { deleteConfig, listConfigs } from '../../db/repos/aiConfigs';
 import type { AiConfigRow } from '../../db/types';
-import { modelsOf, providerNameOf } from '../../lib/aiProviders';
+import { modelsOf, providerNameOf } from '../../ai';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 

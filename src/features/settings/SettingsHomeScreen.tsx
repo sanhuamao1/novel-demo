@@ -16,7 +16,7 @@ import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { countPresetsForBook } from '../../db/repos/presets';
-import { CAPABILITIES } from '../../lib/capabilities';
+import { CAPABILITIES } from '../../ai';
 import { listWithUsage } from '../../db/repos/templates';
 import type { RootStackParamList, SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';

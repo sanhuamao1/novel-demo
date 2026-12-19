@@ -1,0 +1,129 @@
+import { modelsOf } from './catalog';
+
+/** The `scenes.scene_model_json` envelope: overrides the provider defaults. */
+export type SceneModelJson = {
+  /** Provider (`ai_configs.id`) the bound model belongs to. */
+  configId?: string;
+  /** Bound model id (must exist in the provider's `models_json`). */
+  model?: string;
+  temperature?: number;
+  max_tokens?: number;
+  top_p?: number;
+};
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Safely parse `scene_model_json`; malformed input becomes `{}`. */
+export function parseSceneModel(raw: string | null | undefined): SceneModelJson {
+  if (!raw) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return {};
+  }
+  const source = parsed as Record<string, unknown>;
+  const out: SceneModelJson = {};
+  if (typeof source.configId === 'string' && source.configId.trim()) {
+    out.configId = source.configId.trim();
+  }
+  if (typeof source.model === 'string' && source.model.trim()) {
+    out.model = source.model.trim();
+  }
+  if (isFiniteNumber(source.temperature)) {
+    out.temperature = source.temperature;
+  }
+  if (isFiniteNumber(source.max_tokens)) {
+    out.max_tokens = Math.max(1, Math.trunc(source.max_tokens));
+  }
+  if (isFiniteNumber(source.top_p)) {
+    out.top_p = Math.min(1, Math.max(0, source.top_p));
+  }
+  return out;
+}
+
+export function serializeSceneModel(value: SceneModelJson): string {
+  const out: SceneModelJson = {};
+  if (value.configId?.trim()) {
+    out.configId = value.configId.trim();
+  }
+  if (value.model?.trim()) {
+    out.model = value.model.trim();
+  }
+  if (isFiniteNumber(value.temperature)) {
+    out.temperature = Math.min(2, Math.max(0, value.temperature));
+  }
+  if (isFiniteNumber(value.max_tokens)) {
+    out.max_tokens = Math.max(1, Math.trunc(value.max_tokens));
+  }
+  if (isFiniteNumber(value.top_p)) {
+    out.top_p = Math.min(1, Math.max(0, value.top_p));
+  }
+  return JSON.stringify(out);
+}
+
+export function isEmptySceneModel(value: SceneModelJson): boolean {
+  return serializeSceneModel(value) === '{}';
+}
+
+export type ModelConfigLite = {
+  id: string;
+  model: string;
+  models_json: string;
+};
+
+export type ModelSessionLite = {
+  ai_config_id: string | null;
+  model: string | null;
+};
+
+export type ModelChoice = { configId: string | null; model: string };
+
+/**
+ * Pure model resolver shared by the runtime and the AI Tab chip:
+ *   provider: session binding → scene binding → last used → first provider
+ *   model:    session override → scene model → last used (same provider) → first
+ * A provider/model that no longer exists is ignored and the next source applies.
+ */
+export function chooseModel(args: {
+  configs: ModelConfigLite[];
+  sceneModel?: SceneModelJson | null;
+  session?: ModelSessionLite | null;
+  lastUsed?: { configId: string; model: string } | null;
+}): ModelChoice {
+  const { configs, sceneModel, session, lastUsed } = args;
+  const byId = (id: string | null | undefined) =>
+    id ? configs.find(config => config.id === id) ?? null : null;
+
+  const config =
+    byId(session?.ai_config_id) ??
+    byId(sceneModel?.configId) ??
+    byId(lastUsed?.configId) ??
+    configs[0] ??
+    null;
+
+  if (!config) {
+    return { configId: null, model: '' };
+  }
+
+  const models = modelsOf(config);
+  const candidate = [
+    session?.model?.trim(),
+    sceneModel?.model?.trim(),
+    lastUsed && lastUsed.configId === config.id ? lastUsed.model.trim() : '',
+  ];
+  for (const value of candidate) {
+    if (value && models.includes(value)) {
+      return { configId: config.id, model: value };
+    }
+  }
+
+  return { configId: config.id, model: models[0] ?? '' };
+}

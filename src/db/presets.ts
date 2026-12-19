@@ -3,7 +3,7 @@
  * Built-in skeletons are seeded with a random `id` and a stable `key`; the seed
  * is idempotent on `key` (see `db/seed.ts`).
  *
- * Scenes/capabilities live in code now (`lib/capabilities.ts`); this file only
+ * Scenes/capabilities live in code now (`ai/prompts/capabilities`); this file only
  * holds categories + skeleton templates.
  */
 

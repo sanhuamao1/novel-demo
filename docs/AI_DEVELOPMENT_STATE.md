@@ -2,7 +2,7 @@
 
 ## 当前基线
 
-- 基线项目：用户上传的 `react-native-app-phase1(1).zip`（包含阶段 1 修改）
+- 基线项目：用户上传的 `react-native-app.zip`（包含阶段 1、阶段 2 修改）
 - 技术栈：React Native、TypeScript、SQLite、Jest
 - 当前进度：阶段 0 审查完成；阶段 1、阶段 2 已完成代码修改，完整环境验证待执行
 
@@ -55,11 +55,40 @@
 - 需在本地执行 `npm ci` 后运行 `npm test -- --runInBand`、`npm run typecheck`、`npm run lint`。
 
 
-## 阶段 3：架构审查完成，重构待确认
+## 阶段 3：AI 模块架构重构已实施（验证受环境限制）
 
 - 审查基线：`react-native-app-phase2.zip`。
 - 新增 `docs/AI_ARCHITECTURE_AUDIT.md`：当前文件职责、调用关系、分级问题、逐文件迁移建议与验收标准。
 - 新增 `docs/AI_ARCHITECTURE_PROPOSAL.md`：目标目录结构、依赖方向与 3A–3E 迁移批次。
-- 当前确认的高优先级问题：`conversationStore.ts` 职责过载；`tools/index.ts` 混合工具 schema/权限/执行；`stages.ts` 混合阶段提示词/进度/草稿采纳/作品创建；`lib/sse.ts` 反向依赖 `ai/wireLog.ts`；UI 直接依赖多个 AI 内部模块。
-- 本次只新增架构文档并更新开发计划/状态；未移动文件、未改业务逻辑、未改提示词、未改工具 schema、未改数据库。
-- 下一步：确认目标结构后，从 3A 稳定入口开始实施，再拆分会话与工具模块。
+- 已建立 `src/ai/index.ts` 公开入口，UI 页面、组件和 Hooks 的 AI 功能调用统一改为从 Facade 导入。
+- Agent 代码归入 `agent/runtime`、`agent/session`、`agent/result`；工具系统拆分为 `definitions`、`permissions`、`executors`，并通过 `agent/tools/index.ts` 汇总。
+- 基础设施归入 `core/protocol`、`core/transport`、`core/providers`、`core/observability`。
+- 上下文归入 `context/workspace`、`context/related`、`context/turn`、`context/budget`；提示词归入 `prompts`；单次生成归入 `useCases`。
+- `lib/stages.ts` 已拆分：阶段定义与阶段指令进入 `ai/prompts/stages`；阶段进度、草稿采纳和作品创建进入 `features/creation/stageService.ts`。
+- `lib/sse.ts` 不再依赖 WireLog；改为可选 observer 注入，WireLog 在观测模块注册适配器。
+- 原 AI 专用 `lib` 文件已迁入 AI 领域目录，旧文件已删除；DB repositories、骨架模板及内容领域工具仍保留在各自领域。
+- 未清库、未修改数据库 schema、工具 schema、提示词正文或业务工作流；本次没有发现必须清库才能完成的结构问题。
+- 验证：相对路径模块解析检查通过（排除 Markdown 资源与 package 元信息）；完整 `npm ci` 执行超时；全项目 `tsc` 因依赖/类型包未安装而无法进入项目诊断阶段。Jest、ESLint 同样未能运行。
+- 后续需在依赖完整环境执行 `npm ci`、`npm run typecheck`、`npm test -- --runInBand`、`npm run lint`，并回归 Agent 对话、WireLog、灵感、摘要、润色及阶段采纳流程。
+
+### 阶段 3 实施边界与未完成项
+
+- 本次完成目录归位、公开 Facade、工具定义/权限/执行拆分、阶段提示词与创作服务拆分、传输与观测解耦。
+- `conversationStore.ts` 已归入 `agent/session`，但其内部仍是较大的会话应用服务；后续可在测试覆盖后继续提取 message persistence、turn orchestration 和 live stream state，避免在缺少可运行测试环境时做高风险拆解。
+- DB repositories 仍有少量对 AI 配置模型/类型的引用，暂未为追求分层纯度而复制或迁移数据模型。
+- 不保留旧路径兼容层；原路径已删除，调用方已更新。
+
+
+## 阶段 4：Agent 决策能力优化（方案已完成，等待实施）
+
+- 本阶段基线为本次上传压缩包中的最新代码；不使用阶段 3 之前的旧目录作为修改依据。
+- 详细审查、问题分析、目标设计、文件范围、数据策略、分批实施和验收标准见 `docs/AI_PHASE_04_PLAN.md`。
+- 已确认当前实际结构：`src/ai/agent/runtime/agentRuntime.ts`、`agent/session/conversationStore.ts`、`agent/tools/{definitions,permissions,executors}`、`context/{workspace,related,turn,budget}`、`prompts`、`retrieval`、`useCases`。
+- `agentRuntime.ts` 当前约 390 行，提供多步工具调用、流式输出、取消、预算和重复调用缓存；但没有独立任务状态协议。当前在同批工具调用中发现终结工具后会立即结束本轮，其他同批调用不会执行，需要在 4A 明确并修复该行为。
+- `conversationStore.ts` 当前约 921 行，承担会话配置、Prompt Snapshot、消息持久化、上下文准备、Runtime 调用、流状态和 Trace；任务状态尚未独立表达。第四阶段只做任务状态相关的必要调整，不全面拆分该文件。
+- 已有未绑定作品时隐藏作品检索工具、只读 Retrieval、`emit_cards` / `ask_question` 终结输出、草稿采纳后写入等保护机制，第四阶段必须保留。
+- 当前 Prompt Snapshot 版本为 `3`；新增固定决策规则后需更新版本，避免旧会话继续使用过期快照。动态任务状态应按轮次注入，不应冻结进永久系统指令。
+- 初步建议新增 `src/ai/agent/task/`，管理任务目标、状态、已确认决策、待解决问题和已读取资料；状态存储优先评估复用 `ai_messages.meta_json`，先验证现有读写兼容性，不预设新增数据库表。
+- 当前压缩包未包含 `*.test.ts` / `*.spec.ts` 测试文件，且没有 `node_modules`；第三阶段完整 TypeScript、Jest、ESLint 验证仍待依赖环境。第四阶段需要建立 AI 测试并执行可用的完整验证。
+- `AI_ARCHITECTURE_AUDIT.md` 是阶段 3 重构前的历史材料；第四阶段必须以当前代码和 `AI_PHASE_04_PLAN.md` 为准。
+- 本阶段尚未修改任何业务代码；当前状态为方案待确认。

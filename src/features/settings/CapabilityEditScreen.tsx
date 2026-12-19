@@ -26,8 +26,8 @@ import {
   setCapabilityOverride,
 } from '../../db/repos/capabilityOverrides';
 import type { AiConfigRow } from '../../db/types';
-import { getCapability } from '../../lib/capabilities';
-import { isEmptySceneModel, type SceneModelJson } from '../../lib/sceneModel';
+import { getCapability } from '../../ai';
+import { isEmptySceneModel, type SceneModelJson } from '../../ai';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SettingsStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';

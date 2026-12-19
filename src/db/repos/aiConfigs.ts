@@ -1,7 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../../lib/id';
-import { parseModels, serializeModels, type ProviderKey } from '../../lib/aiProviders';
-import { modelMaxOutputTokens } from '../../lib/modelLimits';
+import { parseModels, serializeModels, type ProviderKey } from '../../ai/core/providers/catalog';
+import { modelMaxOutputTokens } from '../../ai/core/providers/modelLimits';
 import { nextSort, now, queryAll, queryOne } from '../sql';
 import type { AiConfigRow } from '../types';
 

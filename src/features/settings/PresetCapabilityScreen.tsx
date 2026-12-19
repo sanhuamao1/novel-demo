@@ -10,7 +10,7 @@ import { getDb } from '../../db/db';
 import { getCapabilityOverrides } from '../../db/repos/capabilityOverrides';
 import { deletePreset, listPresets } from '../../db/repos/presets';
 import type { PresetRow } from '../../db/types';
-import { CAPABILITIES } from '../../lib/capabilities';
+import { CAPABILITIES } from '../../ai';
 import { previewText } from '../../lib/plaintext';
 import type { SettingsStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';

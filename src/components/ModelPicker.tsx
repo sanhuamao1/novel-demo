@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions } from 'react-native';
-import { modelsOf, providerNameOf } from '../lib/aiProviders';
+import { modelsOf, providerNameOf } from '../ai';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import type { AiConfigRow } from '../db/types';
 import { Popover, type PopoverItem } from './Popover';

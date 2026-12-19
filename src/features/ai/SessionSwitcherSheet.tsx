@@ -34,7 +34,7 @@ import {
   setTitle,
 } from '../../db/repos/aiSessions';
 import type { AiSessionRow } from '../../db/types';
-import { getCapability } from '../../lib/capabilities';
+import { getCapability } from '../../ai';
 import { relativeTime } from '../../lib/time';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 

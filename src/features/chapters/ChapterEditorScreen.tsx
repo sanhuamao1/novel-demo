@@ -14,7 +14,7 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { streamSummary } from '../../ai/summaryRuntime';
+import { streamSummary } from '../../ai';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
 import { MentionDrawer } from '../../components/MentionDrawer';
@@ -36,7 +36,7 @@ import {
 import { listMentionsForSource } from '../../db/repos/mentions';
 import { createFromChapter } from '../../db/repos/versions';
 import type { ChapterStatus, ContentMentionRow } from '../../db/types';
-import { listMenuCapabilities, type Capability } from '../../lib/capabilities';
+import { listMenuCapabilities, type Capability } from '../../ai';
 import { activeTargetCount } from '../../lib/mentions';
 import { relativeTime } from '../../lib/time';
 import { EditorAiBar, type AiAction } from './EditorAiBar';
