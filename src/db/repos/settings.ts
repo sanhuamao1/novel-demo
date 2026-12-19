@@ -95,13 +95,28 @@ export async function setLastUsedModel(
   }
 }
 
-/** Last AI Tab view: a 导向 stage key, or '' for the default chat. */
-export async function getAiTabStage(db: DB): Promise<string> {
+/** Last AI Tab view per book: a 导向 stage key, or '' for the default chat. */
+function aiTabStageKey(bookId: string): string {
+  return `aiTabStage:${bookId}`;
+}
+
+export async function getAiTabStage(db: DB, bookId: string): Promise<string> {
+  const scoped = await getSetting(db, aiTabStageKey(bookId));
+  if (scoped !== null) {
+    return scoped;
+  }
+  // Fall back to the legacy global key until this book saves its own value.
   return (await getSetting(db, SETTING_AI_TAB_STAGE)) ?? '';
 }
 
-export async function setAiTabStage(db: DB, stageKey: string): Promise<void> {
-  await setSetting(db, SETTING_AI_TAB_STAGE, stageKey);
+export async function setAiTabStage(
+  db: DB,
+  bookId: string,
+  stageKey: string,
+): Promise<void> {
+  await setSetting(db, aiTabStageKey(bookId), stageKey);
+  // Drop the legacy global key so it doesn't leak into other books.
+  await deleteSetting(db, SETTING_AI_TAB_STAGE);
 }
 
 /** Global AI-Tab thinking toggle (default off). */

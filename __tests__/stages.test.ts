@@ -14,6 +14,7 @@ import {
   nextEnabledIndex,
   normalizeStageKey,
   readAdoptedEntries,
+  resolveLandingView,
   stageDepsChanged,
   stageEnabled,
 } from '../src/lib/stages';
@@ -150,6 +151,42 @@ describe('deriveStageProgress', () => {
     );
     expect(progress.stages[2].done).toBe(true);
     expect(progress.currentIndex).toBe(3);
+  });
+});
+
+describe('resolveLandingView', () => {
+  const progressWith = (filled: Record<string, string>) =>
+    deriveStageProgress(
+      makeDb((sql: string) => {
+        if (!sql.includes('lore_categories')) {
+          return [];
+        }
+        return Object.entries(filled).map(([key, content_md]) => ({ key, content_md }));
+      }),
+      'b1',
+    );
+
+  it('starts at 灵感 for a book without a work card regardless of saved stage', async () => {
+    const progress = await progressWith({});
+    expect(resolveLandingView(progress, 'character')).toBe(1);
+    expect(resolveLandingView(progress, '')).toBe(1);
+  });
+
+  it('leaves a saved 灵感 once the work card exists', async () => {
+    const progress = await progressWith({ work: '正文' });
+    expect(resolveLandingView(progress, 'idea')).toBe(3);
+    expect(resolveLandingView(progress, '')).toBe(3);
+  });
+
+  it('keeps another valid saved stage as-is', async () => {
+    const progress = await progressWith({ work: '正文' });
+    expect(resolveLandingView(progress, 'world')).toBe(4);
+    expect(resolveLandingView(progress, 'character')).toBe(3);
+  });
+
+  it('falls back to default chat when every enabled stage is done', async () => {
+    const progress = await progressWith({ work: '正文', character: '正文', world: '正文' });
+    expect(resolveLandingView(progress, 'idea')).toBe(0);
   });
 });
 

@@ -265,6 +265,33 @@ export async function deriveStageProgress(db: DB, bookId: string): Promise<Stage
   return { stages, currentIndex: firstOpen === -1 ? stages.length : firstOpen };
 }
 
+/**
+ * Resolve which AI Tab view to land on (`0` = default chat, `1..` = stage at
+ * `index - 1`). A book without a work card always starts at 灵感; once the
+ * work card exists, 灵感 is done, so a saved `idea` (or no saved stage) falls
+ * through to the first unfinished enabled stage. Any other valid saved stage
+ * is kept as-is.
+ */
+export function resolveLandingView(
+  progress: StageProgress,
+  savedStageKey: string | null | undefined,
+): number {
+  const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
+  if (!workDone) {
+    const ideaIdx = progress.stages.findIndex(stage => stage.key === 'idea' && stage.enabled);
+    return ideaIdx >= 0 ? ideaIdx + 1 : 0;
+  }
+  const savedKey = normalizeStageKey(savedStageKey);
+  if (savedKey && savedKey !== 'idea') {
+    const idx = progress.stages.findIndex(stage => stage.key === savedKey);
+    if (idx >= 0 && progress.stages[idx].enabled) {
+      return idx + 1;
+    }
+  }
+  const nextOpen = progress.stages.findIndex(stage => stage.enabled && !stage.done);
+  return nextOpen >= 0 ? nextOpen + 1 : 0;
+}
+
 // ---------------------------------------------------------------------------
 // 逐卡采纳（建书前：只记 meta；建书后：写库由调用方处理）
 // ---------------------------------------------------------------------------

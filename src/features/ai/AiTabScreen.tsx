@@ -76,7 +76,7 @@ import {
   adoptCardFromDraft,
   deriveStageProgress,
   nextEnabledIndex,
-  normalizeStageKey,
+  resolveLandingView,
   stageDepsChanged,
   STAGES,
   type StageProgress,
@@ -355,7 +355,7 @@ export function AiTabScreen() {
         setStreaming(false);
         await setUnread(db, target.id, 0);
         await refreshTraces(target.id);
-        await setAiTabStage(db, stage ? stage.key : '');
+        await setAiTabStage(db, bookId, stage ? stage.key : '');
         requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
 
         // Returning to the tab: keep the current input/tags untouched.
@@ -434,20 +434,21 @@ export function AiTabScreen() {
       viewInitializedRef.current = true;
       view = 0;
     } else if (viewInitializedRef.current) {
-      view = activeViewRef.current;
-      refreshOnly = true;
+      const activeStage =
+        activeViewRef.current > 0 ? STAGES[activeViewRef.current - 1] ?? null : null;
+      const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
+      // Landed on 灵感 while the work card already exists (e.g. created in the
+      // 设定 tab): move on to the next stage instead of staying on 灵感.
+      if (activeStage?.key === 'idea' && workDone) {
+        view = resolveLandingView(progress, '');
+      } else {
+        view = activeViewRef.current;
+        refreshOnly = true;
+      }
     } else {
       viewInitializedRef.current = true;
-      // A book without a work card always starts at the 灵感 stage.
-      const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
-      const ideaIdx = STAGES.findIndex(stage => stage.key === 'idea');
-      if (!workDone && ideaIdx >= 0 && STAGES[ideaIdx].enabled) {
-        view = ideaIdx + 1;
-      } else {
-        const savedKey = normalizeStageKey(await getAiTabStage(db));
-        const idx = savedKey ? STAGES.findIndex(s => s.key === savedKey) : -1;
-        view = idx >= 0 && STAGES[idx].enabled ? idx + 1 : 0;
-      }
+      const savedKey = await getAiTabStage(db, bookId);
+      view = resolveLandingView(progress, savedKey);
     }
 
     const current = await selectView(view, { refreshOnly, forceNew });
@@ -932,7 +933,7 @@ export function AiTabScreen() {
       const db = await getDb();
       const rows = await listMessages(db, target.id);
       setActiveView(0);
-      await setAiTabStage(db, '');
+      await setAiTabStage(db, bookId, '');
       setSession(target);
       setMessages(rows);
       setStreaming(false);

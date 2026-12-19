@@ -505,7 +505,7 @@ export function BookIdeaScreen() {
       }
       setCreating(true);
       const bookId = await createWorkFromAdopted(db, cards, session.id);
-      await setAiTabStage(db, 'character');
+      await setAiTabStage(db, bookId, 'character');
       await selectBook(bookId);
       navigation.reset({ index: 0, routes: [{ name: 'Main', params: { tab: 'Ai' } }] });
     } catch (error) {
