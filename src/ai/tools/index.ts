@@ -16,7 +16,9 @@ import { escapeLike, queryAll, queryOne } from '../../db/sql';
  *    native tool channel, never as JSON text inside `content`.
  */
 
-export type ToolContext = { db: DB; bookId: string | null };
+export type ToolContext = { db: DB; bookId: string | null; stageKey?: string | null };
+
+export type ToolPermissionContext = { bookId: string | null; stageKey?: string | null };
 
 type JsonSchema = Record<string, unknown>;
 
@@ -26,16 +28,47 @@ function tool(name: string, description: string, parameters: JsonSchema): ChatTo
 
 const SEARCH_LIMIT = 20;
 
+/** Tools that read this book's own cards/chapters and require a bound book. */
+const BOOK_RETRIEVAL_TOOL_NAMES = new Set([
+  'list_categories',
+  'search_cards',
+  'list_cards',
+  'read_card',
+  'read_chapter',
+]);
+
+export function isBookRetrievalTool(name: string): boolean {
+  return BOOK_RETRIEVAL_TOOL_NAMES.has(name);
+}
+
+export const BOOK_NOT_BOUND_ERROR =
+  '当前会话尚未绑定作品，无法检索作品资料。\n请根据当前对话和灵感继续完成创作。';
+
 /** Retrieval tools (executed against the DB). */
 export const RETRIEVAL_TOOLS: ChatTool[] = [
   tool(
     'list_categories',
-    '列出本书的全部分类（设定/大纲/叙事线），含 key、名称、类型与卡片数。用于了解有哪些卡片类型可检索。返回体很小。',
+    '列出当前作品真实存在的分类及其卡片数量。\n\n仅在需要了解当前作品分类结构时使用。\n不需要为了查找某张卡片而先调用本工具。',
     { type: 'object', properties: {}, required: [] },
   ),
   tool(
     'search_cards',
-    '按关键词/分类检索卡片，只返回精简索引。默认按标题优先匹配，标题无命中才回退到正文，适合按名称定位某张卡（如改名）；需要按正文内容搜时传 in="body"，标题与正文都搜传 in="both"。先用它定位候选，再对命中的 id 调 read_card 读正文。参数都可省略。',
+    '在当前作品中查找已经存在的卡片，只返回精简索引。\n\n' +
+      '适用：\n' +
+      '- 根据人物、地点、组织等名称查找卡片。\n' +
+      '- 根据已有设定内容查找相关卡片。\n' +
+      '- 确认某个设定是否已经存在。\n\n' +
+      '使用：\n' +
+      '- 按名称查找优先使用 title。\n' +
+      '- 按内容查找使用 body。\n' +
+      '- 需要同时匹配标题和正文时使用 both。\n' +
+      '- 需要限制分类时传入 category。\n\n' +
+      '不适用：\n' +
+      '- 用户要求设计一个新设定。\n' +
+      '- 用户要求根据灵感生成内容。\n' +
+      '- 当前对话已经提供所需资料。\n\n' +
+      '返回为空代表没有找到匹配的现有卡片。\n' +
+      '不得根据推测补造检索结果。',
     {
       type: 'object',
       properties: {
@@ -52,7 +85,10 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'list_cards',
-    '列出某分类下的全部卡片，只返回 id 与标题（最小索引）。分类可用 key 或名称。',
+    '列出当前作品某个分类中已经存在的全部卡片。\n只返回真实存在的卡片 ID 和标题。\n\n' +
+      '仅当用户需要查看某分类全部卡片，\n' +
+      '或当前任务确实需要了解该分类已有内容时使用。\n\n' +
+      '不得用于寻找一个确定名称的卡片。',
     {
       type: 'object',
       properties: { category: { type: 'string', description: '分类 key 或名称' } },
@@ -61,7 +97,11 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'read_card',
-    '读取一张卡片的正文。可传 sections 只取指定小节（如 ["角色封面","基础信息"]），省略则返回全文（超长会被截断）。正文里不包含别的卡片内容。',
+    '读取当前作品中一张真实存在的卡片。\n\n' +
+      'ID 必须来自当前会话之前的真实检索结果。\n' +
+      '优先使用 sections 读取必要小节。\n' +
+      '只有确实需要完整内容时才读取全文。\n' +
+      '不得编造卡片 ID。',
     {
       type: 'object',
       properties: {
@@ -77,7 +117,10 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'read_template',
-    '读取一个骨架模板（正文 + 末尾的 ```guide 生成指引）。可传 id（精确），或 key/名称（模糊）。用于了解某分类的标准字段结构与其生成指引。',
+    '读取全局模板及其内部生成指引。\n\n' +
+      '模板用于了解卡片结构和填写规范。\n' +
+      '模板不代表当前作品中已经存在对应卡片。\n' +
+      '即使当前没有绑定作品，也允许读取模板。',
     {
       type: 'object',
       properties: {
@@ -89,7 +132,9 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'read_chapter',
-    '读取一章的正文（超长截断）。',
+    '读取当前作品中真实存在的章节正文。\n\n' +
+      '仅在用户任务依赖已有章节内容时使用。\n' +
+      '不得虚构章节 ID 或读取其他作品的章节。',
     {
       type: 'object',
       properties: { id: { type: 'string', description: '章节 id' } },
@@ -122,7 +167,17 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '【新建与更新】\n' +
       '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
       '- 更新已有卡片：item 必须带 id；contentMd 写更新后的【完整正文】。\n' +
-      '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准；无法确认 id 时按新建处理（不带 id）。',
+      '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准；无法确认 id 时按新建处理（不带 id）。\n' +
+      '【内容质量要求】\n' +
+      '- 产出内容必须以用户提供的灵感和已经确认的信息为依据。\n' +
+      '- 可以自主补充合理设定，但不能改变用户明确确定的核心前提。\n' +
+      '- 不要为了填充字段而制造无意义的复杂内容。\n' +
+      '- 不要将推测或推荐描述为用户已经确认的事实。\n' +
+      '- 设定之间必须保持逻辑一致。\n' +
+      '- 重要人物动机必须能够解释其行为。\n' +
+      '- 核心冲突必须具有合理的产生原因。\n' +
+      '- 故事前提、主角目标和主要阻碍之间必须存在明确联系。\n' +
+      '- 不确定但不影响作品成立的内容可以暂时保留。',
     {
       type: 'object',
       properties: {
@@ -146,7 +201,35 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   ),
   tool(
     'ask_question',
-    `主动访谈作者的正式提问工具。不要只在完全无法理解时才调用：只要尚有会明显影响故事成立、主角动机、核心冲突、关键规则、持续推进方式、全书结构或结局方向的未决事项，就应优先向作者提问，而不是自行补全或直接生成卡片。普通创作阶段通常进行 2～4 轮有效提问（每轮调用一次并等待回答），最多 5 轮；信息已充分或用户明确要求直接生成时停止。每次只问一个具体决策，提供 2～4 个有实质差异的选项并允许自定义；不要询问琐碎、可后补或用户已明确的信息。`,
+    `向作者确认重要创作决策的工具。
+
+仅当存在无法在不改变作者创作意图的前提下合理决定的重大事项时使用。
+
+使用前必须先进行独立分析：
+- 是否可以根据已有信息合理推导？
+- 是否可以由 AI 选择更合理的方案？
+- 不同答案是否会明显改变作品定位、核心冲突或故事发展？
+
+如果可以合理推导，不要提问。
+如果只是普通设定缺失，不要提问。
+如果用户要求直接生成，不要提问。
+
+适合询问的内容：
+- 故事核心发展方向。
+- 会明显改变主线的关键选择。
+- 具有重大影响的核心设定。
+- 需要作者明确表达偏好的创作决策。
+
+每次只询问一个核心决策。
+提供有实质差异的候选方案。
+必须提供 AI 推荐方案，并通过 recommended 标记。
+推荐方案应当符合当前灵感和故事逻辑。
+
+允许用户自定义或暂时跳过。
+用户回答后继续创作，不重复询问已确认事项。
+
+不设置固定访谈轮数。
+本工具用于解决真正需要作者决定的问题，不用于收集所有缺失信息。`,
     {
       type: 'object',
       properties: {
@@ -177,6 +260,23 @@ export const TERMINAL_TOOLS: ChatTool[] = [
 export const AGENT_TOOLS: ChatTool[] = [...RETRIEVAL_TOOLS, ...TERMINAL_TOOLS];
 
 export const AGENT_TOOL_NAMES = AGENT_TOOLS.map(item => item.function.name);
+
+/**
+ * Tools allowed for a session context. Without a bound book, only global
+ * template reading and the terminal tools remain; book-scoped retrieval tools
+ * are withheld. Other stages keep the full set once a book is bound.
+ */
+export function getAgentTools(context: ToolPermissionContext): ChatTool[] {
+  const hasBook = !!context.bookId;
+  if (hasBook) {
+    return AGENT_TOOLS;
+  }
+  return AGENT_TOOLS.filter(item => !isBookRetrievalTool(item.function.name));
+}
+
+export function getAgentToolNames(context: ToolPermissionContext): string[] {
+  return getAgentTools(context).map(item => item.function.name);
+}
 
 function truncate(content: string): string {
   const trimmed = content.trim();
@@ -437,6 +537,9 @@ export async function executeTool(
   const executor = EXECUTORS[name];
   if (!executor) {
     return JSON.stringify({ error: `未知工具 ${name}` });
+  }
+  if (isBookRetrievalTool(name) && !ctx.bookId) {
+    return JSON.stringify({ error: BOOK_NOT_BOUND_ERROR });
   }
   let args: Record<string, unknown> = {};
   if (rawArgs && rawArgs.trim()) {

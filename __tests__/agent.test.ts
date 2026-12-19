@@ -13,7 +13,7 @@ import { PROVIDERS, getProvider } from '../src/lib/aiProviders';
 import { bodyFor, type ChatMessage, type ChatTool } from '../src/lib/aiRequest';
 import { applyThinking } from '../src/ai/provider';
 import { executeTool } from '../src/ai/tools';
-import { isTerminalTool } from '../src/ai/tools';
+import { getAgentTools, isBookRetrievalTool, isTerminalTool } from '../src/ai/tools';
 import { agentResultFromTerminal } from '../src/ai/agentResult';
 import { parseTextToolCalls, stripToolCallMarkup } from '../src/ai/agentRuntime';
 import type { AiConfigRow } from '../src/db/types';
@@ -186,6 +186,44 @@ describe('executeTool guards', () => {
   it('reports a missing id before touching the db', async () => {
     const out = JSON.parse(await executeTool('read_card', '{}', ctx));
     expect(out.error).toContain('缺少 id');
+  });
+});
+
+describe('stage-aware tool permissions', () => {
+  it('withholds book retrieval tools when no book is bound', () => {
+    expect(isBookRetrievalTool('search_cards')).toBe(true);
+    expect(isBookRetrievalTool('read_template')).toBe(false);
+    const names = getAgentTools({ bookId: null, stageKey: 'work' }).map(
+      item => item.function.name,
+    );
+    expect(names).toContain('read_template');
+    expect(names).toContain('emit_cards');
+    expect(names).toContain('ask_question');
+    expect(names).not.toContain('search_cards');
+    expect(names).not.toContain('list_cards');
+    expect(names).not.toContain('list_categories');
+    expect(names).not.toContain('read_card');
+    expect(names).not.toContain('read_chapter');
+  });
+
+  it('offers the full tool set when a book is bound', () => {
+    const names = getAgentTools({ bookId: 'b1', stageKey: 'work' }).map(
+      item => item.function.name,
+    );
+    expect(names).toContain('search_cards');
+    expect(names).toContain('read_card');
+    expect(names).toContain('read_chapter');
+  });
+
+  it('rejects retrieval execution when no book is bound', async () => {
+    const out = JSON.parse(
+      await executeTool('search_cards', '{}', {
+        db: {} as DB,
+        bookId: null,
+        stageKey: 'work',
+      }),
+    );
+    expect(out.error).toContain('尚未绑定作品');
   });
 });
 

@@ -76,4 +76,4 @@ export function getPresetCategory(key: string): PresetCategory | null {
  * rely on change — including any edit to `db/prompts.ts`. On mismatch the app
  * wipes user data and re-seeds (AI configs / API keys are kept).
  */
-export const PRESET_VERSION = 62;
+export const PRESET_VERSION = 63;

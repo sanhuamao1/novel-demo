@@ -202,7 +202,7 @@ describe('v26 migration', () => {
   it('creates structured tables and drops legacy category relation columns', async () => {
     const db = await initDb();
     expect(SCHEMA_VERSION).toBe(26);
-    expect(PRESET_VERSION).toBe(62);
+    expect(PRESET_VERSION).toBe(63);
     const columns = (
       await db.execute('PRAGMA table_info(lore_categories)')
     ).rows.map(row => row.name);

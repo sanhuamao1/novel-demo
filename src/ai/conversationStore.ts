@@ -49,7 +49,7 @@ import { parseTurnContext } from '../lib/turnContext';
 import { makeTitle } from './sessionUtils';
 import { runAgent, stripToolCallMarkup, type AgentTrace } from './agentRuntime';
 import type { AgentResult } from './agentResult';
-import { AGENT_TOOLS } from './tools';
+import { getAgentTools } from './tools';
 import { buildWorkspaceSystem } from './workspaceContext';
 import { getThinking } from './thinkingStore';
 import { appendTrace } from '../db/repos/aiTraces';
@@ -183,6 +183,19 @@ function detectTerminal(fragment: string): 'cards' | 'question' | null {
 /** Gateways that emit tool calls as text leak `<tool_call>` markup — hide it. */
 function looksLikeToolMarkup(text: string): boolean {
   return /<tool_call|<function\s*=/i.test(text);
+}
+
+/** Bump when system prompt/workspace rules change so old snapshots rebuild. */
+const PROMPT_VERSION = '2';
+
+function buildSnapshotTag(
+  bookId: string | null,
+  stageKey: string | null,
+  allowedToolNames: string[],
+): string {
+  return `<!-- prompt:v${PROMPT_VERSION} book:${bookId ?? '-'} stage:${
+    stageKey ?? '-'
+  } tools:${allowedToolNames.join(',')} -->`;
 }
 
 type SessionSetup = {
@@ -420,10 +433,19 @@ async function sendLocked(
   });
   const { model, requestConfig, supportsTools } = resolved;
 
+  const allowedTools = supportsTools
+    ? getAgentTools({ bookId: current.book_id, stageKey: current.stage_key })
+    : [];
+  const allowedToolNames = allowedTools.map(item => item.function.name);
+  // The snapshot is frozen across turns, but must be rebuilt when the prompt
+  // version or the permission context (book binding / tool set) changes.
+  const snapshotTag = buildSnapshotTag(current.book_id, current.stage_key, allowedToolNames);
+
   // Freeze on the first turn: assemble once, then reuse the snapshot verbatim.
   let system: string | null;
-  if (current.turn_count > 0 && current.system_snapshot !== null) {
-    system = current.system_snapshot;
+  const cachedSnapshot = current.system_snapshot;
+  if (current.turn_count > 0 && cachedSnapshot && cachedSnapshot.startsWith(snapshotTag)) {
+    system = cachedSnapshot.slice(snapshotTag.length).replace(/^\n/, '') || null;
   } else {
     const legacyPrompt =
       [capability.prompt, config.instruction]
@@ -444,7 +466,9 @@ async function sendLocked(
     const workspace = await buildWorkspaceSystem(db, {
       bookId: current.book_id,
       bookTitle: bookRow?.title ?? null,
+      stageKey: current.stage_key,
       toolsEnabled: supportsTools,
+      allowedTools: allowedToolNames,
     });
     // Output rules for card/question production live in the terminal tools'
     // descriptions (emit_cards / ask_question); no separate injection needed.
@@ -454,7 +478,7 @@ async function sendLocked(
     ]
       .filter((part): part is string => !!part && !!part.trim())
       .join('\n\n');
-    await setSnapshot(db, current.id, system);
+    await setSnapshot(db, current.id, `${snapshotTag}\n${system}`);
   }
   if (current.turn_count === 0) {
     await setTitle(db, current.id, makeTitle(text));
@@ -716,10 +740,10 @@ async function sendLocked(
     wireLog.beginTurn(current.id);
     const abortRun = runAgent({
       config: requestConfig,
-      tools: AGENT_TOOLS,
+      tools: allowedTools,
       system,
       history: historyMessages,
-      toolContext: { db, bookId: current.book_id },
+      toolContext: { db, bookId: current.book_id, stageKey: current.stage_key },
       wire: { sessionId: current.id },
       onStepStart: () => {
         runtime.live.text = '';
