@@ -31,6 +31,7 @@ import narrativeWorldMd from './skeletons/narrative_world.md';
 import narrativeThemeMd from './skeletons/narrative_theme.md';
 import characterNameMd from './skeletons/character_name.md';
 import oneLineStoryMd from './prompts/one_line_story.md';
+import ideaSeedReviewMd from './prompts/idea_seed_review.md';
 import { splitCardModule, type CardModule } from '../lib/cardModule';
 import { CATEGORY } from '../lib/keys';
 
@@ -126,6 +127,9 @@ export const WRITING_STYLE_PROMPT =
 
 /** 「导向」空对话时的「一句话故事」种子生成（一次性、非流式）。 */
 export const ONE_LINE_STORY_PROMPT = oneLineStoryMd.trim();
+
+/** 独立审核一句话故事候选，避免生成模型只顾追求猎奇。 */
+export const IDEA_SEED_REVIEW_PROMPT = ideaSeedReviewMd.trim();
 
 /** 润色（全局场景，一次性）。 */
 export const POLISH_PROMPT =
