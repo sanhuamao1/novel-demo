@@ -53,3 +53,13 @@
 - 已进行静态代码检查与差异审查。
 - Jest、TypeScript 全项目检查和 ESLint 尚未运行：压缩包不包含 `node_modules`，当前执行环境未安装项目依赖。
 - 需在本地执行 `npm ci` 后运行 `npm test -- --runInBand`、`npm run typecheck`、`npm run lint`。
+
+
+## 阶段 3：架构审查完成，重构待确认
+
+- 审查基线：`react-native-app-phase2.zip`。
+- 新增 `docs/AI_ARCHITECTURE_AUDIT.md`：当前文件职责、调用关系、分级问题、逐文件迁移建议与验收标准。
+- 新增 `docs/AI_ARCHITECTURE_PROPOSAL.md`：目标目录结构、依赖方向与 3A–3E 迁移批次。
+- 当前确认的高优先级问题：`conversationStore.ts` 职责过载；`tools/index.ts` 混合工具 schema/权限/执行；`stages.ts` 混合阶段提示词/进度/草稿采纳/作品创建；`lib/sse.ts` 反向依赖 `ai/wireLog.ts`；UI 直接依赖多个 AI 内部模块。
+- 本次只新增架构文档并更新开发计划/状态；未移动文件、未改业务逻辑、未改提示词、未改工具 schema、未改数据库。
+- 下一步：确认目标结构后，从 3A 稳定入口开始实施，再拆分会话与工具模块。
