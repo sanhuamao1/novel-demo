@@ -47,6 +47,8 @@ type Props = {
   capabilityKey?: string;
   /** Hide sessions bound to these capabilities (e.g. 导向 stages in 常规). */
   excludeCapabilityKeys?: string[];
+  /** Include 导向 stage sessions in the list (global 起书 history). */
+  includeStageSessions?: boolean;
   /** preset id → name (for custom preset labels). */
   presetNames?: Map<string, string>;
   activeSessionId: string | null;
@@ -135,6 +137,7 @@ export const SessionSwitcherSheet = memo(function SessionSwitcherSheetView({
   scope = 'book',
   capabilityKey,
   excludeCapabilityKeys,
+  includeStageSessions,
   presetNames,
   activeSessionId,
   onSelect,
@@ -178,14 +181,14 @@ export const SessionSwitcherSheet = memo(function SessionSwitcherSheetView({
       return;
     }
     const db = await getDb();
-    const all = await listSessions(db, bookId);
+    const all = await listSessions(db, bookId, { includeStageSessions });
     let next = capabilityKey ? all.filter(s => s.capability_key === capabilityKey) : all;
     if (excludeKey) {
       const excluded = new Set(excludeKey.split('\u0001'));
       next = next.filter(s => !excluded.has(s.capability_key));
     }
     setSessions(next);
-  }, [bookId, scope, capabilityKey, excludeKey]);
+  }, [bookId, scope, capabilityKey, excludeKey, includeStageSessions]);
 
   useEffect(() => {
     if (!visible) {

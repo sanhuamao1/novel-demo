@@ -241,8 +241,15 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
       filled.add(row.key);
     }
   }
+  const startedRows = await queryAll<{ n: number }>(
+    db,
+    `SELECT COUNT(*) AS n FROM ai_sessions
+      WHERE book_id = ? AND stage_key IN ('idea', 'work') AND turn_count > 0`,
+    [bookId],
+  );
+  const ideaStarted = Number(startedRows[0]?.n ?? 0) > 0;
   return {
-    idea: filled.has(CATEGORY.work),
+    idea: filled.has(CATEGORY.work) || ideaStarted,
     work: filled.has(CATEGORY.work),
     character: filled.has(CATEGORY.character),
     world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
@@ -278,8 +285,13 @@ export function resolveLandingView(
 ): number {
   const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
   if (!workDone) {
-    const ideaIdx = progress.stages.findIndex(stage => stage.key === 'idea' && stage.enabled);
-    return ideaIdx >= 0 ? ideaIdx + 1 : 0;
+    const ideaStage = progress.stages.find(stage => stage.key === 'idea' && stage.enabled);
+    if (ideaStage && !ideaStage.done) {
+      const ideaIdx = progress.stages.findIndex(stage => stage.key === 'idea' && stage.enabled);
+      return ideaIdx >= 0 ? ideaIdx + 1 : 0;
+    }
+    const workIdx = progress.stages.findIndex(stage => stage.key === 'work' && stage.enabled);
+    return workIdx >= 0 ? workIdx + 1 : 0;
   }
   const savedKey = normalizeStageKey(savedStageKey);
   if (savedKey && savedKey !== 'idea') {

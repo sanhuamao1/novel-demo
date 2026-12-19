@@ -136,6 +136,22 @@ describe('deriveStageProgress', () => {
     expect(progress.currentIndex).toBe(0);
   });
 
+  it('marks 灵感 done (but not 作品) once an idea/work session has a turn', async () => {
+    const db = makeDb(sql => {
+      if (sql.includes('lore_categories')) {
+        return [];
+      }
+      if (sql.includes('ai_sessions')) {
+        return [{ n: 1 }];
+      }
+      return [];
+    });
+    const progress = await deriveStageProgress(db, 'b1');
+    expect(progress.stages[0].done).toBe(true);
+    expect(progress.stages[1].done).toBe(false);
+    expect(progress.currentIndex).toBe(1);
+  });
+
   it('marks 灵感 and 作品 done once the work card exists', async () => {
     const progress = await deriveStageProgress(makeProgressDb({ work: '正文' }), 'b1');
     expect(progress.stages[0].done).toBe(true);
@@ -170,6 +186,21 @@ describe('resolveLandingView', () => {
     const progress = await progressWith({});
     expect(resolveLandingView(progress, 'character')).toBe(1);
     expect(resolveLandingView(progress, '')).toBe(1);
+  });
+
+  it('moves to 作品 once 灵感 is done without a work card', async () => {
+    const db = makeDb(sql => {
+      if (sql.includes('lore_categories')) {
+        return [];
+      }
+      if (sql.includes('ai_sessions')) {
+        return [{ n: 1 }];
+      }
+      return [];
+    });
+    const progress = await deriveStageProgress(db, 'b1');
+    expect(resolveLandingView(progress, 'idea')).toBe(2);
+    expect(resolveLandingView(progress, '')).toBe(2);
   });
 
   it('leaves a saved 灵感 once the work card exists', async () => {

@@ -88,13 +88,23 @@ export async function createSession(
   };
 }
 
-/** Sessions shown in a switcher: only regular chats that sent at least a turn. */
-export async function listSessions(db: DB, bookId: string | null): Promise<AiSessionRow[]> {
+export type ListSessionsOptions = {
+  /** Include 导向 stage sessions (global 起书 history). */
+  includeStageSessions?: boolean;
+};
+
+/** Sessions shown in a switcher: only chats that sent at least a turn. */
+export async function listSessions(
+  db: DB,
+  bookId: string | null,
+  options: ListSessionsOptions = {},
+): Promise<AiSessionRow[]> {
   const scope = scopeClause(bookId);
+  const stageClause = options.includeStageSessions ? '' : ' AND stage_key IS NULL';
   return queryAll<AiSessionRow>(
     db,
     `SELECT * FROM ai_sessions
-      WHERE ${scope.sql} AND stage_key IS NULL AND turn_count > 0
+      WHERE ${scope.sql}${stageClause} AND turn_count > 0
       ORDER BY pinned DESC, last_message_at DESC, created_at DESC`,
     scope.params,
   );

@@ -186,6 +186,34 @@ export function BookIdeaScreen() {
   /** Session resolved last time, so returning (e.g. from card detail) reuses it. */
   const resolvedSessionIdRef = useRef<string | null>(null);
 
+  const sessionId = session?.id ?? null;
+
+  const modelChoice = useMemo(
+    () =>
+      chooseModel({
+        configs,
+        session: session
+          ? { ai_config_id: session.ai_config_id, model: session.model }
+          : null,
+        lastUsed,
+      }),
+    [configs, session, lastUsed],
+  );
+
+  const seedModel = useMemo(
+    () =>
+      modelChoice.configId
+        ? { configId: modelChoice.configId, model: modelChoice.model }
+        : null,
+    [modelChoice.configId, modelChoice.model],
+  );
+  const {
+    seeds,
+    loading: seedsLoading,
+    refresh: refreshSeeds,
+    clear: clearSeeds,
+  } = useIdeaSeeds(seedModel);
+
   const load = useCallback(async () => {
     setLoading(true);
     const db = await getDb();
@@ -215,9 +243,11 @@ export function BookIdeaScreen() {
     setTracesByMessage(groupTraces(traceRows));
     setCanCreate(hasWorkCard(cards));
     setStreaming(false);
+    clearSeeds();
+    seedsRequestedRef.current = rows.length > 0;
     setLoading(false);
     stickToBottomRef.current = true;
-  }, [sessionIdParam]);
+  }, [sessionIdParam, clearSeeds]);
 
   useFocusEffect(
     useCallback(() => {
@@ -228,34 +258,6 @@ export function BookIdeaScreen() {
       return () => setActiveSession(null);
     }, [load]),
   );
-
-  const sessionId = session?.id ?? null;
-
-  const modelChoice = useMemo(
-    () =>
-      chooseModel({
-        configs,
-        session: session
-          ? { ai_config_id: session.ai_config_id, model: session.model }
-          : null,
-        lastUsed,
-      }),
-    [configs, session, lastUsed],
-  );
-
-  const seedModel = useMemo(
-    () =>
-      modelChoice.configId
-        ? { configId: modelChoice.configId, model: modelChoice.model }
-        : null,
-    [modelChoice.configId, modelChoice.model],
-  );
-  const {
-    seeds,
-    loading: seedsLoading,
-    refresh: refreshSeeds,
-    clear: clearSeeds,
-  } = useIdeaSeeds(seedModel);
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -590,8 +592,12 @@ export function BookIdeaScreen() {
     setHistoryOpen(false);
     setInput('');
     resolvedSessionIdRef.current = null;
-    navigation.setParams({ sessionId: undefined });
-  }, [navigation]);
+    if (sessionIdParam) {
+      navigation.setParams({ sessionId: undefined });
+    } else {
+      load().catch(error => console.log('[Moxia] reload book idea failed', error));
+    }
+  }, [sessionIdParam, navigation, load]);
 
   const handleHistoryChanged = useCallback(() => {}, []);
   const handleCloseHistory = useCallback(() => setHistoryOpen(false), []);
@@ -608,20 +614,18 @@ export function BookIdeaScreen() {
         <Text style={styles.title} numberOfLines={1}>
           {session?.title && session.title !== '未命名会话' ? session.title : '导向'}
         </Text>
-        {sessionIdParam ? (
-          <Pressable
-            onPress={() => {
-              handleNewIdea().catch(error =>
-                console.log('[Moxia] new idea failed', error),
-              );
-            }}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="新对话"
-            style={({ pressed }) => [styles.headerIcon, pressed && styles.headerIconPressed]}>
-            <PlusGlyph color={colors.accent} size={18} />
-          </Pressable>
-        ) : null}
+        <Pressable
+          onPress={() => {
+            handleNewIdea().catch(error =>
+              console.log('[Moxia] new idea failed', error),
+            );
+          }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="新对话"
+          style={({ pressed }) => [styles.headerIcon, pressed && styles.headerIconPressed]}>
+          <PlusGlyph color={colors.accent} size={18} />
+        </Pressable>
         <Pressable
           onPress={() => setHistoryOpen(true)}
           hitSlop={8}
@@ -724,6 +728,7 @@ export function BookIdeaScreen() {
         visible={historyOpen}
         bookId={null}
         scope="global"
+        includeStageSessions
         activeSessionId={session?.id ?? null}
         onSelect={handleHistorySelect}
         onChanged={handleHistoryChanged}

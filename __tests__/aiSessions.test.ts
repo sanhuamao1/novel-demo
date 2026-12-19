@@ -3,7 +3,7 @@
  */
 
 import type { DB } from '@op-engineering/op-sqlite';
-import { findLatestByStage, setBookId } from '../src/db/repos/aiSessions';
+import { findLatestByStage, listSessions, setBookId } from '../src/db/repos/aiSessions';
 
 type FakeRow = Record<string, unknown>;
 type Handler = (sql: string, params: unknown[]) => FakeRow[];
@@ -40,6 +40,22 @@ describe('findLatestByStage', () => {
     await findLatestByStage(db, null, 'setup');
     expect(calls[0].sql).toContain('book_id IS NULL');
     expect(calls[0].params).toEqual(['setup']);
+  });
+});
+
+describe('listSessions', () => {
+  it('excludes stage sessions by default', async () => {
+    const { db, calls } = makeDb(() => []);
+    await listSessions(db, null);
+    expect(calls[0].sql).toContain('stage_key IS NULL');
+    expect(calls[0].sql).toContain('book_id IS NULL');
+  });
+
+  it('includes stage sessions when asked (global 导向 history)', async () => {
+    const { db, calls } = makeDb(() => []);
+    await listSessions(db, null, { includeStageSessions: true });
+    expect(calls[0].sql).not.toContain('stage_key IS NULL');
+    expect(calls[0].sql).toContain('turn_count > 0');
   });
 });
 
