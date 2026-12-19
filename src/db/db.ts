@@ -131,7 +131,9 @@ async function openAndInit(): Promise<DB> {
   await instance.execute('PRAGMA foreign_keys = ON');
   await syncPresetData(instance);
   await seed(instance);
-  await logBootStats(instance);
+  if (__DEV__) {
+    await logBootStats(instance);
+  }
   return instance;
 }
 

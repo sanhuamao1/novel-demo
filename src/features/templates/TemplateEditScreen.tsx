@@ -118,7 +118,7 @@ export function TemplateEditScreen() {
       });
     }
     originalRef.current = { name: trimmedName, content: contentRef.current };
-  }, [isNew, template]);
+  }, [isNew, template, contentRef]);
 
   const guard = useUnsavedChangesGuard({
     isDirty,

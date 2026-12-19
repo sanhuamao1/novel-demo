@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 type Options = {
@@ -56,5 +56,5 @@ export function useAutosave({ save, delay = 1500 }: Options) {
 
   useEffect(() => cancel, [cancel]);
 
-  return { schedule, flush, cancel };
+  return useMemo(() => ({ schedule, flush, cancel }), [schedule, flush, cancel]);
 }

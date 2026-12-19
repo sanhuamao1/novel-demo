@@ -247,7 +247,7 @@ export function ItemEditScreen() {
       contentRef.current === baseline.content &&
       JSON.stringify(aliasesRef.current) === baseline.aliases
     );
-  }, []);
+  }, [contentRef]);
 
   /**
    * Runs once when the screen is being left: flush pending edits, or — for a
@@ -269,7 +269,7 @@ export function ItemEditScreen() {
         console.log('[Moxia] discard empty item failed', error);
       }
     }
-  }, [autosave.cancel, autosave.flush, isUntouchedNewCard]);
+  }, [autosave, isUntouchedNewCard]);
 
   /** Explicit save from the header: persist immediately, then leave. */
   const handleSaveAndExit = useCallback(() => {
@@ -279,7 +279,7 @@ export function ItemEditScreen() {
     autosave.flush().finally(() => {
       navigation.goBack();
     });
-  }, [autosave.cancel, autosave.flush, navigation]);
+  }, [autosave, navigation]);
 
   /** Jump to the AI Tab with a category generation prompt pre-filled. */
   const handleOpenAi = useCallback(() => {
@@ -300,7 +300,7 @@ export function ItemEditScreen() {
         .getParent<BottomTabNavigationProp<TabParamList>>()
         ?.navigate('Ai', target);
     });
-  }, [autosave.cancel, autosave.flush, navigation]);
+  }, [autosave, navigation]);
 
   useEffect(() => {
     const sub = navigation.addListener('beforeRemove', event => {
@@ -328,7 +328,7 @@ export function ItemEditScreen() {
       setTitle(value);
       autosave.schedule();
     },
-    [autosave.schedule],
+    [autosave],
   );
 
   const handleChangeContent = useCallback(
@@ -336,7 +336,7 @@ export function ItemEditScreen() {
       handleChangeText(value);
       autosave.schedule();
     },
-    [handleChangeText, autosave.schedule],
+    [handleChangeText, autosave],
   );
 
   const handleHeading = useCallback(
@@ -344,18 +344,18 @@ export function ItemEditScreen() {
       heading(level);
       autosave.schedule();
     },
-    [heading, autosave.schedule],
+    [heading, autosave],
   );
 
   const handleUnordered = useCallback(() => {
     unordered();
     autosave.schedule();
-  }, [unordered, autosave.schedule]);
+  }, [unordered, autosave]);
 
   const handleOrdered = useCallback(() => {
     ordered();
     autosave.schedule();
-  }, [ordered, autosave.schedule]);
+  }, [ordered, autosave]);
 
   const handleAddAlias = useCallback(
     (value: string) => {
@@ -368,7 +368,7 @@ export function ItemEditScreen() {
       setAliases(next);
       autosave.schedule();
     },
-    [autosave.schedule],
+    [autosave],
   );
 
   const handleRemoveAlias = useCallback(
@@ -378,7 +378,7 @@ export function ItemEditScreen() {
       setAliases(next);
       autosave.schedule();
     },
-    [autosave.schedule],
+    [autosave],
   );
 
   const deferredContent = useDeferredValue(content);

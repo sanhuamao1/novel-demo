@@ -238,7 +238,7 @@ export function ChapterEditorScreen() {
       return () => {
         autosave.flush().catch(() => {});
       };
-    }, [autosave.flush]),
+    }, [autosave]),
   );
 
   const handleSelectionChange = useCallback((event: TextInputSelectionChangeEvent) => {
@@ -297,12 +297,12 @@ export function ChapterEditorScreen() {
   const handleBack = useCallback(async () => {
     await autosave.flush();
     navigation.goBack();
-  }, [autosave.flush, navigation]);
+  }, [autosave, navigation]);
 
   const openHistory = useCallback(async () => {
     await autosave.flush();
     navigation.navigate('VersionList', { chapterId });
-  }, [autosave.flush, navigation, chapterId]);
+  }, [autosave, navigation, chapterId]);
 
   const handleSaveVersion = useCallback(
     async (note: string) => {
@@ -317,7 +317,7 @@ export function ChapterEditorScreen() {
         toast.error('存为版本失败，请稍后重试。');
       }
     },
-    [autosave.flush, chapterId, toast],
+    [autosave, chapterId, toast],
   );
 
   const handleChangeTitle = useCallback(
@@ -326,13 +326,13 @@ export function ChapterEditorScreen() {
       setTitle(value);
       autosave.schedule();
     },
-    [autosave.schedule],
+    [autosave],
   );
 
   const toggleView = useCallback(() => {
     autosave.flush().catch(error => console.log('[Moxia] save before view switch failed', error));
     setView(current => (current === 'body' ? 'outline' : 'body'));
-  }, [autosave.flush]);
+  }, [autosave]);
 
   const handleAiAction = useCallback(
     (capabilityKey: string) => {
@@ -392,7 +392,7 @@ export function ChapterEditorScreen() {
       }
       setPolish(null);
     },
-    [polish, autosave.flush, autosave.cancel, chapterId, bookId],
+    [polish, autosave, chapterId, bookId],
   );
 
   const handleGenerateSummary = useCallback(async () => {
