@@ -3,6 +3,7 @@ import type { ChatTool } from '../../lib/aiRequest';
 import { extractAttributes, readSections, sectionTitles } from '../../lib/cardAttributes';
 import { CONTEXT_MAX_CHARS } from '../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../db/sql';
+import { rankCardMatches } from '../../lib/cardSearch';
 
 /**
  * Tools the agent may call.
@@ -59,7 +60,7 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
       '- 根据已有设定内容查找相关卡片。\n' +
       '- 确认某个设定是否已经存在。\n\n' +
       '使用：\n' +
-      '- 按名称查找优先使用 title。\n' +
+      '- 按名称查找优先匹配卡片标题和别名。\n' +
       '- 按内容查找使用 body。\n' +
       '- 需要同时匹配标题和正文时使用 both。\n' +
       '- 需要限制分类时传入 category。\n\n' +
@@ -72,7 +73,7 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
     {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '关键词，匹配标题或正文；省略=不按词过滤' },
+        query: { type: 'string', description: '关键词；默认优先匹配标题和别名，无命中再匹配正文' },
         category: { type: 'string', description: '分类 key 或名称（如 character / 人物），省略=全部分类' },
         in: {
           type: 'string',
@@ -291,6 +292,8 @@ type CardRow = {
   id: string;
   title: string;
   content_md: string;
+  aliases_json?: string | null;
+  updated_at?: number;
   category_key: string | null;
   category_name: string;
 };
@@ -358,25 +361,26 @@ async function runSearch(
   if (query) {
     const like = `%${escapeLike(query)}%`;
     if (scope === 'title') {
-      where.push("i.title LIKE ? ESCAPE '\\'");
-      params.push(like);
+      where.push("(i.title LIKE ? ESCAPE '\\' OR i.aliases_json LIKE ? ESCAPE '\\')");
+      params.push(like, like);
     } else if (scope === 'body') {
       where.push("i.content_md LIKE ? ESCAPE '\\'");
       params.push(like);
     } else {
-      where.push("(i.title LIKE ? ESCAPE '\\' OR i.content_md LIKE ? ESCAPE '\\')");
-      params.push(like, like);
+      where.push("(i.title LIKE ? ESCAPE '\\' OR i.aliases_json LIKE ? ESCAPE '\\' OR i.content_md LIKE ? ESCAPE '\\')");
+      params.push(like, like, like);
     }
   }
   return queryAll<CardRow>(
     ctx.db,
     `SELECT i.id AS id, i.title AS title, i.content_md AS content_md,
+            i.aliases_json AS aliases_json, i.updated_at AS updated_at,
             c.key AS category_key, c.name AS category_name
        FROM lore_items i
        JOIN lore_categories c ON c.id = i.category_id
       WHERE ${where.join(' AND ')}
       ORDER BY i.updated_at DESC
-      LIMIT ${SEARCH_LIMIT}`,
+      LIMIT 500`,
     params,
   );
 }
@@ -398,23 +402,51 @@ async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Pro
     categoryId = resolved.id;
   }
 
-  // Default (in omitted) is title-first: match titles, and only fall back to
-  // body text when no title hits. This keeps identity lookups (e.g. renaming a
-  // character by name) from dragging in every card that merely mentions the
-  // word somewhere in its body.
-  if (query && !scopeRaw) {
-    const byTitle = await runSearch(ctx, categoryId, query, 'title');
-    if (byTitle.length > 0) {
-      return { count: byTitle.length, items: byTitle.map(cardSummary) };
-    }
-    const byBoth = await runSearch(ctx, categoryId, query, 'both');
-    return { count: byBoth.length, items: byBoth.map(cardSummary) };
+  if (!query) {
+    const rows = await runSearch(ctx, categoryId, '', 'both');
+    return { count: rows.length, items: rows.slice(0, SEARCH_LIMIT).map(cardSummary) };
   }
 
   const scope: 'title' | 'body' | 'both' =
-    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'both';
-  const rows = await runSearch(ctx, categoryId, query, scope);
-  return { count: rows.length, items: rows.map(cardSummary) };
+    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'title';
+
+  // A default identity lookup checks titles and aliases first. Only when that
+  // produces no match do we broaden to body text, avoiding noisy mentions.
+  const titleRows = scope === 'body' ? [] : await runSearch(ctx, categoryId, query, 'title');
+  const titleMatches = rankCardMatches(titleRows, query, false);
+  if (scope === 'title') {
+    return {
+      count: titleMatches.length,
+      items: titleMatches.slice(0, SEARCH_LIMIT).map(row => ({
+        ...cardSummary(row),
+        matchedBy: row.match.matchedBy,
+        ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
+      })),
+    };
+  }
+  if (scope !== 'body' && scopeRaw === '' && titleMatches.length > 0) {
+    return {
+      count: titleMatches.length,
+      items: titleMatches.slice(0, SEARCH_LIMIT).map(row => ({
+        ...cardSummary(row),
+        matchedBy: row.match.matchedBy,
+        ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
+      })),
+    };
+  }
+
+  const rows = scope === 'body'
+    ? await runSearch(ctx, categoryId, query, 'body')
+    : await runSearch(ctx, categoryId, query, 'both');
+  const matches = rankCardMatches(rows, query, true);
+  return {
+    count: matches.length,
+    items: matches.slice(0, SEARCH_LIMIT).map(row => ({
+      ...cardSummary(row),
+      matchedBy: row.match.matchedBy,
+      ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
+    })),
+  };
 }
 
 async function listCards(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
