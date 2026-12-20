@@ -123,7 +123,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '终结工具必须单独调用；不要与检索工具或其他终结工具放在同一批调用中。\n' +
       '【卡片格式】\n' +
       '- 一张卡片只对应一个实体。\n' +
-      '- categoryName 用分类名称本身，title 只写名称本身。\n' +
+        '- categoryName 用分类名称本身，title 是卡片标题，人物姓名只放在 title，正文不另写姓名字段。\n' +
       '- 正文只含模板里的小节，顺序照模板，不增删、不合并小节。\n' +
       '- 模板里每个字段的（括号提示）只是填写说明，不是正文：删除括号内容，写成「字段：值」。\n' +
       '- 单选字段只写选中的一项；多选字段用「、」连接，不罗列全部候选。\n' +
@@ -132,6 +132,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '【新建与更新】\n' +
       '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
       '- 更新已有卡片：item 必须带 id；contentMd 写更新后的【完整正文】。\n' +
+        '- 修改名称时必须把新名称写入 title，并保留原卡 id；不要只修改正文中的姓名。用户只要求起名建议时先给候选，用户选定后再更新。\n' +
       '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准；无法确认 id 时按新建处理（不带 id）。\n' +
       '【内容质量要求】\n' +
       '- 产出内容必须以用户提供的灵感和已经确认的信息为依据。\n' +
@@ -154,7 +155,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
             properties: {
               id: { type: 'string', description: '更新已有卡时填其真实 id；新建卡省略' },
               categoryName: { type: 'string', description: '分类名称，如「人物」「作品」' },
-              title: { type: 'string', description: '卡片标题（名称本身）' },
+                title: { type: 'string', description: '卡片标题。改名时填写新名称，人物姓名以此为准' },
               contentMd: { type: 'string', description: '完整 Markdown 正文' },
             },
             required: ['categoryName', 'title', 'contentMd'],

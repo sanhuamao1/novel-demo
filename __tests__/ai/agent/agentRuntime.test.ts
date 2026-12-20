@@ -47,6 +47,31 @@ beforeEach(() => {
 });
 
 describe('runAgent tool loop', () => {
+  it('retries an empty response after retrieval', async () => {
+    queueResponses([
+      { content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [toolCall('read-1', 'search_cards', { query: '锦衣卫' })] },
+      { content: '', reasoning: '思考', finishReason: 'stop', toolCalls: [] },
+      { content: '候选名字有沈砚、陆昭。', reasoning: '', finishReason: 'stop', toolCalls: [] },
+    ]);
+    (executeTool as unknown as jest.Mock).mockResolvedValue('{"items":[]}');
+    const onFinal = jest.fn();
+    const onError = jest.fn();
+    runAgent({ config, tools: AGENT_TOOLS, system: 'system', history: [{ role: 'user', content: '给锦衣卫想个名字' }], toolContext, onFinal, onError });
+    await flushAsyncWork();
+    expect(onFinal).toHaveBeenCalledWith({ kind: 'text', text: '候选名字有沈砚、陆昭。' });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports repeated empty responses as an error', async () => {
+    const empty: ChatResult = { content: '', reasoning: '', finishReason: 'stop', toolCalls: [] };
+    queueResponses([empty, empty, empty]);
+    const onFinal = jest.fn();
+    const onError = jest.fn();
+    runAgent({ config, tools: AGENT_TOOLS, system: 'system', history: [], toolContext, onFinal, onError });
+    await flushAsyncWork();
+    expect(onFinal).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+  });
   it('returns a useful message when a forced final response contains invalid mixed calls', async () => {
     queueResponses([{
       content: '', reasoning: '', finishReason: 'tool_calls',

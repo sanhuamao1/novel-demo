@@ -14,6 +14,8 @@ import { parseToolError } from '../tools/executors/toolErrors';
 import { agentResultFromTerminal, type AgentResult } from '../result/agentResult';
 import { parseTaskState, type TaskState } from '../task/taskState';
 import { resolvedQuestionTopic } from '../task/collaboration';
+import { queryOne } from '../../../db/sql';
+import { repairCharacterRename } from '../../../lib/cardRename';
 
 /**
  * Agent turn engine.
@@ -269,6 +271,7 @@ export function runAgent(args: AgentRunArgs): () => void {
     // Repeated identical tool calls within one turn are served from cache, so a
     // model that re-searches the same term doesn't burn steps re-querying.
     const toolCache = new Map<string, string>();
+    let emptyRetries = 0;
 
     try {
       for (let step = 0; step <= maxSteps; step += 1) {
@@ -344,6 +347,7 @@ export function runAgent(args: AgentRunArgs): () => void {
           resolvedQuestionTopic(taskState, proposedTerminal.question.topic);
         const isValidTerminalBatch =
           terminalCall !== null &&
+          proposedTerminal !== null &&
           readCalls.length === 0 &&
           !repeatedQuestion &&
           allowedToolNames.has(terminalCall.function.name);
@@ -364,6 +368,21 @@ export function runAgent(args: AgentRunArgs): () => void {
           } else {
             finalResult = { kind: 'question', question: agentResult.question, preamble };
           }
+          if (finalResult.kind === 'cards' && args.toolContext.bookId && args.taskUserText) {
+            const items = await Promise.all(finalResult.items.map(async card => {
+              if (!card.id) return card;
+              const existing = await queryOne<{ title: string }>(args.toolContext.db,
+                `SELECT i.title FROM lore_items i JOIN lore_categories c ON c.id = i.category_id
+                 WHERE i.id = ? AND i.book_id = ? AND c.key = 'character'`,
+                [card.id, args.toolContext.bookId]);
+              const selectedName = taskState?.questions.some(q => q.status === 'answered') &&
+                /起名|取名|名字|命名|姓名/.test(taskState.goal) && /：/.test(args.taskUserText ?? '');
+              return existing ? repairCharacterRename(card, existing.title,
+                (selectedName ? '改名 ' : '') + (args.taskUserText ?? '')) : card;
+            }));
+            if (cancelled) return;
+            finalResult = { ...finalResult, items };
+          }
           cancelled = true;
           args.onPhase?.(null);
           args.onFinal(finalResult);
@@ -377,6 +396,15 @@ export function runAgent(args: AgentRunArgs): () => void {
           !useTools ||
           (forcedFinal && !isValidTerminalBatch)
         ) {
+          const visible = stripToolCallMarkup(result.content ?? '').trim();
+          if (!visible && toolCalls.length === 0) {
+            if (emptyRetries < 2 && step < maxSteps) {
+              emptyRetries++;
+              working.push({ role: 'user', content: '上一响应没有可见内容。请根据已有检索结果继续，直接给出回答或调用合适的终结工具。' });
+              continue;
+            }
+            throw new Error('模型未返回有效内容，请重试。');
+          }
           cancelled = true;
           args.onPhase?.(null);
           args.onFinal({ kind: 'text', text: stripToolCallMarkup(result.content) || '本次请求未能生成有效结果，请重试。' });
@@ -412,7 +440,7 @@ export function runAgent(args: AgentRunArgs): () => void {
             });
           } else if (isTerminalTool(call.function.name)) {
             toolResult = JSON.stringify({
-              error: '终结工具必须单独调用。本轮已先执行同批读取工具，请根据读取结果重新提交一个终结工具。',
+              error: '终结工具必须单独调用且参数有效。请检查卡片内容或问题选项后重新提交。',
               errorCode: 'terminal_deferred',
               retryable: false,
             });

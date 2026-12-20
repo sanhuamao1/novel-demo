@@ -634,6 +634,21 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       PRIMARY KEY (book_id, memory_key)
     )`);
   },
+  // Remove the redundant name field from the built-in character skeleton only.
+  async (db: DB) => {
+    const result = await db.execute("SELECT id, content FROM md_templates WHERE key = 'character'");
+    for (const row of (result.rows ?? []) as { id: string; content: string }[]) {
+      const next = row.content
+        .replace(/^- 姓名：[ \t]*\r?\n/m, '')
+        .replaceAll('- 姓名、年龄、外貌、身份。', '- 年龄、外貌、身份。')
+        .replace('1. 姓名应符合人物身份、时代、地域和文化背景。',
+          '1. 人物姓名使用卡片标题，须符合人物身份、时代、地域和文化背景。正文不另设姓名字段。');
+      if (next !== row.content) {
+        await db.execute('UPDATE md_templates SET content = ?, updated_at = ? WHERE id = ?',
+          [next, Date.now(), row.id]);
+      }
+    }
+  },
 ];
 
 export type LegacyRelationLine = {
