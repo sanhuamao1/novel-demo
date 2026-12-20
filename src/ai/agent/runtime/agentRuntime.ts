@@ -13,6 +13,7 @@ import { executeTool, isTerminalTool, type ToolContext } from '../tools';
 import { parseToolError } from '../tools/executors/toolErrors';
 import { agentResultFromTerminal, type AgentResult } from '../result/agentResult';
 import { parseTaskState, type TaskState } from '../task/taskState';
+import { resolvedQuestionTopic } from '../task/collaboration';
 
 /**
  * Agent turn engine.
@@ -338,9 +339,15 @@ export function runAgent(args: AgentRunArgs): () => void {
         // read call, return an explicit deferred result for terminal calls, and
         // let the model submit its final result on the next step with the data.
         const terminalCall = terminalCalls.length === 1 ? terminalCalls[0] : null;
+        const proposedTerminal = terminalCall
+          ? agentResultFromTerminal(terminalCall.function.name, terminalCall.function.arguments)
+          : null;
+        const repeatedQuestion = proposedTerminal?.kind === 'question' &&
+          resolvedQuestionTopic(taskState, proposedTerminal.question.topic);
         const isValidTerminalBatch =
           terminalCall !== null &&
           readCalls.length === 0 &&
+          !repeatedQuestion &&
           allowedToolNames.has(terminalCall.function.name);
         if (isValidTerminalBatch && terminalCall) {
           const terminal = terminalCall;
@@ -397,6 +404,12 @@ export function runAgent(args: AgentRunArgs): () => void {
             toolResult = JSON.stringify({
               error: `当前执行阶段不允许调用工具 ${call.function.name}。请使用当前可用工具，或直接完成本轮。`,
               errorCode: 'tool_not_available',
+              retryable: false,
+            });
+          } else if (isTerminalTool(call.function.name) && repeatedQuestion && call === terminalCall) {
+            toolResult = JSON.stringify({
+              error: '该主题的问题已经回答或跳过。请继续任务；确需重新询问时先更新任务状态。',
+              errorCode: 'question_resolved',
               retryable: false,
             });
           } else if (isTerminalTool(call.function.name)) {

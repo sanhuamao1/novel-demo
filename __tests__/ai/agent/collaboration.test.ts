@@ -1,4 +1,4 @@
-import { applyQuestionAnswer, recordQuestion } from '../../../src/ai/agent/task/collaboration';
+import { applyQuestionAnswer, recordQuestion, resolvedQuestionTopic } from '../../../src/ai/agent/task/collaboration';
 import type { ReplyQuestion } from '../../../src/lib/question';
 
 const question: ReplyQuestion = {
@@ -13,6 +13,7 @@ it('records a question and closes it with the user selection', () => {
   expect(answered?.questions[0].status).toBe('answered');
   expect(answered?.decisions[0]).toMatchObject({ key: '职业', value: '记者', source: 'user' });
   expect(answered?.status).toBe('active');
+  expect(resolvedQuestionTopic(answered, '职业')).toBe(true);
 });
 
 it('keeps skipped choices unconfirmed and ignores unrelated messages', () => {
@@ -20,5 +21,7 @@ it('keeps skipped choices unconfirmed and ignores unrelated messages', () => {
   const skipped = applyQuestionAnswer(pending, question, '这个先不定，由你替我决定');
   expect(skipped?.questions[0].status).toBe('skipped');
   expect(skipped?.decisions).toHaveLength(0);
+  expect(resolvedQuestionTopic(skipped, '职业')).toBe(true);
+  expect(resolvedQuestionTopic(skipped, '结局')).toBe(false);
   expect(applyQuestionAnswer(pending, question, '换个话题')).toBe(pending);
 });

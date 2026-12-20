@@ -18,6 +18,12 @@ export function recordQuestion(state: TaskState | null, question: ReplyQuestion,
   };
 }
 
+/** Reopening a resolved topic requires an explicit state update first. */
+export function resolvedQuestionTopic(state: TaskState | null, topic: string): boolean {
+  if (!state || !topic.trim()) return false;
+  return state.questions.some(q => q.id === topic && (q.status === 'answered' || q.status === 'skipped'));
+}
+
 /** Match the existing question UI's formatted answer to its preceding question. */
 export function applyQuestionAnswer(state: TaskState | null, rawQuestion: unknown, text: string): TaskState | null {
   if (!state || !rawQuestion || typeof rawQuestion !== 'object') return state;
