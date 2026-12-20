@@ -8,7 +8,7 @@ import {
   type ChatTool,
   type ToolCall,
 } from '../../core/transport/sse';
-import { estimateTokens } from '../../context/budget/tokenEstimate';
+import { contextBudget, estimateMessages, trimToolResults } from '../../context/budget/contextBudget';
 import { executeTool, isTerminalTool, type ToolContext } from '../tools';
 import { parseToolError } from '../tools/executors/toolErrors';
 import { agentResultFromTerminal, type AgentResult } from '../result/agentResult';
@@ -179,19 +179,6 @@ function phaseLabel(name: string, rawArgs: string): string {
   }
 }
 
-function workingTokenEstimate(system: string | null, messages: ChatMessage[]): number {
-  let total = estimateTokens(system ?? '');
-  for (const message of messages) {
-    total += estimateTokens(message.content ?? '') + 4;
-    if (message.tool_calls) {
-      for (const call of message.tool_calls) {
-        total += estimateTokens(call.function.name) + estimateTokens(call.function.arguments) + 8;
-      }
-    }
-  }
-  return total;
-}
-
 /** Resolve into `ChatResult`; falls back to non-streaming on a dead connection. */
 function streamStep(
   config: ChatConfig,
@@ -254,7 +241,10 @@ export function runAgent(args: AgentRunArgs): () => void {
     ? Math.max(0, Math.floor(requestedMaxSteps))
     : DEFAULT_MAX_STEPS;
   const requestedBudget = args.maxTokensBudget ?? DEFAULT_TOKEN_BUDGET;
-  const budget = Number.isFinite(requestedBudget) ? Math.max(0, requestedBudget) : DEFAULT_TOKEN_BUDGET;
+  const limits = contextBudget(args.config.model, args.config.max_tokens,
+    Number.isFinite(requestedBudget) ? Math.max(0, requestedBudget) : DEFAULT_TOKEN_BUDGET);
+  const budget = limits.input;
+  const requestConfig = { ...args.config, max_tokens: limits.output };
   const toolList = args.tools && args.tools.length > 0 ? args.tools : null;
   let taskState = args.taskState ?? null;
 
@@ -285,7 +275,12 @@ export function runAgent(args: AgentRunArgs): () => void {
         if (cancelled) {
           return;
         }
-        const overBudget = workingTokenEstimate(args.system, working) > budget;
+        const systemMessage: ChatMessage[] = args.system ? [{ role: 'system', content: args.system }] : [];
+        const overBudget = estimateMessages([...systemMessage, ...working], toolList) > budget;
+        if (overBudget) {
+          const trimmed = trimToolResults([...systemMessage, ...working], budget, toolList);
+          working.splice(0, working.length, ...trimmed.slice(systemMessage.length));
+        }
         const forcedFinal = step >= maxSteps || overBudget;
         // When retrieval is disabled by the step/token budget, retain terminal
         // output tools so structured drafts and author questions still work.
@@ -301,10 +296,13 @@ export function runAgent(args: AgentRunArgs): () => void {
           messages.push({ role: 'system', content: systemText });
         }
         messages.push(...working);
+        if (estimateMessages(messages, useTools) > budget) {
+          throw new Error('当前请求超出上下文预算，请缩短输入或开启新会话。');
+        }
 
         args.onStepStart?.();
         const result = await streamStep(
-          args.config,
+          requestConfig,
           messages,
           useTools,
           {

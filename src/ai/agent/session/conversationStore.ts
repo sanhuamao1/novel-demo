@@ -59,6 +59,9 @@ import { getThinking } from '../../state/thinkingStore';
 import { appendTrace } from '../../../db/repos/aiTraces';
 import { queryOne } from '../../../db/sql';
 import * as wireLog from '../../core/observability/wireLog';
+import { contextBudget, estimateMessages } from '../../context/budget/contextBudget';
+import { compactHistory, restoreHistorySummary, taskStateFromMetadata, type HistoryEntry } from '../../context/turn/historyMemory';
+import { loadBookMemory, saveBookMemory } from '../../context/turn/bookMemory';
 
 export type LiveStep = {
   kind: 'tool';
@@ -435,7 +438,9 @@ async function sendLocked(
     session: current,
     thinking: getThinking(),
   });
-  const { model, requestConfig, supportsTools } = resolved;
+  const { model, supportsTools } = resolved;
+  const limitsForRequest = contextBudget(resolved.requestConfig.model, resolved.requestConfig.max_tokens, 120_000);
+  const requestConfig = { ...resolved.requestConfig, max_tokens: limitsForRequest.output };
 
   const allowedTools = supportsTools
     ? getAgentTools({ bookId: current.book_id, stageKey: current.stage_key })
@@ -506,7 +511,7 @@ async function sendLocked(
     turnRefs,
     turnRender,
   });
-  await createMessage(db, {
+  const userMessage = await createMessage(db, {
     sessionId: current.id,
     role: 'user',
     content: text,
@@ -529,14 +534,18 @@ async function sendLocked(
       taskState = applyQuestionAnswer(taskState, JSON.parse(previousAssistant.meta_json).question, text);
     } catch { /* Older messages may contain invalid metadata. */ }
   }
-  const historyMessages: ChatMessage[] = [];
+  let historyMessages: ChatMessage[] = [];
+  const historyEntries: HistoryEntry[] = [];
   for (const message of history) {
     if (message.id === assistant.id) {
       continue;
     }
     // `content` holds text only; cards/question turns have empty content and are
     // not replayed (there is no JSON to imitate anymore). User text is always kept.
+    const snapshot = message.role === 'assistant' && message.status === 'done'
+      ? taskStateFromMetadata(message.meta_json) : null;
     if (message.role === 'system' || !message.content) {
+      if (snapshot && historyEntries.length) historyEntries[historyEntries.length - 1].taskState = snapshot;
       continue;
     }
     // Re-attach a turn's frozen `@` associations to its user message so later
@@ -551,7 +560,9 @@ async function sendLocked(
         content = `${content}\n\n${turn.hint}`;
       }
     }
-    historyMessages.push({ role: message.role, content });
+    const entry: HistoryEntry = { id: message.id, original: message.content, message: { role: message.role, content }, taskState: snapshot };
+    historyEntries.push(entry);
+    historyMessages.push(entry.message);
   }
 
   // Attach a compact index of the session's adopted cards to THIS turn's user
@@ -571,6 +582,20 @@ async function sendLocked(
       }
     }
   }
+
+  // Keep the index attached to the current turn when history is compacted.
+  if (historyEntries.length && historyMessages.length === historyEntries.length) {
+    historyEntries[historyEntries.length - 1].message = historyMessages[historyMessages.length - 1];
+  }
+  const bookMemory = await loadBookMemory(db, current.book_id).catch(() => '');
+  const liveSystem = [system, bookMemory, supportsTools ? TASK_RULES : '',
+    supportsTools ? COLLABORATION_RULES : '', supportsTools ? RETRIEVAL_POLICY : '',
+    taskState ? JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n');
+  const limits = contextBudget(requestConfig.model, requestConfig.max_tokens, 120_000);
+  const reserved = estimateMessages([{ role: 'system', content: liveSystem }],
+    supportsTools ? [...allowedTools, TASK_STATE_TOOL] : []) + 1024;
+  const compacted = compactHistory(historyEntries, Math.max(0, limits.input - reserved), restoreHistorySummary(history));
+  historyMessages = compacted.messages;
 
   const runtime: Runtime = {
     sessionId: current.id,
@@ -666,6 +691,7 @@ async function sendLocked(
       const type = result?.kind ?? 'text';
       const meta: Record<string, unknown> = {
         ...baseMeta,
+        ...(status === 'done' && compacted.summary ? { historySummary: compacted.summary } : {}),
         ...(status === 'done' && taskState ? { taskState } : {}),
         type,
         ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
@@ -686,6 +712,10 @@ async function sendLocked(
       await persistChain;
       await updateContent(db, assistant.id, content);
       await setStatus(db, assistant.id, status, JSON.stringify(meta));
+      if (status === 'done') {
+        await saveBookMemory(db, current.book_id, userMessage.id,
+          text, taskState).catch(error => console.log('[Moxia] save book memory failed', error));
+      }
       await touch(db, current.id, runtime.turnCount + 1);
     } catch (error) {
       console.log('[Moxia] finalize AI message failed', error);
@@ -749,7 +779,7 @@ async function sendLocked(
     const abortRun = runAgent({
       config: requestConfig,
       tools: [...allowedTools, TASK_STATE_TOOL],
-      system: [system, TASK_RULES, COLLABORATION_RULES, RETRIEVAL_POLICY, taskState ? '上一轮任务状态（仅供参考，当前用户指令优先）\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n'),
+      system: [liveSystem, taskState ? '上一轮任务状态（仅供参考，当前用户指令优先）\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n'),
       taskUserText: text,
       taskState,
       onTaskState: state => { taskState = state; },
@@ -828,10 +858,14 @@ async function sendLocked(
   // No tools (e.g. a custom provider): plain single streaming request.
   wireLog.beginTurn(current.id);
   const plainMessages: ChatMessage[] = [];
-  if (system) {
-    plainMessages.push({ role: 'system', content: system });
+  if (liveSystem) {
+    plainMessages.push({ role: 'system', content: liveSystem });
   }
   plainMessages.push(...historyMessages);
+  if (estimateMessages(plainMessages) > limits.input) {
+    runFinalize('error', '当前请求超出上下文预算，请缩短输入或开启新会话。');
+    return;
+  }
 
   const startFallback = () => {
     chatOnce(requestConfig, plainMessages, { wire: { sessionId: current.id } })

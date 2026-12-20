@@ -2,8 +2,9 @@ export type TaskState = {
   version: 1;
   goal: string;
   status: 'active' | 'waiting_user' | 'completed';
-  decisions: { key: string; value: string; source: 'user' | 'existing_data' | 'inference' | 'ai_proposal'; evidence?: string }[];
+  decisions: { key: string; value: string; source: 'user' | 'existing_data' | 'inference' | 'ai_proposal'; evidence?: string; scope?: 'book' }[];
   questions: { id: string; question: string; status: 'open' | 'answered' | 'skipped' }[];
+  forgetBookMemory?: { key: string; evidence: string }[];
 };
 
 export function parseTaskState(input: unknown, userText?: string, previous?: TaskState | null): TaskState | null {
@@ -16,9 +17,18 @@ export function parseTaskState(input: unknown, userText?: string, previous?: Tas
       !previous?.decisions.some(old => old.source === 'user' && old.key === d.key && old.value === d.value) &&
       !(typeof d.evidence === 'string' && d.evidence.trim() && userText.includes(d.evidence)) ? 'ai_proposal' as const : d.source,
     ...(typeof d.evidence === 'string' ? { evidence: d.evidence.slice(0, 1000) } : {}),
+    ...(d.scope === 'book' && d.source === 'user' && typeof d.evidence === 'string' &&
+      d.evidence.trim() && (userText === undefined || userText.includes(d.evidence) ||
+        previous?.decisions.some(old => old.scope === 'book' && old.key === d.key && old.value === d.value && old.source === 'user'))
+      ? { scope: 'book' as const } : {}),
   }));
   const questions = s.questions.filter(q => q && typeof q.id === 'string' && typeof q.question === 'string' && ['open','answered','skipped'].includes(q.status)).slice(0, 20);
-  return { version: 1, goal: s.goal.slice(0, 1000), status: s.status, decisions, questions };
+  const forgetBookMemory = Array.isArray(s.forgetBookMemory) ? s.forgetBookMemory
+    .filter(x => x && typeof x.key === 'string' && typeof x.evidence === 'string' &&
+      x.evidence.trim() && userText !== undefined && userText.includes(x.evidence))
+    .slice(0, 30) : [];
+  return { version: 1, goal: s.goal.slice(0, 1000), status: s.status, decisions, questions,
+    ...(forgetBookMemory.length ? { forgetBookMemory } : {}) };
 }
 
 export function restoreTaskState(messages: { role: string; status: string; meta_json: string }[]): TaskState | null {
@@ -47,15 +57,19 @@ export const TASK_STATE_TOOL = {
           key: { type: 'string' }, value: { type: 'string' },
           source: { type: 'string', enum: ['user','existing_data','inference','ai_proposal'] },
           evidence: { type: 'string', description: '用户本轮原话，只有明确确认才使用 user 来源' },
+          scope: { type: 'string', enum: ['book'], description: '仅当作者明确要求作为本作品长期约束记住时填写' },
         }, required: ['key','value','source'] } },
         questions: { type: 'array', items: { type: 'object', properties: {
           id: { type: 'string' }, question: { type: 'string' },
           status: { type: 'string', enum: ['open','answered','skipped'] },
         }, required: ['id','question','status'] } },
+        forgetBookMemory: { type: 'array', items: { type: 'object', properties: {
+          key: { type: 'string' }, evidence: { type: 'string' },
+        }, required: ['key','evidence'] } },
       },
       required: ['version','goal','status','decisions','questions'],
     },
   },
 };
 
-export const TASK_RULES = '任务状态由 update_task_state 保存。简单任务可直接回答。复杂任务保留有效目标、决策和问题。用户明确回答后关闭对应问题，并在 user 决策的 evidence 中引用本轮原话。推断和建议保持各自来源。切换任务时清除无关问题，修改方向时移除或重新评估受影响决策。状态仅用于协作，不写入作品资料。';
+export const TASK_RULES = '任务状态由 update_task_state 保存。简单任务可直接回答。复杂任务保留有效目标、决策和问题。用户明确回答后关闭对应问题，并在 user 决策的 evidence 中引用本轮原话。推断和建议保持各自来源。作者明确要求跨会话记住本作品约束时，必须调用 update_task_state 并为该 user 决策填写 scope=book 和本轮原话 evidence；明确要求忘记时使用 forgetBookMemory，附本轮原话 evidence。修改长期决策时沿用原 key 并附 scope 和本轮 evidence。切换任务时清除无关问题，修改方向时移除或重新评估受影响决策。状态仅用于协作，不写入作品资料。';

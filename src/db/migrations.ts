@@ -623,6 +623,17 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       }
     });
   },
+  // Book-scoped, explicitly confirmed author decisions for cross-session reuse.
+  async (db: DB) => {
+    await db.execute(`CREATE TABLE IF NOT EXISTS ai_book_memory (
+      book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      memory_key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      source_message_id TEXT REFERENCES ai_messages(id) ON DELETE SET NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (book_id, memory_key)
+    )`);
+  },
 ];
 
 export type LegacyRelationLine = {
