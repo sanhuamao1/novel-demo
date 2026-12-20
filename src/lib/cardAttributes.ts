@@ -1,3 +1,5 @@
+import { splitCardModule } from './cardModule';
+
 /**
  * Derive a compact "index" view of a card from its Markdown body.
  *
@@ -191,4 +193,21 @@ export function readSections(
 /** Section titles available on a card (so the model can ask precisely). */
 export function sectionTitles(contentMd: string): string[] {
   return parseSections(contentMd).map(section => section.title);
+}
+
+/** Bounded excerpts from filled content, generated on read so they cannot go stale. */
+export function cardPreview(contentMd: string, categoryKey?: string | null): string {
+  const { template } = splitCardModule(contentMd);
+  const attrs = extractAttributes(template, categoryKey);
+  const lines = Object.entries(attrs).map(([key, value]) => `${key}：${value}`);
+  const sections = parseSections(template);
+  for (const section of sections) {
+    const body = section.body.replace(/^\s*[-*]\s*/gm, '').trim();
+    if (body && !lines.some(line => body.includes(line))) {
+      lines.push(`${section.title}：${body.slice(0, 100)}`);
+    }
+    if (lines.join('\n').length >= 400) break;
+  }
+  if (!lines.length) lines.push(template.trim().slice(0, 300));
+  return lines.join('\n').slice(0, 500);
 }

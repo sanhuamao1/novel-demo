@@ -89,6 +89,7 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
       properties: {
         id: { type: 'string', description: '模板 id（精确匹配，优先于 key/name）' },
         key: { type: 'string', description: '模板 key 或名称' },
+        part: { type: 'string', enum: ['template', 'guide', 'all'], description: '按需读取模板结构或生成指南，默认完整内容' },
       },
       required: [],
     },

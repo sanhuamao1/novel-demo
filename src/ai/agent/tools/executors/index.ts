@@ -1,5 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import { extractAttributes, readSections, sectionTitles } from '../../../../lib/cardAttributes';
+import { cardPreview, extractAttributes, readSections, sectionTitles } from '../../../../lib/cardAttributes';
+import { parseAliases } from '../../../../lib/aliases';
+import { splitCardModule } from '../../../../lib/cardModule';
 import { CONTEXT_MAX_CHARS } from '../../../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../../../db/sql';
 import { rankCardMatches } from '../../../retrieval/cardSearch';
@@ -34,6 +36,8 @@ function cardSummary(row: CardRow): Record<string, unknown> {
     id: row.id,
     title: row.title,
     category: row.category_name,
+    aliases: parseAliases(row.aliases_json),
+    preview: cardPreview(row.content_md, row.category_key),
     attrs: extractAttributes(row.content_md, row.category_key),
     chars: row.content_md.length,
   };
@@ -256,7 +260,12 @@ async function readTemplate(ctx: ToolContext, args: Record<string, unknown>): Pr
   if (!row) {
     return { error: `未找到模板「${id || key}」` };
   }
-  return { name: row.name, content: truncate(row.content) };
+  const parts = splitCardModule(row.content);
+  const part = asString(args.part);
+  return {
+    name: row.name,
+    content: truncate(part === 'template' ? parts.template : part === 'guide' ? parts.guide : row.content),
+  };
 }
 
 async function readChapter(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
