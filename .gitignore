@@ -76,3 +76,5 @@ yarn-error.log
 
 # local logs
 *.log
+
+/eval-results/
