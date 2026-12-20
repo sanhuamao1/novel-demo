@@ -1,4 +1,5 @@
 import { parseAliases } from '../../lib/aliases';
+import { splitCardModule } from '../../lib/cardModule';
 
 export type SearchableCard = {
   title: string;
@@ -15,6 +16,16 @@ export type CardMatch = {
 
 function normalize(value: string): string {
   return value.trim().toLocaleLowerCase();
+}
+
+/** Show the passage that caused a body match, even when it is outside the preview. */
+export function matchExcerpt(content: string, query: string): string | undefined {
+  const body = splitCardModule(content).template;
+  const needle = normalize(query);
+  if (!needle) return undefined;
+  const index = body.toLocaleLowerCase().indexOf(needle);
+  if (index < 0) return undefined;
+  return body.slice(Math.max(0, index - 60), index + needle.length + 100).replace(/\s+/g, ' ').trim();
 }
 
 /**

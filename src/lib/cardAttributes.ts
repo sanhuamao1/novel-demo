@@ -178,9 +178,8 @@ export function readSections(
     if (!needle) {
       continue;
     }
-    const hit = all.find(
-      section => section.title === needle || section.title.includes(needle),
-    );
+    const hit = all.find(section => section.title === needle)
+      ?? all.find(section => section.title.includes(needle));
     if (hit) {
       sections[hit.title] = hit.body;
     } else {

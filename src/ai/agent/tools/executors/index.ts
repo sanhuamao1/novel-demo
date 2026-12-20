@@ -4,7 +4,7 @@ import { parseAliases } from '../../../../lib/aliases';
 import { splitCardModule } from '../../../../lib/cardModule';
 import { CONTEXT_MAX_CHARS } from '../../../../lib/contentRefs';
 import { escapeLike, queryAll, queryOne } from '../../../../db/sql';
-import { rankCardMatches } from '../../../retrieval/cardSearch';
+import { matchExcerpt, rankCardMatches } from '../../../retrieval/cardSearch';
 import { isBookRetrievalTool, BOOK_NOT_BOUND_ERROR } from '../permissions';
 import { classifyToolFailure, toolError } from './toolErrors';
 
@@ -143,7 +143,7 @@ async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Pro
   }
 
   const scope: 'title' | 'body' | 'both' =
-    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'title';
+    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'both';
 
   // A default identity lookup checks titles and aliases first. Only when that
   // produces no match do we broaden to body text, avoiding noisy mentions.
@@ -179,6 +179,7 @@ async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Pro
     items: matches.slice(0, SEARCH_LIMIT).map(row => ({
       ...cardSummary(row),
       matchedBy: row.match.matchedBy,
+      ...(row.match.matchedBy === 'body' ? { excerpt: matchExcerpt(row.content_md, query) } : {}),
       ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
     })),
   };
@@ -219,7 +220,7 @@ async function readCard(ctx: ToolContext, args: Record<string, unknown>): Promis
     return { error: `未找到卡片 ${id}（或不属于本书）` };
   }
   const wanted = Array.isArray(args.sections)
-    ? (args.sections as unknown[]).map(asString).filter(Boolean)
+    ? (args.sections as unknown[]).map(asString).filter(Boolean).slice(0, 10)
     : [];
   if (wanted.length > 0) {
     const { sections, missing } = readSections(row.content_md, wanted);
@@ -227,7 +228,7 @@ async function readCard(ctx: ToolContext, args: Record<string, unknown>): Promis
       id: row.id,
       title: row.title,
       category: row.category_name,
-      sections,
+      sections: Object.fromEntries(Object.entries(sections).map(([key, body]) => [key, truncate(body)])),
       ...(missing.length > 0 ? { missingSections: missing, availableSections: sectionTitles(row.content_md) } : {}),
     };
   }
