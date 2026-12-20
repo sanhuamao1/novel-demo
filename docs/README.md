@@ -9,8 +9,8 @@
 | [USER_GUIDE.md](USER_GUIDE.md) | 用户如何完成常见创作操作 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 工程如何组织，页面、状态和业务层如何连接 |
 | [DATA_MODEL.md](DATA_MODEL.md) | SQLite 中保存什么数据，实体如何关联 |
-| [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、Agent、工具和结果处理如何工作 |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查和维护项目 |
+| [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、记忆、Agent 和评估如何工作 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查、评估和维护项目 |
 
 ## 文档边界
 

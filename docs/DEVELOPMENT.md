@@ -1,86 +1,55 @@
 # 开发维护
 
-## 1. 环境
+## 环境与运行
 
-项目为 React Native TypeScript 应用。请先安装与当前 React Native 版本匹配的 Node.js、Android Studio/Android SDK；iOS 构建需要 macOS、Xcode 和 CocoaPods。
+使用 Node.js 22.11 以上、项目对应的 Android SDK 和 JDK。iOS 构建需要 macOS、Xcode 和 CocoaPods。依赖版本以 `package.json` 和锁文件为准。
 
-依赖版本以 `package.json` 与锁文件为准。
-
-## 2. 安装与运行
-
-```bash
+```powershell
 npm install
 npm start
+```
+
+另开终端运行真机或模拟器。
+
+```powershell
+adb devices -l
 npm run android
+adb reverse tcp:8081 tcp:8081
 ```
 
-iOS（macOS）：
+修改 JS/TS 后可热更新。修改原生代码或原生依赖后重新构建。调试日志可用 `adb logcat -t 400 | Select-String "ReactNativeJS|FATAL|AndroidRuntime"`。真机连不上 Metro 时检查服务和端口转发。
 
-```bash
-npm run ios
-```
+Android Release 使用 `npm run android:release`，签名配置见 Android 工程。iOS 使用 `npm run ios`。
 
-## 3. 常用检查
+## 检查与评估
 
-```bash
+```powershell
 npm run typecheck
+npm test -- --runInBand
 npm run lint
-npm test
+node scripts/evaluation/smoke.cjs
 ```
 
-单独运行测试：
+真实模型评估需要兼容 Chat Completions 的接口，会消耗 API 额度。密钥从环境变量读取。
 
-```bash
-npx jest __tests__/某个测试文件.test.ts
+```powershell
+$env:EVAL_BASE_URL = "https://接口地址/v1"
+$env:EVAL_API_KEY = "密钥"
+$env:EVAL_MODEL = "模型名称"
+# 可选评审和测试组
+$env:EVAL_JUDGE = "1"
+$env:EVAL_JUDGE_MODEL = "评审模型"
+$env:EVAL_SUITE = "cards"
+npm run eval:live
+npm run eval:compare -- eval-results/第一份.json eval-results/第二份.json
 ```
 
-## 4. 构建
+不设置 `EVAL_SUITE` 时运行全部样例，可选组为 `ideas`、`cards`、`retrieval`、`collaboration`、`context`。评估报告保存在 Git 忽略的 `eval-results/`，包含输出和评审依据。评审分数供人工比较。独立评估使用虚构资料和非流式工具循环，移动端行为由应用测试及设备验证覆盖。
 
-Android Release：
+## 维护约定
 
-```bash
-npm run android:release
-```
-
-脚本定义在 `package.json`。签名、环境变量和原生工程配置以 Android/iOS 工程文件为准。
-
-## 5. 数据库维护
-
-- 数据库初始化入口：`src/db/db.ts`。
-- DDL 与迁移：`src/db/migrations.ts`。
-- 行类型：`src/db/types.ts`。
-- 数据访问：`src/db/repos/`。
-- 内置分类、骨架模板：`src/db/presets.ts`、`src/db/seed.ts`。
-
-新增数据库字段时：
-1. 在 `migrations.ts` 末尾增加迁移，不改写已使用的旧迁移。
-2. 更新 `db/types.ts`。
-3. 更新对应 Repository 和调用代码。
-4. 增加或更新测试。
-5. 更新 `docs/DATA_MODEL.md`。
-
-**重要：** 当前 `PRESET_VERSION` 变化会触发作品业务数据清理并重新播种。开发时不要在已有真实数据的数据库上随意提升该版本。调整前检查 `src/db/db.ts` 的 `syncPresetData()`。
-
-## 6. AI 调试
-
-- 模型配置页面用于检查服务商地址、API Key 和模型。
-- AI 调试页面用于查看请求/响应记录。
-- Agent 执行轨迹由 `ai_traces` 保存。
-- 相关实现：`src/ai/wireLog.ts`、`src/ai/agentRuntime.ts`、`src/ai/conversationStore.ts`。
-
-## 7. 测试范围
-
-`__tests__/` 当前覆盖 AI 请求与会话、Agent、能力、卡片、引用、提及、关系、阶段、SSE、Markdown、版本差异等纯逻辑和业务模块。
-
-修改业务规则时，应优先补充对应单元测试。
-
-## 8. 代码维护约定
-
-- 页面放在 `src/features/<业务>/`。
-- 可复用 UI 放在 `src/components/`。
-- 可复用交互放在 `src/hooks/`。
-- 可独立测试的业务规则放在 `src/lib/`。
-- SQL 访问集中在 `src/db/repos/`。
-- AI 编排放在 `src/ai/`。
-- 导航参数同步维护 `src/nav/types.ts`。
-- 删除功能时同步清理页面入口、导航、Repository、测试和文档，避免只删 UI 留下过期说明。
+- 页面放在 `src/features/`，通用交互放在 `src/hooks/`，领域逻辑放在 `src/lib/`。
+- SQL 访问集中在 `src/db/repos/`。追加迁移并同步类型和数据文档。
+- AI 编排放在 `src/ai/`。修改工具、提示词或上下文时更新相关测试。
+- 导航变更同步更新路由类型和用户指南。
+- 提升 `PRESET_VERSION` 前检查启动清理行为并备份作品。
