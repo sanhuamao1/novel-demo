@@ -47,6 +47,17 @@ beforeEach(() => {
 });
 
 describe('runAgent tool loop', () => {
+  it('returns a useful message when a forced final response contains invalid mixed calls', async () => {
+    queueResponses([{
+      content: '', reasoning: '', finishReason: 'tool_calls',
+      toolCalls: [toolCall('terminal', 'emit_cards', {}), toolCall('read', 'search_cards', { query: 'a' })],
+    }]);
+    const onFinal = jest.fn();
+    runAgent({ config, tools: AGENT_TOOLS, system: 'system', history: [], toolContext, maxSteps: 0, onFinal, onError: jest.fn() });
+    await flushAsyncWork();
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(onFinal).toHaveBeenCalledWith({ kind: 'text', text: '本次请求未能生成有效结果，请重试。' });
+  });
   it('executes read calls before deferring a mixed terminal call', async () => {
     queueResponses([
       {

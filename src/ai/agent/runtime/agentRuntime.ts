@@ -12,6 +12,7 @@ import { estimateTokens } from '../../context/budget/tokenEstimate';
 import { executeTool, isTerminalTool, type ToolContext } from '../tools';
 import { parseToolError } from '../tools/executors/toolErrors';
 import { agentResultFromTerminal, type AgentResult } from '../result/agentResult';
+import { parseTaskState, type TaskState } from '../task/taskState';
 
 /**
  * Agent turn engine.
@@ -28,6 +29,9 @@ export type AgentTrace =
   | { kind: 'tool'; name: string; args: string; result: string };
 
 export type AgentRunArgs = {
+  onTaskState?: (state: TaskState) => void;
+  taskUserText?: string;
+  taskState?: TaskState | null;
   config: ChatConfig;
   /** Tools to offer; `null`/empty ⇒ plain conversation (no tool loop). */
   tools?: ChatTool[] | null;
@@ -251,6 +255,7 @@ export function runAgent(args: AgentRunArgs): () => void {
   const requestedBudget = args.maxTokensBudget ?? DEFAULT_TOKEN_BUDGET;
   const budget = Number.isFinite(requestedBudget) ? Math.max(0, requestedBudget) : DEFAULT_TOKEN_BUDGET;
   const toolList = args.tools && args.tools.length > 0 ? args.tools : null;
+  let taskState = args.taskState ?? null;
 
   const registerAbort = (abort: () => void) => {
     currentAbort = abort;
@@ -369,7 +374,7 @@ export function runAgent(args: AgentRunArgs): () => void {
         ) {
           cancelled = true;
           args.onPhase?.(null);
-          args.onFinal({ kind: 'text', text: stripToolCallMarkup(result.content) });
+          args.onFinal({ kind: 'text', text: stripToolCallMarkup(result.content) || '本次请求未能生成有效结果，请重试。' });
           return;
         }
 
@@ -400,6 +405,18 @@ export function runAgent(args: AgentRunArgs): () => void {
               errorCode: 'terminal_deferred',
               retryable: false,
             });
+          } else if (call.function.name === 'update_task_state' && args.onTaskState) {
+            let state: TaskState | null = null;
+            try {
+              state = parseTaskState(JSON.parse(call.function.arguments), args.taskUserText ?? '', taskState);
+            } catch { /* Invalid JSON is reported to the model. */ }
+            if (state) {
+              taskState = state;
+              args.onTaskState(state);
+              toolResult = JSON.stringify({ saved: true });
+            } else {
+              toolResult = JSON.stringify({ error: '任务状态格式无效', retryable: false });
+            }
           } else {
             const cacheKey = `${call.function.name}\n${call.function.arguments}`;
             const cached = toolCache.get(cacheKey);

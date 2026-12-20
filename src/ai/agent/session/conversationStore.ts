@@ -49,6 +49,8 @@ import { resolveProvider } from '../../core/providers/resolveProvider';
 import { parseTurnContext } from '../../context/turn/turnContext';
 import { makeTitle } from './sessionUtils';
 import { runAgent, stripToolCallMarkup, type AgentTrace } from '../runtime/agentRuntime';
+import { restoreTaskState, TASK_STATE_TOOL, TASK_RULES, type TaskState } from '../task/taskState';
+import { RETRIEVAL_POLICY } from '../../retrieval/retrievalPolicy';
 import type { AgentResult } from '../result/agentResult';
 import { getAgentTools } from '../tools';
 import { buildWorkspaceSystem } from '../../context/workspace/workspaceContext';
@@ -519,6 +521,7 @@ async function sendLocked(
   });
 
   const history = await listMessages(db, current.id);
+  let taskState: TaskState | null = restoreTaskState(history);
   const historyMessages: ChatMessage[] = [];
   for (const message of history) {
     if (message.id === assistant.id) {
@@ -653,6 +656,7 @@ async function sendLocked(
       const type = result?.kind ?? 'text';
       const meta: Record<string, unknown> = {
         ...baseMeta,
+        ...(status === 'done' && taskState ? { taskState } : {}),
         type,
         ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
@@ -734,8 +738,11 @@ async function sendLocked(
     wireLog.beginTurn(current.id);
     const abortRun = runAgent({
       config: requestConfig,
-      tools: allowedTools,
-      system,
+      tools: [...allowedTools, TASK_STATE_TOOL],
+      system: [system, TASK_RULES, RETRIEVAL_POLICY, taskState ? '上一轮任务状态（仅供参考，当前用户指令优先）\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n'),
+      taskUserText: text,
+      taskState,
+      onTaskState: state => { taskState = state; },
       history: historyMessages,
       toolContext: { db, bookId: current.book_id, stageKey: current.stage_key },
       wire: { sessionId: current.id },
