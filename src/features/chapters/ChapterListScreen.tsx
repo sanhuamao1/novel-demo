@@ -8,7 +8,7 @@ import {
   useState,
   type ComponentRef,
 } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import ReorderableList, {
@@ -420,7 +420,10 @@ export function ChapterListScreen() {
           await applyChapterReorder(db, orderedChapterIds, changes);
           await load();
         })
-        .catch(error => console.log('[Moxia] reorder chapters failed', error));
+        .catch(error => {
+          Alert.alert('章节排序失败', error instanceof Error ? error.message : '请刷新后重试。');
+          load().catch(refreshError => console.log('[Moxia] reload chapters failed', refreshError));
+        });
     },
     [entries, load],
   );

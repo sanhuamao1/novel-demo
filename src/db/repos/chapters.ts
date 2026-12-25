@@ -220,8 +220,10 @@ export async function duplicateChapter(db: DB, id: string): Promise<ChapterRow |
 }
 
 export async function deleteChapter(db: DB, id: string): Promise<void> {
-  await deleteMentionsForSource(db, 'chapter', id);
-  await run(db, 'DELETE FROM chapters WHERE id = ?', [id]);
+  await db.transaction(async tx => {
+    await deleteMentionsForSource(tx, 'chapter', id);
+    await run(tx, 'DELETE FROM chapters WHERE id = ?', [id]);
+  });
 }
 
 /** Move a chapter into (or out of, `volumeId = null`) a volume folder. */
@@ -249,6 +251,7 @@ export async function reorderChapters(db: DB, orderedIds: string[]): Promise<voi
 /**
  * Persist a drag reorder plus any volume moves in a single transaction.
  * Sort updates are batched into chunked `CASE` statements to cut round-trips.
+ * The order must contain every chapter in the book to avoid overlapping sort values.
  */
 export async function applyChapterReorder(
   db: DB,
@@ -259,6 +262,10 @@ export async function applyChapterReorder(
   const CHUNK = 300;
   await db.transaction(async tx => {
     if (new Set(orderedIds).size !== orderedIds.length) throw new Error('章节顺序包含重复记录。');
+    if (new Set(volumeChanges.map(change => change.id)).size !== volumeChanges.length ||
+        volumeChanges.some(change => !orderedIds.includes(change.id))) {
+      throw new Error('章节移篇记录重复或不在排序列表中。');
+    }
     const ids = [...new Set([...orderedIds, ...volumeChanges.map(change => change.id)])];
     let bookId: string | null = null;
     for (const id of ids) {
@@ -267,6 +274,10 @@ export async function applyChapterReorder(
         throw new Error('章节排序包含不存在或跨作品的章节。');
       }
       bookId = chapter.book_id;
+    }
+    if (bookId) {
+      const chapters = await queryAll<{ id: string }>(tx, 'SELECT id FROM chapters WHERE book_id = ?', [bookId]);
+      if (chapters.length !== orderedIds.length) throw new Error('章节列表已变化，请刷新后重新排序。');
     }
     for (const change of volumeChanges) {
       await tx.execute('UPDATE chapters SET volume_id = ?, updated_at = ? WHERE id = ?', [

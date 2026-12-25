@@ -133,6 +133,54 @@ async function projectionChecks() {
   db.close();
 }
 
+async function volumeLifecycleChecks() {
+  const db = await schema(false);
+  await fixture(db);
+  await db.execute("INSERT INTO lore_items(id,book_id,category_id,title,created_at,updated_at) VALUES ('av2','a','aoutline_volume','第二篇',1,1)");
+  await chapters.applyChapterReorder(db, ['ac1', 'ac2', 'ac3'], [
+    { id: 'ac1', volumeId: 'av' }, { id: 'ac2', volumeId: 'av' }, { id: 'ac3', volumeId: 'av2' },
+  ]);
+  for (const chapterId of ['ac1', 'ac2', 'ac3']) await links.addEventChapter(db, { eventId: 'ae', chapterId });
+  const beat = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae', stateBefore: '初', stateAfter: '终' });
+  await subjects.setNarrativeInitialState(db, 'al', '初');
+  const read = () => readNarrativeState(db, { bookId: 'a', lineId: 'al', chapterId: 'ac3' });
+  assert.deepEqual((await links.listEventsByVolume(db, 'av')).map(e => [e.eventId, e.chapters.map(c => c.id)]),
+    [['ae', ['ac1', 'ac2']]]);
+  assert.deepEqual((await links.listEventsByVolume(db, 'av2'))[0].chapters.map(c => c.id), ['ac3']);
+  assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+  await progress.confirmEventStarted(db, 'ae', 'ac1');
+  await progress.confirmEventCompleted(db, 'ae', 'ac2');
+  assert.equal((await read()).effectiveState, '终');
+  await assert.rejects(chapters.applyChapterReorder(db, ['ac3', 'ac1'], []));
+  await assert.rejects(chapters.applyChapterReorder(db, ['ac1', 'ac2', 'ac3'], [{ id: 'bc1', volumeId: null }]));
+  await assert.rejects(chapters.applyChapterReorder(db, ['ac2', 'ac1', 'ac3'], [{ id: 'ac2', volumeId: 'av2' }]));
+  assert.equal((await links.listEventsByVolume(db, 'av'))[0].chapters.length, 2);
+  await chapters.setChapterVolume(db, 'ac2', 'av2');
+  assert.deepEqual((await links.listEventsByVolume(db, 'av2'))[0].chapters.map(c => c.id), ['ac2', 'ac3']);
+  await links.removeEventChapter(db, { eventId: 'ae', chapterId: 'ac2' });
+  assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'in_progress');
+  assert.equal((await read()).effectiveState, '初');
+  assert.equal((await beats.listNarrativeBeats(db, 'al'))[0].id, beat.id);
+  await chapters.deleteChapter(db, 'ac1');
+  assert.equal((await links.listEventsByVolume(db, 'av')).length, 0);
+  assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+  assert.deepEqual((await links.listEventsByVolume(db, 'av2'))[0].chapters.map(c => c.id), ['ac3']);
+  db.close();
+}
+
+async function chapterDeletionRollbackCheck() {
+  const db = await schema(false);
+  await fixture(db);
+  await db.execute("INSERT INTO content_mentions VALUES ('m','a','chapter','ac1','ap','人物',1,1,1)");
+  await db.execute("CREATE TRIGGER fail_delete BEFORE DELETE ON chapters BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+  await assert.rejects(chapters.deleteChapter(db, 'ac1'));
+  assert.equal((await db.execute("SELECT COUNT(*) n FROM content_mentions WHERE id = 'm'")).rows[0].n, 1);
+  await db.execute('DROP TRIGGER fail_delete');
+  await chapters.deleteChapter(db, 'ac1');
+  assert.equal((await db.execute("SELECT COUNT(*) n FROM content_mentions WHERE id = 'm'")).rows[0].n, 0);
+  db.close();
+}
+
 async function connectionChecks() {
   const db = await schema(false);
   await fixture(db);
@@ -208,16 +256,22 @@ async function creationChecks() {
   require.extensions['.md'] = (module, filename) => {
     module.exports = fs.readFileSync(filename, 'utf8');
   };
-  const { createSession } = require('../src/db/repos/aiSessions.ts');
+  const { createSession, findLatestByStage } = require('../src/db/repos/aiSessions.ts');
   const { createMessage } = require('../src/db/repos/aiMessages.ts');
   const { adoptMessageCard } = require('../src/db/repos/creationCards.ts');
   const guide = require('../src/features/creation/stageService.ts');
+  const { createReadScope, scopeKey } = require('../src/ai/context/scope/readScope.ts');
   const db = await schema(false);
   const global = await createSession(db, { bookId: null, stageKey: 'work' });
   const work = { categoryName: '作品', title: '雾港', contentMd: '前提：港口谜案' };
   const line = { categoryName: '关系线', title: '林与沈', contentMd: '方向：建立信任', initialState: '陌生' };
   const first = await createMessage(db, { sessionId: global.id, role: 'assistant',
-    metaJson: JSON.stringify({ type: 'cards', items: [work, line] }) });
+    metaJson: JSON.stringify({ type: 'cards', items: [work, line] }),
+    contextJson: JSON.stringify({ scopeKey: scopeKey(createReadScope({ bookId: null, stageKey: 'work' })) }) });
+  const isolated = await createMessage(db, { sessionId: global.id, role: 'user',
+    contextJson: JSON.stringify({ scopeKey: scopeKey(createReadScope({
+      bookId: null, stageKey: 'work', mode: 'global',
+    })) }) });
   await guide.markCardAdopted(db, first.id, 0, work);
   await guide.markCardAdopted(db, first.id, 1, line);
   const cards = await guide.collectAdoptedCards(db, global.id);
@@ -225,12 +279,25 @@ async function creationChecks() {
   await assert.rejects(guide.createWorkFromAdopted(db, [...cards, { ...line, categoryName: '不存在' }], global.id));
   assert.equal((await db.execute('SELECT COUNT(*) n FROM books')).rows[0].n, 0);
   const bookId = await guide.createWorkFromAdopted(db, cards, global.id);
+  const savedContext = async id => JSON.parse((await db.execute(
+    'SELECT context_json FROM ai_messages WHERE id = ?', [id])).rows[0].context_json);
+  assert.equal((await savedContext(first.id)).scopeKey,
+    scopeKey(createReadScope({ bookId, stageKey: 'work' })));
+  assert.equal((await savedContext(isolated.id)).scopeKey,
+    scopeKey(createReadScope({ bookId: null, stageKey: 'work', mode: 'global' })));
+  const { scopedHistory } = require('../src/ai/context/scope/scopedHistory.ts');
+  const boundScope = createReadScope({ bookId, stageKey: 'work' });
+  const storedMessages = (await db.execute(
+    'SELECT id, context_json FROM ai_messages WHERE session_id = ?', [global.id])).rows;
+  assert.deepEqual(scopedHistory(storedMessages, boundScope, scopeKey(boundScope), '').map(m => m.id), [first.id]);
   assert.equal(await guide.createWorkFromAdopted(db, cards, global.id), bookId);
   assert.equal((await db.execute('SELECT COUNT(*) n FROM books')).rows[0].n, 1);
   const lineRow = (await db.execute(`SELECT i.id, d.initial_state FROM lore_items i
     JOIN narrative_details d ON d.line_id = i.id WHERE i.book_id = ?`, [bookId])).rows[0];
   assert.equal(lineRow.initial_state, '陌生');
   const session = await createSession(db, { bookId, stageKey: 'character' });
+  assert.equal((await findLatestByStage(db, bookId, 'work')).id, global.id);
+  assert.equal((await findLatestByStage(db, bookId, 'character')).id, session.id);
   const person = { categoryName: '人物', title: '林舟', contentMd: '身份：调查员' };
   const msg = await createMessage(db, { sessionId: session.id, role: 'assistant',
     metaJson: JSON.stringify({ type: 'cards', items: [person] }) });
@@ -242,6 +309,11 @@ async function creationChecks() {
   await assert.rejects(adoptMessageCard(db, { ...input, bookId: 'other' }));
   await db.execute('DELETE FROM lore_items WHERE id = ?', [id]);
   await assert.rejects(adoptMessageCard(db, input));
+  const revised = await createSession(db, { bookId, stageKey: 'character' });
+  await db.execute('UPDATE ai_sessions SET last_message_at = 1, created_at = 1 WHERE id = ?', [session.id]);
+  await db.execute('UPDATE ai_sessions SET last_message_at = 2, created_at = 2 WHERE id = ?', [revised.id]);
+  assert.equal((await findLatestByStage(db, bookId, 'character')).id, revised.id);
+  assert.equal((await findLatestByStage(db, bookId, 'work')).id, global.id);
   const guideProgress = await guide.deriveStageProgress(db, bookId);
   assert.equal(guideProgress.stages.find(s => s.key === 'work').done, true);
   assert.equal(guideProgress.stages.find(s => s.key === 'character').done, false);
@@ -271,6 +343,8 @@ async function creationChecks() {
 }
 
 async function main() {
+  await volumeLifecycleChecks();
+  await chapterDeletionRollbackCheck();
   await projectionChecks();
   await connectionChecks();
   await creationChecks();

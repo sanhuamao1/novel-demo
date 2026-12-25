@@ -8,6 +8,7 @@ import type { ParsedCard } from '../../lib/cards';
 import { mergeContentRefs, type ContentRef } from '../../lib/contentRefs';
 import { CATEGORY } from '../../lib/keys';
 import { STAGES, normalizeStageKey, type StageDef, type StageKey } from '../../ai/prompts/stages';
+import { createReadScope, scopeKey } from '../../ai/context/scope/readScope';
 
 /** A stage's upstream cards: changing them can stale a downstream conversation. */
 export type StageDep = { categoryKey: string; filter?: (contentMd: string) => boolean };
@@ -323,8 +324,9 @@ export async function createWorkFromAdopted(
   const title = cleanBookTitle(workCard.title) || '未命名作品';
   const bookId = await createBookWithPresets(db, { title, status: 'writing',
     initialize: async (tx, id) => {
-      const session = sourceSessionId ? await queryOne<{ book_id: string | null; config_json: string }>(tx,
-        'SELECT book_id, config_json FROM ai_sessions WHERE id = ?', [sourceSessionId]) : null;
+      const session = sourceSessionId ? await queryOne<{
+        book_id: string | null; config_json: string; stage_key: string | null;
+      }>(tx, 'SELECT book_id, config_json, stage_key FROM ai_sessions WHERE id = ?', [sourceSessionId]) : null;
       if (sourceSessionId && (!session || session.book_id)) throw new Error('会话已绑定作品，请重新打开。');
       const refs: ContentRef[] = [];
       for (const card of cards) {
@@ -337,6 +339,19 @@ export async function createWorkFromAdopted(
         config.adoptedRefs = mergeContentRefs(config.adoptedRefs ?? [], refs);
         await run(tx, 'UPDATE ai_sessions SET book_id = ?, config_json = ?, updated_at = ? WHERE id = ?',
           [id, serializeSessionConfig(config), now(), sourceSessionId]);
+        // Only carry unbound planning history without selected material into the new book.
+        const oldKey = scopeKey(createReadScope({ bookId: null, stageKey: session.stage_key }));
+        const newKey = scopeKey(createReadScope({ bookId: id, stageKey: session.stage_key }));
+        const messages = await queryAll<{ id: string; context_json: string | null }>(tx,
+          'SELECT id, context_json FROM ai_messages WHERE session_id = ?', [sourceSessionId]);
+        for (const message of messages) {
+          if (!message.context_json) continue;
+          let context: Record<string, unknown>;
+          try { context = JSON.parse(message.context_json); } catch { continue; }
+          if (!context || context.scopeKey !== oldKey) continue;
+          await run(tx, 'UPDATE ai_messages SET context_json = ? WHERE id = ?',
+            [JSON.stringify({ ...context, scopeKey: newKey }), message.id]);
+        }
       }
     },
   });
