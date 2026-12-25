@@ -40,6 +40,10 @@
 
 ## AI 运行链路
 
+### 资料读取边界
+
+所有 Agent 资料读取应经过 `src/ai/context/scope/` 的范围投影。工具参数不得扩大范围，附加卡片和指定章节也须经过同一投影。`NarrativeStateReader` 为阶段 3、4 预留接口，缺少确认数据时返回未知。历史恢复必须检查范围；写作与章节规划不复用旧消息。自由文本仍可能包含剧透，视角秘密由作者选择提供。
+
 1. `src/ai/index.ts` 创建或恢复会话。
 2. `src/ai/context/` 组装作品目录、关联资料、历史和预算。
 3. `src/ai/agent/runtime/agentRuntime.ts` 执行模型和工具循环。
