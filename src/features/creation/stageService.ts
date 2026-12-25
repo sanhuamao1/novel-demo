@@ -28,7 +28,11 @@ export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
     { categoryKey: CATEGORY.work },
     { categoryKey: CATEGORY.character },
     { categoryKey: CATEGORY.world },
-    { categoryKey: CATEGORY.event },
+  ],
+  narrative: [
+    { categoryKey: CATEGORY.work },
+    { categoryKey: CATEGORY.character },
+    { categoryKey: CATEGORY.outline_overall },
   ],
   volume: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.event }],
 };
@@ -144,9 +148,9 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
     work: filled.has(CATEGORY.work),
     character: filled.has(CATEGORY.character),
     world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
-    event:
-      filled.has(CATEGORY.event) || narrativeKeys.some(key => filled.has(key)),
+    event: filled.has(CATEGORY.event),
     overall: filled.has(CATEGORY.outline_overall),
+    narrative: narrativeKeys.some(key => filled.has(key)),
     volume: filled.has(CATEGORY.outline_volume),
   };
 }

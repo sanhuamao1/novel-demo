@@ -9,6 +9,7 @@ import {
 } from '../db/repos/items';
 import { PRESET_CATEGORIES } from '../db/presets';
 import type { ParsedCard } from './cards';
+import { splitCardModule } from './cardModule';
 import { DEFAULT_CATEGORY_ICONS, iconFor } from './categoryIcon';
 
 /** Minimal category shape needed to resolve a card's destination. */
@@ -157,7 +158,8 @@ export async function adoptCards(
     for (const item of input.items) {
       const category = categoryById.get(item.categoryId);
       const title = item.title.trim() || '未命名';
-      const contentMd = item.contentMd.trim();
+      // Drafts can be edited after normalization. Keep internal guides out of storage.
+      const contentMd = splitCardModule(item.contentMd).template;
 
       if (!contentMd) {
         result.skipped += 1;

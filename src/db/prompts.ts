@@ -5,7 +5,7 @@
  *   - 骨架模板正文由 `db/presets.ts` 组装进 `SKELETONS` 并播种到 `md_templates`；
  *   - 能力提示词由 `ai/prompts/capabilities` 直接引用（代码常量，不进数据库），
  *     所以改动即生效，无需 bump `PRESET_VERSION`。
- * 仅骨架正文改动时，才需要 bump `PRESET_VERSION` 触发重播种。
+ * 骨架更新由 seed 的旧默认内容指纹定向升级，保留自定义内容。
  *
  * 卡片骨架统一放在 `src/db/skeletons/*.md`：每份 `.md` = 正文模板 + 末尾
  * ```` ```guide ```` 围栏内的生成指引。`SKELETON_PROMPTS` 把正文与 guide 一起

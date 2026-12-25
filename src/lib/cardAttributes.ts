@@ -1,44 +1,42 @@
 import { splitCardModule } from './cardModule';
 
 /**
- * Derive a compact "index" view of a card from its Markdown body.
+ * 从 Markdown 正文提取简短的卡片索引。
  *
- * A card's real attributes live inside `content_md` as `字段：值` lines
- * (see `db/skeletons/*.md`). Rather than storing a separate meta blob (which
- * would drift from the body), we parse the body on read. The derived attrs are
- * what `search_cards` / `list_cards` return — small enough to keep the agent's
- * workspace clean — while `read_card` still fetches the (optionally sectioned)
- * body only when the model actually needs it.
+ * 属性以“字段：值”的形式保存在 `content_md` 中，读取时从正文解析，
+ * 避免单独存储后与正文不一致。字段格式见 `db/skeletons/*.md`。
+ * `search_cards` 和 `list_cards` 返回简短属性供检索使用，
+ * `read_card` 按需读取完整正文或指定小节。
  */
 
-/** Which fields matter per category; unknown categories fall back to the first
- * non-empty fields encountered. Keys are category `key` (see lib/keys.ts). */
+/** 各分类在检索预览中优先展示的正文字段，键为分类 key（见 lib/keys.ts）。
+ * 未配置的分类取正文中最先出现的若干非空字段。 */
 export const CARD_INDEX_FIELDS: Record<string, string[]> = {
-  character: ['角色类型', '性别', '身份', '核心关键词', '人格总结'],
-  work: ['类型', '题材', '核心设定', '一句话简介'],
-  place: ['类型', '所属', '概貌'],
-  org: ['类型', '宗旨', '首领'],
-  item: ['类型', '持有者', '作用'],
-  world: ['规则', '基调', '核心冲突'],
-  event: ['时间', '参与者', '结果'],
-  outline_volume: ['卷名', '核心事件', '起止'],
-  narrative_goal: ['主线目标', '推进阶段'],
-  narrative_relation: ['关系网', '核心矛盾'],
-  narrative_growth: ['成长轴', '阶段'],
-  narrative_suspense: ['悬念', '揭示点'],
-  narrative_world: ['世界线', '关键设定'],
-  narrative_theme: ['主题', '表达'],
-  outline_overall: ['核心矛盾', '主线'],
+  character: ['故事角色', '身份与背景', '人格总结', '核心价值观', '角色类型', '身份', '性别', '核心关键词'],
+  work: ['核心类型', '核心题材 / 元素', '故事基调', '核心冲突', '类型', '题材', '核心设定', '一句话简介'],
+  place: ['地理位置', '规模与用途', '核心特色', '类型', '所属', '概貌'],
+  org: ['性质与规模', '核心理念与目标', '组织结构与运作', '类型', '宗旨', '首领'],
+  item: ['外观与特征', '用途与能力', '使用条件与限制', '类型', '持有者', '作用'],
+  world: ['时空背景', '核心独特设定', '基础规则', '规则', '基调', '核心冲突'],
+  event: ['触发条件', '行动与因果经过', '实际或计划结果', '时间', '参与者', '结果'],
+  outline_volume: ['在全书中的作用', '本篇目标与核心冲突', '起始局势与承接', '卷名', '核心事件', '起止'],
+  narrative_goal: ['当前目标', '核心阻力与限制', '预期推进方向', '主线目标', '推进阶段'],
+  narrative_relation: ['双方当前立场', '核心矛盾', '预期关系方向', '关系网'],
+  narrative_growth: ['起点认知与行为', '核心缺陷或执念', '预期状态方向', '成长轴', '阶段'],
+  narrative_suspense: ['核心谜团', '起点信息差', '预期揭示方向', '悬念', '揭示点'],
+  narrative_world: ['初始格局', '当前矛盾', '预期格局方向', '世界线', '关键设定'],
+  narrative_theme: ['核心命题', '争议焦点', '预期回应方向', '主题', '表达'],
+  outline_overall: ['核心问题', '全书冲突与驱动力', '全书关键转折', '核心矛盾', '主线'],
 };
 
-/** Per-attribute value cap for the index view (keeps search results light). */
+/** 索引中单个字段值的最大长度，控制检索结果大小。 */
 export const ATTR_VALUE_MAX = 40;
-/** How many fields an unknown/uncustomised category exposes in the index. */
+/** 未配置分类的索引最多提取的字段数。 */
 export const FALLBACK_ATTR_COUNT = 6;
 
 const HEADING = /^\s*#{1,6}\s+(.*)$/;
 
-/** Split `label：value` at the first colon that is OUTSIDE parentheses. */
+/** 在括号外的第一个冒号处拆分字段名和值。 */
 function splitLabelValue(rawLine: string): { label: string; value: string } | null {
   const line = rawLine.replace(/^\s*[-*]\s*/, '');
   let depth = 0;
@@ -55,7 +53,7 @@ function splitLabelValue(rawLine: string): { label: string; value: string } | nu
   return null;
 }
 
-/** Strip a trailing hint parenthesis from a label, e.g. `角色类型（单选…）`. */
+/** 去掉字段名末尾的括号提示，例如“角色类型（单选…）”。 */
 function cleanLabel(label: string): string {
   return label
     .replace(/[（(][^）)]*[）)]\s*$/, '')
@@ -63,7 +61,7 @@ function cleanLabel(label: string): string {
     .trim();
 }
 
-/** Is this value a real answer (not empty / placeholder / menu)? */
+/** 判断字段值是否有实际内容，过滤空值、占位符和未选择的选项。 */
 function isMeaningful(value: string): boolean {
   const v = value.trim();
   if (!v) {
@@ -72,14 +70,14 @@ function isMeaningful(value: string): boolean {
   if (/\{\{[^}]*\}\}/.test(v)) {
     return false;
   }
-  // A bare list of choices the model left unfilled, e.g. "主角 / 配角 / 反派".
+  // 过滤模型原样保留的候选列表，例如“主角 / 配角 / 反派”。
   if (/[／/]/.test(v) && v.length > 12 && !/[，,。；]/.test(v)) {
     return false;
   }
   return true;
 }
 
-/** All `字段：值` pairs in the body, first non-empty value per label wins. */
+/** 解析正文中的“字段：值”，同名字段保留第一个非空值。 */
 export function parseCardFields(contentMd: string): Map<string, string> {
   const map = new Map<string, string>();
   for (const rawLine of (contentMd ?? '').replace(/\r\n?/g, '\n').split('\n')) {
@@ -106,8 +104,8 @@ function clip(value: string): string {
 }
 
 /**
- * The index attributes shown in search/list results. Uses the category's
- * curated field list when known, else the first several real fields.
+ * 提取检索和列表结果中的索引属性。
+ * 已配置的分类按字段名单提取，其余分类取前几个有效字段。
  */
 export function extractAttributes(
   contentMd: string,
@@ -138,7 +136,7 @@ export function extractAttributes(
 
 export type CardSection = { title: string; body: string };
 
-/** Split the body into `## ` sections (H1/H2), keeping heading text. */
+/** 按 Markdown 标题拆分正文，保留标题文字。 */
 export function parseSections(contentMd: string): CardSection[] {
   const sections: CardSection[] = [];
   let current: CardSection | null = null;
@@ -162,9 +160,8 @@ export function parseSections(contentMd: string): CardSection[] {
 }
 
 /**
- * Return the requested sections' bodies, matched by heading substring (so
- * `"角色封面"` matches `"一、角色封面"`). Unmatched requests are reported so the
- * model can adjust instead of silently getting nothing.
+ * 返回请求的小节正文，优先精确匹配标题，再按标题子串匹配。
+ * 例如“角色封面”可匹配“一、角色封面”。未匹配的标题一并返回。
  */
 export function readSections(
   contentMd: string,
@@ -189,12 +186,12 @@ export function readSections(
   return { sections, missing };
 }
 
-/** Section titles available on a card (so the model can ask precisely). */
+/** 获取卡片的小节标题，便于按需读取。 */
 export function sectionTitles(contentMd: string): string[] {
   return parseSections(contentMd).map(section => section.title);
 }
 
-/** Bounded excerpts from filled content, generated on read so they cannot go stale. */
+/** 读取时从已填写的正文生成限长摘要，避免缓存过期。 */
 export function cardPreview(contentMd: string, categoryKey?: string | null): string {
   const { template } = splitCardModule(contentMd);
   const attrs = extractAttributes(template, categoryKey);

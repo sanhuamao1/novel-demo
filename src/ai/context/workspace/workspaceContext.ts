@@ -68,6 +68,10 @@ async function readDirectory(
  */
 const STAGE_TEMPLATE_KEYS: Record<string, string[]> = {
   work: ['work'],
+  narrative: [
+    'narrative_goal', 'narrative_relation', 'narrative_growth',
+    'narrative_suspense', 'narrative_world', 'narrative_theme',
+  ],
 };
 
 async function readStageTemplates(db: DB, stageKey: string | null): Promise<string> {

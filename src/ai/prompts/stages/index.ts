@@ -15,6 +15,7 @@ export type StageKey =
   | 'world'
   | 'event'
   | 'overall'
+  | 'narrative'
   | 'volume';
 
 export type StageDef = {
@@ -186,7 +187,7 @@ const OVERALL_INSTRUCTION =
 
 const CHARACTER_INSTRUCTION =
   '你是网文创意助手，正在「核心人物」阶段。基于作品卡，用 emit_cards 产出核心人物卡：' +
-  '先用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（角色类型填「主角」），' +
+  '先用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（故事角色填「主角」），' +
   '再加与主线紧密相关的核心角色 1–3 张（按作用填「配角」或「反派」）。' +
   '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成世界设定或剧情。';
 
@@ -195,6 +196,15 @@ const WORLD_INSTRUCTION =
   '先用 read_template 读取 key 为「world」的骨架并按其小节与 guide 撰写；' +
   '按故事需要补充地点（key「place」）与组织（key「org」），非必需时可不产出。' +
   '需要用户做选择时用 ask_question 追问。';
+
+const NARRATIVE_INSTRUCTION =
+  '你是小说结构编辑，正在「叙事线」阶段。作品卡保存稳定的故事发动机，总纲保存全书结构，本阶段只建立会随事件推进而变化的叙事线。' +
+  '先读取作品卡、总纲和核心人物卡，再判断真正需要的线，不要为了凑齐类型而创建六类卡。' +
+  '目标线仅在目标有独立变化过程时建立，主题通常由总纲承担。其他类型按需建立。' +
+  '使用预加载的对应模板，每张卡写清初态、变化机制、计划方向与收束条件。' +
+  '标题与分类承担名称和类型，正文不重复。事件和追踪对象由关联维护，节点记录事件对线的影响。' +
+  '当前初态只写在正文中，未来方向标为预期，不编造事件 ID 或把计划写成已发生事实。' +
+  '需要作者决定且会改变故事方向时只问一个问题。信息足够后用 emit_cards 只产出叙事卡。';
 
 export const STAGES: StageDef[] = [
   {
@@ -234,6 +244,14 @@ export const STAGES: StageDef[] = [
     enabled: true,
     instruction: OVERALL_INSTRUCTION,
     kickoff: '请基于作品卡、核心人物卡及世界设定，先与我确认会影响全书结构的关键决策，再规划全书总纲。',
+  },
+  {
+    key: 'narrative',
+    label: '叙事线',
+    title: '叙事线设计',
+    enabled: true,
+    instruction: NARRATIVE_INSTRUCTION,
+    kickoff: '请基于作品卡、总纲和核心人物卡，按需建立具有独立变化过程的叙事线。',
   },
   { key: 'volume', label: '篇纲', title: '分篇规划', enabled: false },
 ];

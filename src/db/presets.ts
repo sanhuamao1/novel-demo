@@ -41,12 +41,12 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   { key: CATEGORY.outline_overall, name: '总纲', placement: 'outline', view: 'document' },
   { key: CATEGORY.outline_volume, name: '篇纲', placement: 'outline', view: 'card' },
   { key: CATEGORY.event, name: '事件', placement: 'outline', view: 'card' },
-  { key: CATEGORY.narrative_goal, name: '目标线', placement: 'narrative', view: 'document' },
+  { key: CATEGORY.narrative_goal, name: '目标线', placement: 'narrative', view: 'card' },
   { key: CATEGORY.narrative_relation, name: '关系线', placement: 'narrative', view: 'card' },
   { key: CATEGORY.narrative_growth, name: '成长线', placement: 'narrative', view: 'card' },
   { key: CATEGORY.narrative_suspense, name: '悬疑线', placement: 'narrative', view: 'card' },
-  { key: CATEGORY.narrative_world, name: '世界线', placement: 'narrative', view: 'document' },
-  { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'document' },
+  { key: CATEGORY.narrative_world, name: '世界线', placement: 'narrative', view: 'card' },
+  { key: CATEGORY.narrative_theme, name: '主题线', placement: 'narrative', view: 'card' },
 ];
 
 /** 15 skeleton templates + 1 rule template, identified by `key`. */
@@ -72,8 +72,7 @@ export function getPresetCategory(key: string): PresetCategory | null {
 }
 
 /**
- * Bump whenever the preset data (categories / skeletons) or the row shapes they
- * rely on change — including any edit to `db/prompts.ts`. On mismatch the app
- * wipes user data and re-seeds (AI configs / API keys are kept).
+ * Legacy reset version. Changing it clears user data on startup. Template-only
+ * changes use targeted updates in seed instead.
  */
 export const PRESET_VERSION = 65;
