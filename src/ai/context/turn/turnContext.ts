@@ -1,15 +1,18 @@
 /**
  * Per-turn associations ("@ tags") stored on a user message's `context_json`.
  *
- * The session's system prompt is frozen on the first turn and never changes;
- * every later turn only appends the user's text plus any newly tagged
- * content. `render` is the frozen Markdown snapshot captured at send time, so
- * editing a card later never rewrites past turns.
+ * 每轮重建系统消息。render 保留发送时的关联快照供界面展示，
+ * 恢复历史时还须核对范围，写作与章节规划不复用旧消息。
  */
 import type { ContentRef } from '../../../lib/contentRefs';
 import { parseContentRefs } from '../../../lib/contentRefs';
+import type { SourceInfo } from '../scope/readScope';
+
+export type TurnSource = { label: string; source: SourceInfo };
 
 export type TurnContext = {
+  scopeKey?: string;
+  sources?: TurnSource[];
   /** Content refs tagged for this turn (cards / templates / chapters). */
   refs: ContentRef[];
   /** Frozen rendered related-content Markdown, captured at send time. */
@@ -40,7 +43,12 @@ export function parseTurnContext(raw: string | null | undefined): TurnContext {
     : [];
   const render = typeof source.turnRender === 'string' ? source.turnRender : '';
   const hint = typeof source.turnHint === 'string' ? source.turnHint : '';
-  return { refs, render, hint };
+  const sources = Array.isArray(source.sources) ? source.sources.filter((item): item is TurnSource =>
+    !!item && typeof item.label === 'string' && typeof item.source?.id === 'string' &&
+    ['card', 'chapter', 'continuity', 'event_plan', 'state', 'template', 'memory'].includes(item.source.kind) &&
+    ['fact', 'reference', 'plan', 'draft', 'template'].includes(item.source.layer)) : [];
+  return { refs, render, hint, sources,
+    ...(typeof source.scopeKey === 'string' ? { scopeKey: source.scopeKey } : {}) };
 }
 
 /** Card ids referenced by a turn (used for the 新建 / 更新 whitelist). */

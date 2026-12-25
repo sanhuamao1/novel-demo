@@ -1,4 +1,6 @@
 import type { DB } from '@op-engineering/op-sqlite';
+import { createReadScope, scopeDescription, type ReadScope } from '../scope/readScope';
+import { loadReadView, resolveScopedRefs } from '../scope/readView';
 import { assemblePromptParts } from '../../prompts/assembler';
 import {
   resolveContentRefs,
@@ -74,6 +76,7 @@ export function assembleSystem(input: SystemAssemblyInput): string | null {
 }
 
 export type BuildSystemArgs = {
+  scope?: ReadScope;
   bookId: string | null;
   prompt: string | null;
   refs: ContentRef[];
@@ -85,9 +88,15 @@ export type BuildSystemArgs = {
  * system prompt. Missing sources are skipped (see `resolveContentRefs`).
  */
 export async function buildSystem(db: DB, args: BuildSystemArgs): Promise<string | null> {
-  const related = await resolveContentRefs(db, args.bookId, args.refs, args.runtime ?? {});
+  const scope = args.scope ?? createReadScope({ bookId: args.bookId }, args.refs);
+  const refs = args.refs.filter(ref => !(ref.kind === 'chapter' && ref.id === 'current'));
+  const related = refs.length
+    ? await resolveScopedRefs(db, scope, refs, await loadReadView(db, scope))
+    : [];
+  const runtime = await resolveContentRefs(db, args.bookId,
+    args.refs.filter(ref => ref.kind === 'chapter' && ref.id === 'current'), args.runtime ?? {});
   return assembleSystem({
-    prompt: args.prompt,
-    related,
+    prompt: [args.prompt, args.scope ? scopeDescription(scope) : null].filter(Boolean).join('\n\n'),
+    related: [...related, ...runtime],
   });
 }

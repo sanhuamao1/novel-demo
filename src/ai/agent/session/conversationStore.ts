@@ -27,14 +27,14 @@ import { getStageInstruction } from '../../prompts/stages';
 import {
   parseContentRefs,
   renderAdoptedIndex,
-  resolveAdoptedIndex,
-  resolveContentRefs,
+
   type ContentRef,
 } from '../../../lib/contentRefs';
 import {
   parseSessionConfig,
   serializeSessionConfig,
   type SessionConfig,
+  type SessionReadScope,
 } from './sessionConfig';
 import { parseSceneModel, type SceneModelJson } from '../../core/providers/sceneModel';
 import {
@@ -44,7 +44,6 @@ import {
   type ChatMessage,
 } from '../../core/transport/sse';
 import { renderRelated } from '../../context/related/renderer';
-import { assembleAgentSystem } from '../../prompts/assembler';
 import { resolveProvider } from '../../core/providers/resolveProvider';
 import { parseTurnContext } from '../../context/turn/turnContext';
 import { makeTitle } from './sessionUtils';
@@ -54,14 +53,16 @@ import { applyQuestionAnswer, recordQuestion, COLLABORATION_RULES } from '../tas
 import { RETRIEVAL_POLICY } from '../../retrieval/retrievalPolicy';
 import type { AgentResult } from '../result/agentResult';
 import { getAgentTools } from '../tools';
-import { buildWorkspaceSystem } from '../../context/workspace/workspaceContext';
 import { getThinking } from '../../state/thinkingStore';
 import { appendTrace } from '../../../db/repos/aiTraces';
-import { queryOne } from '../../../db/sql';
 import * as wireLog from '../../core/observability/wireLog';
 import { contextBudget, estimateMessages } from '../../context/budget/contextBudget';
 import { compactHistory, restoreHistorySummary, taskStateFromMetadata, type HistoryEntry } from '../../context/turn/historyMemory';
 import { loadBookMemory, saveBookMemory } from '../../context/turn/bookMemory';
+import { createReadScope, scopeKey } from '../../context/scope/readScope';
+import { resolveScopedRefs } from '../../context/scope/readView';
+import { buildScopedSystem } from '../../context/scope/scopedSystem';
+import { scopedHistory } from '../../context/scope/scopedHistory';
 
 export type LiveStep = {
   kind: 'tool';
@@ -192,19 +193,6 @@ function looksLikeToolMarkup(text: string): boolean {
   return /<tool_call|<function\s*=/i.test(text);
 }
 
-/** Bump when system prompt/workspace rules change so old snapshots rebuild. */
-const PROMPT_VERSION = '4';
-
-function buildSnapshotTag(
-  bookId: string | null,
-  stageKey: string | null,
-  allowedToolNames: string[],
-): string {
-  return `<!-- prompt:v${PROMPT_VERSION} book:${bookId ?? '-'} stage:${
-    stageKey ?? '-'
-  } tools:${allowedToolNames.join(',')} -->`;
-}
-
 type SessionSetup = {
   capabilityKey: string;
   stageKey: string | null;
@@ -274,6 +262,7 @@ async function buildSetup(_db: DB, input: BuildSetupInput): Promise<SessionSetup
 }
 
 export type OpenSessionOptions = {
+  readScope?: SessionReadScope;
   capabilityKey?: string;
   /** Open/reuse a 导向 stage session with this tag. */
   stageKey?: string;
@@ -299,6 +288,11 @@ export async function openSession(
     stageKey: preset ? null : options.stageKey,
     preset,
   });
+  if (options.readScope) {
+    const config = parseSessionConfig(setup.configJson);
+    setup.configJson = serializeSessionConfig({ ...config, readScope: options.readScope });
+    return createSession(db, sessionInput(bookId, setup));
+  }
 
   // Stage sessions are singletons per (book, stage_key), unless the caller
   // explicitly asks for a fresh one (older ones stay in history).
@@ -391,10 +385,8 @@ export async function setSessionPreset(
 /**
  * Append a user message and stream the assistant reply.
  *
- * The system prompt (capability prompt + protocol) is assembled once on the
- * first turn and frozen; later turns reuse that snapshot. Associations are no
- * longer part of the system — the caller passes this turn's `@` tags, which are
- * resolved and frozen into the user message so the model sees them in history.
+ * 每轮按当前范围重建系统资料。历史仅恢复同范围消息，写作使用独立上下文。
+ * 本轮的关联内容经过范围投影后进入用户消息。
  *
  * `refs` omitted = legacy behaviour: the session's initial associations are
  * tagged on the first turn only (BookIdea flow).
@@ -446,58 +438,25 @@ async function sendLocked(
     ? getAgentTools({ bookId: current.book_id, stageKey: current.stage_key })
     : [];
   const allowedToolNames = allowedTools.map(item => item.function.name);
-  // The snapshot is frozen across turns, but must be rebuilt when the prompt
-  // version or the permission context (book binding / tool set) changes.
-  const snapshotTag = buildSnapshotTag(current.book_id, current.stage_key, allowedToolNames);
-
-  // Freeze on the first turn: assemble once, then reuse the snapshot verbatim.
-  let system: string | null;
-  const cachedSnapshot = current.system_snapshot;
-  if (current.turn_count > 0 && cachedSnapshot && cachedSnapshot.startsWith(snapshotTag)) {
-    system = cachedSnapshot.slice(snapshotTag.length).replace(/^\n/, '') || null;
-  } else {
-    const bookRow = current.book_id
-      ? await queryOne<{ title: string }>(db, 'SELECT title FROM books WHERE id = ?', [
-          current.book_id,
-        ])
-      : null;
-    const workspace = await buildWorkspaceSystem(db, {
-      bookId: current.book_id,
-      bookTitle: bookRow?.title ?? null,
-      stageKey: current.stage_key,
-      toolsEnabled: supportsTools,
-      allowedTools: allowedToolNames,
-    });
-    // Central assembly keeps workspace rules above task-specific instructions.
-    // Card schemas and terminal output contracts remain owned by tool definitions.
-    system = assembleAgentSystem({
-      workspace,
-      capabilityPrompt: capability.prompt,
-      sessionInstruction: config.instruction,
-      instructionLabel: current.preset_id
-        ? '预设指令'
-        : current.stage_key
-          ? '阶段指令'
-          : '会话指令',
-    });
-    await setSnapshot(db, current.id, `${snapshotTag}\n${system}`);
-  }
-  if (current.turn_count === 0) {
-    await setTitle(db, current.id, makeTitle(text));
-  }
-
-  // This turn's tags: explicit `@` refs only (or, for legacy callers on the
-  // first turn, the session's initial associations). Adopted cards are NOT
-  // re-attached as bodies — instead a compact {category,title,id} index of the
-  // session's adopted cards is appended to this turn's user message (see
-  // below), so the model can target them by id while its bodies stay out of
-  // history and are read on demand via tools.
   const turnRefs = refs ?? (current.turn_count === 0 ? config.attachments : []);
-  const turnBlocks = turnRefs.length
-    ? await resolveContentRefs(db, current.book_id, turnRefs, {})
-    : [];
-  const turnRender = renderRelated(turnBlocks) ?? '';
+  const scope = createReadScope({
+    bookId: current.book_id, stageKey: current.stage_key, ...config.readScope,
+  }, turnRefs);
+  const key = scopeKey(scope);
+  const { system, view } = await buildScopedSystem(db, scope, {
+    toolsEnabled: supportsTools,
+    allowedTools: allowedToolNames,
+    capabilityPrompt: capability.prompt,
+    sessionInstruction: config.instruction,
+    instructionLabel: current.preset_id ? '预设指令' : current.stage_key ? '阶段指令' : '会话指令',
+  });
+  await setSnapshot(db, current.id, system ?? '');
+  if (current.turn_count === 0) await setTitle(db, current.id, makeTitle(text));
 
+  const turnBlocks = await resolveScopedRefs(db, scope, turnRefs, view);
+  const turnRender = renderRelated(turnBlocks) ?? '';
+  const bookMemory = scope.mode === 'global'
+    ? await loadBookMemory(db, current.book_id).catch(() => '') : '';
   const baseMeta = {
     type: 'text' as const,
     capabilityKey: current.capability_key,
@@ -510,6 +469,15 @@ async function sendLocked(
     presetId: current.preset_id,
     turnRefs,
     turnRender,
+    scopeKey: key,
+    sources: [
+      ...view.context.map(item => ({ label: item.label, source: item.source })),
+      ...turnBlocks.map(item => ({ label: item.label, source: item.source })),
+      ...(bookMemory && current.book_id ? [{
+        label: '作品长期决策',
+        source: { kind: 'memory', id: current.book_id, layer: 'fact' },
+      }] : []),
+    ],
   });
   const userMessage = await createMessage(db, {
     sessionId: current.id,
@@ -524,9 +492,10 @@ async function sendLocked(
     content: '',
     status: 'streaming',
     metaJson: JSON.stringify(baseMeta),
+    contextJson: JSON.stringify({ scopeKey: key }),
   });
 
-  const history = await listMessages(db, current.id);
+  const history = scopedHistory(await listMessages(db, current.id), scope, key, userMessage.id);
   let taskState: TaskState | null = restoreTaskState(history);
   const previousAssistant = history[history.length - 3];
   if (previousAssistant?.role === 'assistant' && previousAssistant.status === 'done') {
@@ -568,7 +537,9 @@ async function sendLocked(
   // Attach a compact index of the session's adopted cards to THIS turn's user
   // message (the last user entry). Pointers only — bodies stay out of history
   // and are read on demand via tools.
-  const adoptedIndex = await resolveAdoptedIndex(db, current.book_id, config.adoptedRefs ?? []);
+  const adoptedIndex = view.cards.filter(card => (config.adoptedRefs ?? [])
+    .some(ref => ref.kind === 'card' && ref.id === card.id))
+    .map(card => ({ id: card.id, title: card.title, category: card.category_name }));
   const adoptedIndexText = renderAdoptedIndex(adoptedIndex);
   if (adoptedIndexText) {
     for (let i = historyMessages.length - 1; i >= 0; i -= 1) {
@@ -587,7 +558,6 @@ async function sendLocked(
   if (historyEntries.length && historyMessages.length === historyEntries.length) {
     historyEntries[historyEntries.length - 1].message = historyMessages[historyMessages.length - 1];
   }
-  const bookMemory = await loadBookMemory(db, current.book_id).catch(() => '');
   const liveSystem = [system, bookMemory, supportsTools ? TASK_RULES : '',
     supportsTools ? COLLABORATION_RULES : '', supportsTools ? RETRIEVAL_POLICY : '',
     taskState ? '## 当前任务状态\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n');
@@ -787,7 +757,7 @@ async function sendLocked(
       taskState,
       onTaskState: state => { taskState = state; },
       history: historyMessages,
-      toolContext: { db, bookId: current.book_id, stageKey: current.stage_key },
+      toolContext: { db, bookId: current.book_id, stageKey: current.stage_key, scope },
       wire: { sessionId: current.id },
       onStepStart: () => {
         runtime.live.text = '';

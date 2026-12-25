@@ -1,9 +1,18 @@
 import type { ContentRef } from '../../../lib/contentRefs';
 import { parseContentRefs, serializeContentRefs } from '../../../lib/contentRefs';
 import { parseSceneModel, serializeSceneModel, isEmptySceneModel, type SceneModelJson } from '../../core/providers/sceneModel';
+import type { ReadMode } from '../../context/scope/readScope';
+
+export type SessionReadScope = {
+  mode: ReadMode;
+  chapterId?: string;
+  targetLineId?: string;
+  viewpoint?: string;
+};
 
 /** Per-session assembly stored in `ai_sessions.config_json`. */
 export type SessionConfig = {
+  readScope?: SessionReadScope;
   attachments: ContentRef[];
   /** Cards adopted during this conversation; re-attached on the next turn. */
   adoptedRefs?: ContentRef[];
@@ -40,6 +49,15 @@ export function parseSessionConfig(raw: string | null | undefined): SessionConfi
     : [];
   const instruction = typeof source.instruction === 'string' ? source.instruction : '';
   const out: SessionConfig = { attachments, instruction };
+  const scope = source.readScope as Partial<SessionReadScope> | undefined;
+  if (scope && ['planning', 'writing', 'global'].includes(scope.mode ?? '')) {
+    out.readScope = {
+      mode: scope.mode as ReadMode,
+      ...(typeof scope.chapterId === 'string' && scope.chapterId ? { chapterId: scope.chapterId } : {}),
+      ...(typeof scope.targetLineId === 'string' && scope.targetLineId ? { targetLineId: scope.targetLineId } : {}),
+      ...(typeof scope.viewpoint === 'string' && scope.viewpoint ? { viewpoint: scope.viewpoint } : {}),
+    };
+  }
   if (adoptedRefs.length > 0) {
     out.adoptedRefs = adoptedRefs;
   }
@@ -57,6 +75,7 @@ export function serializeSessionConfig(config: SessionConfig): string {
     attachments: parseContentRefs(serializeContentRefs(config.attachments)),
     instruction: config.instruction,
   };
+  if (config.readScope) out.readScope = config.readScope;
   if (config.adoptedRefs && config.adoptedRefs.length > 0) {
     out.adoptedRefs = parseContentRefs(serializeContentRefs(config.adoptedRefs));
   }

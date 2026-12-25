@@ -100,132 +100,35 @@ export function mergeContentRefs(...lists: ContentRef[][]): ContentRef[] {
   return out;
 }
 
-type CardBlockRow = {
-  book_id: string;
-  category_name: string;
-  title: string;
-  content_md: string;
-};
-
 type TemplateBlockRow = { name: string; content: string };
 
-/**
- * Resolve refs into injectable blocks in order. Missing sources are skipped
- * (never throw): a deleted card, an unknown template, or an empty body.
+/** Only templates and the caller-provided current chapter can be resolved here.
+ * Cards and named chapters must pass through the scoped read view.
  */
 export async function resolveContentRefs(
   db: DB,
-  bookId: string | null,
+  _bookId: string | null,
   refs: ContentRef[],
   runtime: { chapter?: RuntimeChapter | null } = {},
 ): Promise<ResolvedBlock[]> {
   const out: ResolvedBlock[] = [];
   for (const ref of refs) {
-    if (ref.kind === 'chapter') {
-      let chapter: RuntimeChapter | null = null;
-      if (ref.id === 'current') {
-        chapter = runtime.chapter ?? null;
-      } else {
-        const row = await queryOne<{ title: string; content: string; book_id: string }>(
-          db,
-          'SELECT title, content, book_id FROM chapters WHERE id = ?',
-          [ref.id],
-        );
-        if (row && (!bookId || row.book_id === bookId)) {
-          chapter = { title: row.title, content: row.content };
-        }
+    if (ref.kind === 'chapter' && ref.id === 'current' && runtime.chapter) {
+      const body = truncate(runtime.chapter.content);
+      if (body) {
+        out.push({ kind: 'chapter', label: `当前章 · ${runtime.chapter.title || '未命名章节'} [草稿]`, content: body });
       }
-      if (!chapter) {
-        continue;
+    } else if (ref.kind === 'template') {
+      const row = await queryOne<TemplateBlockRow>(db, 'SELECT name, content FROM md_templates WHERE id = ?', [ref.id]);
+      if (row) {
+        out.push({ kind: 'template', label: `模板 · ${row.name}`, content: truncate(row.content) });
       }
-      const body = truncate(chapter.content);
-      if (!body) {
-        continue;
-      }
-      out.push({
-        kind: 'chapter',
-        label: `${ref.id === 'current' ? '当前章' : '章节'} · ${
-          chapter.title.trim() || '未命名章节'
-        }`,
-        content: body,
-      });
-      continue;
     }
-
-    if (ref.kind === 'template') {
-      const row = await queryOne<TemplateBlockRow>(
-        db,
-        'SELECT name, content FROM md_templates WHERE id = ?',
-        [ref.id],
-      );
-      if (!row) {
-        continue;
-      }
-      const body = truncate(row.content);
-      out.push({ kind: 'template', label: `模板 · ${row.name}`, content: body });
-      continue;
-    }
-
-    const row = await queryOne<CardBlockRow>(
-      db,
-      `SELECT i.book_id AS book_id, i.title AS title, i.content_md AS content_md,
-              c.name AS category_name
-         FROM lore_items i
-         JOIN lore_categories c ON c.id = i.category_id
-        WHERE i.id = ?`,
-      [ref.id],
-    );
-    if (!row || (bookId && row.book_id !== bookId)) {
-      continue;
-    }
-    out.push({
-      kind: 'card',
-      label: `${row.category_name} · ${row.title}`,
-      content: truncate(row.content_md),
-      refId: ref.id,
-    });
   }
   return out;
 }
 
-/** A lightweight pointer to an adopted card (no body). */
 export type RefIndexEntry = { category: string; title: string; id: string };
-
-/**
- * Resolve adopted card refs into a lightweight `{category,title,id}` index.
- *
- * Only `card` refs are resolved; missing / cross-book / non-card entries are
- * skipped. Titles and categories are read fresh from the DB each turn so the
- * index never drifts from the underlying card, and **no body** is ever
- * included — this is a navigation list, not a content dump.
- */
-export async function resolveAdoptedIndex(
-  db: DB,
-  bookId: string | null,
-  refs: ContentRef[],
-): Promise<RefIndexEntry[]> {
-  const out: RefIndexEntry[] = [];
-  const seen = new Set<string>();
-  for (const ref of refs) {
-    if (ref.kind !== 'card' || seen.has(ref.id)) {
-      continue;
-    }
-    const row = await queryOne<{ title: string; category_name: string; book_id: string }>(
-      db,
-      `SELECT i.title AS title, i.book_id AS book_id, c.name AS category_name
-         FROM lore_items i
-         JOIN lore_categories c ON c.id = i.category_id
-        WHERE i.id = ?`,
-      [ref.id],
-    );
-    if (!row || (bookId && row.book_id !== bookId)) {
-      continue;
-    }
-    seen.add(ref.id);
-    out.push({ category: row.category_name, title: row.title, id: ref.id });
-  }
-  return out;
-}
 
 /**
  * Render the adopted-card index as a compact text block (empty when none).

@@ -3,12 +3,14 @@ import { cardPreview, extractAttributes, readSections, sectionTitles } from '../
 import { parseAliases } from '../../../../lib/aliases';
 import { splitCardModule } from '../../../../lib/cardModule';
 import { CONTEXT_MAX_CHARS } from '../../../../lib/contentRefs';
-import { escapeLike, queryAll, queryOne } from '../../../../db/sql';
+import { queryOne } from '../../../../db/sql';
 import { matchExcerpt, rankCardMatches } from '../../../retrieval/cardSearch';
 import { isBookRetrievalTool, BOOK_NOT_BOUND_ERROR } from '../permissions';
 import { classifyToolFailure, toolError } from './toolErrors';
+import { createReadScope, type ReadScope } from '../../../context/scope/readScope';
+import { loadReadView, type VisibleCard } from '../../../context/scope/readView';
 
-export type ToolContext = { db: DB; bookId: string | null; stageKey?: string | null };
+export type ToolContext = { db: DB; bookId: string | null; stageKey?: string | null; scope?: ReadScope };
 
 const SEARCH_LIMIT = 20;
 
@@ -21,226 +23,80 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-type CardRow = {
-  id: string;
-  title: string;
-  content_md: string;
-  aliases_json?: string | null;
-  updated_at?: number;
-  category_key: string | null;
-  category_name: string;
-};
+function scopeFor(ctx: ToolContext): ReadScope {
+  if (ctx.scope && ctx.scope.bookId !== ctx.bookId) throw new Error('资料范围与作品不一致');
+  return ctx.scope ?? createReadScope({ bookId: ctx.bookId, stageKey: ctx.stageKey });
+}
 
-function cardSummary(row: CardRow): Record<string, unknown> {
+function cardSummary(row: VisibleCard): Record<string, unknown> {
   return {
-    id: row.id,
-    title: row.title,
-    category: row.category_name,
-    aliases: parseAliases(row.aliases_json),
+    id: row.id, title: row.title, category: row.category_name,
+    source: row.source, aliases: parseAliases(row.aliases_json),
     preview: cardPreview(row.content_md, row.category_key),
     attrs: extractAttributes(row.content_md, row.category_key),
     chars: row.content_md.length,
   };
 }
 
-async function resolveCategoryId(
-  db: DB,
-  bookId: string,
-  category: string,
-): Promise<{ id: string; key: string | null; name: string } | null> {
-  return queryOne(
-    db,
-    `SELECT id, key, name FROM lore_categories
-      WHERE book_id = ? AND (key = ? OR name = ?)
-      LIMIT 1`,
-    [bookId, category, category],
-  );
-}
-
 async function listCategories(ctx: ToolContext): Promise<unknown> {
-  if (!ctx.bookId) {
-    return { categories: [] };
+  const view = await loadReadView(ctx.db, scopeFor(ctx));
+  const categories = new Map<string, { key: string | null; name: string; count: number }>();
+  for (const card of view.cards) {
+    const key = card.category_key ?? card.category_name;
+    const entry = categories.get(key) ?? { key: card.category_key, name: card.category_name, count: 0 };
+    entry.count++;
+    categories.set(key, entry);
   }
-  const rows = await queryAll<{ key: string | null; name: string; view: string; count: number }>(
-    ctx.db,
-    `SELECT c.key AS key, c.name AS name, c.view AS view, COUNT(i.id) AS count
-       FROM lore_categories c
-       LEFT JOIN lore_items i ON i.category_id = c.id AND i.book_id = c.book_id
-      WHERE c.book_id = ?
-      GROUP BY c.id
-      ORDER BY c.sort ASC, c.created_at ASC`,
-    [ctx.bookId],
-  );
-  return {
-    categories: rows.map(row => ({
-      key: row.key,
-      name: row.name,
-      view: row.view,
-      count: Number(row.count ?? 0),
-    })),
-  };
+  return { categories: [...categories.values()] };
 }
 
-async function runSearch(
-  ctx: ToolContext,
-  categoryId: string | null,
-  query: string,
-  scope: 'title' | 'body' | 'both',
-): Promise<CardRow[]> {
-  const where: string[] = ['i.book_id = ?'];
-  const params: (string | number)[] = [ctx.bookId ?? ''];
-  if (categoryId) {
-    where.push('i.category_id = ?');
-    params.push(categoryId);
-  }
-  if (query) {
-    const like = `%${escapeLike(query)}%`;
-    if (scope === 'title') {
-      where.push("(i.title LIKE ? ESCAPE '\\' OR i.aliases_json LIKE ? ESCAPE '\\')");
-      params.push(like, like);
-    } else if (scope === 'body') {
-      where.push("i.content_md LIKE ? ESCAPE '\\'");
-      params.push(like);
-    } else {
-      where.push("(i.title LIKE ? ESCAPE '\\' OR i.aliases_json LIKE ? ESCAPE '\\' OR i.content_md LIKE ? ESCAPE '\\')");
-      params.push(like, like, like);
-    }
-  }
-  return queryAll<CardRow>(
-    ctx.db,
-    `SELECT i.id AS id, i.title AS title, i.content_md AS content_md,
-            i.aliases_json AS aliases_json, i.updated_at AS updated_at,
-            c.key AS category_key, c.name AS category_name
-       FROM lore_items i
-       JOIN lore_categories c ON c.id = i.category_id
-      WHERE ${where.join(' AND ')}
-      ORDER BY i.updated_at DESC
-      LIMIT 500`,
-    params,
-  );
+function matchesCategory(card: VisibleCard, category: string): boolean {
+  return card.category_key === category || card.category_name === category;
 }
 
 async function searchCards(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
-  if (!ctx.bookId) {
-    return { count: 0, items: [] };
-  }
+  const view = await loadReadView(ctx.db, scopeFor(ctx));
   const query = asString(args.query).trim();
   const category = asString(args.category).trim();
-  const scopeRaw = asString(args.in).trim().toLowerCase();
-
-  let categoryId: string | null = null;
-  if (category) {
-    const resolved = await resolveCategoryId(ctx.db, ctx.bookId, category);
-    if (!resolved) {
-      return { count: 0, items: [], note: `未找到分类「${category}」` };
-    }
-    categoryId = resolved.id;
+  const mode = asString(args.in).toLowerCase();
+  const cards = view.cards.filter(card => !category || matchesCategory(card, category));
+  let matches = rankCardMatches(cards, query, mode !== 'title');
+  if (mode === 'body' && query) {
+    matches = matches.filter(card => !!matchExcerpt(card.content_md, query))
+      .map(card => ({ ...card, match: { score: 20, matchedBy: 'body' as const } }));
+  } else if (!mode && query && matches.some(card => card.match.matchedBy !== 'body')) {
+    matches = matches.filter(card => card.match.matchedBy !== 'body');
   }
-
-  if (!query) {
-    const rows = await runSearch(ctx, categoryId, '', 'both');
-    return { count: rows.length, items: rows.slice(0, SEARCH_LIMIT).map(cardSummary) };
-  }
-
-  const scope: 'title' | 'body' | 'both' =
-    scopeRaw === 'title' || scopeRaw === 'body' || scopeRaw === 'both' ? scopeRaw : 'both';
-
-  // A default identity lookup checks titles and aliases first. Only when that
-  // produces no match do we broaden to body text, avoiding noisy mentions.
-  const titleRows = scope === 'body' ? [] : await runSearch(ctx, categoryId, query, 'title');
-  const titleMatches = rankCardMatches(titleRows, query, false);
-  if (scope === 'title') {
-    return {
-      count: titleMatches.length,
-      items: titleMatches.slice(0, SEARCH_LIMIT).map(row => ({
-        ...cardSummary(row),
-        matchedBy: row.match.matchedBy,
-        ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
-      })),
-    };
-  }
-  if (scope !== 'body' && scopeRaw === '' && titleMatches.length > 0) {
-    return {
-      count: titleMatches.length,
-      items: titleMatches.slice(0, SEARCH_LIMIT).map(row => ({
-        ...cardSummary(row),
-        matchedBy: row.match.matchedBy,
-        ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
-      })),
-    };
-  }
-
-  const rows = scope === 'body'
-    ? await runSearch(ctx, categoryId, query, 'body')
-    : await runSearch(ctx, categoryId, query, 'both');
-  const matches = rankCardMatches(rows, query, true);
-  return {
-    count: matches.length,
-    items: matches.slice(0, SEARCH_LIMIT).map(row => ({
-      ...cardSummary(row),
-      matchedBy: row.match.matchedBy,
-      ...(row.match.matchedBy === 'body' ? { excerpt: matchExcerpt(row.content_md, query) } : {}),
-      ...(row.match.matchedAlias ? { matchedAlias: row.match.matchedAlias } : {}),
-    })),
-  };
+  return { count: matches.length, items: matches.slice(0, SEARCH_LIMIT).map(card => ({
+    ...cardSummary(card), matchedBy: card.match.matchedBy,
+    ...(card.match.matchedBy === 'body' ? { excerpt: matchExcerpt(card.content_md, query) } : {}),
+  })) };
 }
 
 async function listCards(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
-  if (!ctx.bookId) {
-    return { items: [] };
-  }
   const category = asString(args.category).trim();
-  const resolved = category ? await resolveCategoryId(ctx.db, ctx.bookId, category) : null;
-  if (!resolved) {
-    return { items: [], note: category ? `未找到分类「${category}」` : '请提供分类' };
-  }
-  const rows = await queryAll<{ id: string; title: string }>(
-    ctx.db,
-    'SELECT id, title FROM lore_items WHERE category_id = ? ORDER BY pinned DESC, sort ASC, created_at ASC',
-    [resolved.id],
-  );
-  return { category: resolved.name, items: rows };
+  if (!category) return { items: [], note: '请提供分类' };
+  const view = await loadReadView(ctx.db, scopeFor(ctx));
+  return { category, items: view.cards.filter(card => matchesCategory(card, category))
+    .map(card => ({ id: card.id, title: card.title, source: card.source })) };
 }
 
 async function readCard(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
   const id = asString(args.id).trim();
-  if (!id) {
-    return { error: '缺少 id' };
-  }
-  const row = await queryOne<CardRow>(
-    ctx.db,
-    `SELECT i.id AS id, i.title AS title, i.content_md AS content_md,
-            c.key AS category_key, c.name AS category_name
-       FROM lore_items i
-       JOIN lore_categories c ON c.id = i.category_id
-      WHERE i.id = ? AND i.book_id = ?`,
-    [id, ctx.bookId ?? ''],
-  );
-  if (!row) {
-    return { error: `未找到卡片 ${id}（或不属于本书）` };
-  }
-  const wanted = Array.isArray(args.sections)
-    ? (args.sections as unknown[]).map(asString).filter(Boolean).slice(0, 10)
-    : [];
-  if (wanted.length > 0) {
+  if (!id) return { error: '缺少 id' };
+  const view = await loadReadView(ctx.db, scopeFor(ctx));
+  const row = view.cards.find(card => card.id === id);
+  if (!row) return { error: '卡片不存在或不在当前资料范围内' };
+  const wanted = Array.isArray(args.sections) ? args.sections.map(asString).filter(Boolean).slice(0, 10) : [];
+  if (wanted.length) {
     const { sections, missing } = readSections(row.content_md, wanted);
-    return {
-      id: row.id,
-      title: row.title,
-      category: row.category_name,
+    return { id, title: row.title, category: row.category_name, source: row.source,
       sections: Object.fromEntries(Object.entries(sections).map(([key, body]) => [key, truncate(body)])),
-      ...(missing.length > 0 ? { missingSections: missing, availableSections: sectionTitles(row.content_md) } : {}),
-    };
+      ...(missing.length ? { missingSections: missing, availableSections: sectionTitles(row.content_md) } : {}) };
   }
-  return {
-    id: row.id,
-    title: row.title,
-    category: row.category_name,
-    sections: sectionTitles(row.content_md),
-    content: truncate(row.content_md),
-  };
+  return { id, title: row.title, category: row.category_name, source: row.source,
+    sections: sectionTitles(row.content_md), content: truncate(row.content_md) };
 }
-
 async function readTemplate(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
   const id = asString(args.id).trim();
   const key = asString(args.key).trim();
@@ -271,20 +127,12 @@ async function readTemplate(ctx: ToolContext, args: Record<string, unknown>): Pr
 
 async function readChapter(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown> {
   const id = asString(args.id).trim();
-  if (!id) {
-    return { error: '缺少 id' };
-  }
-  const row = await queryOne<{ title: string; content: string; outline: string }>(
-    ctx.db,
-    'SELECT title, content, outline FROM chapters WHERE id = ? AND book_id = ?',
-    [id, ctx.bookId ?? ''],
-  );
-  if (!row) {
-    return { error: `未找到章节 ${id}` };
-  }
-  return { id, title: row.title, content: truncate(row.content) };
+  if (!id) return { error: '缺少 id' };
+  const view = await loadReadView(ctx.db, scopeFor(ctx));
+  const row = view.chapters.find(chapter => chapter.id === id);
+  if (!row) return { error: '章节不存在或不在当前资料范围内' };
+  return { id, title: row.title, source: row.source, content: truncate(row.content) };
 }
-
 const EXECUTORS: Record<
   string,
   (ctx: ToolContext, args: Record<string, unknown>) => Promise<unknown>

@@ -2,9 +2,10 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { listCategories } from '../../../db/repos/categories';
 import { queryAll, queryOne } from '../../../db/sql';
 import { splitCardModule } from '../../../lib/cardModule';
+import type { ReadView } from '../scope/readView';
 
 /**
- * Build the agent's frozen system prompt: a machine-readable workspace
+ * Build the agent's current system prompt: a machine-readable workspace
  * directory (book / categories / templates / tools) plus retrieval discipline.
  *
  * It intentionally contains NO card bodies — only the directory. The model is
@@ -27,6 +28,7 @@ type CategoryLite = { key: string | null; name: string; view: string; count: num
 async function readDirectory(
   db: DB,
   bookId: string | null,
+  view?: ReadView,
 ): Promise<{
   categories: CategoryLite[];
   templates: { key: string | null; name: string }[];
@@ -46,12 +48,17 @@ async function readDirectory(
     [bookId],
   );
   const countById = new Map(counts.map(row => [row.category_id, Number(row.count ?? 0)]));
+  const countByKey = new Map<string, number>();
+  for (const card of view?.cards ?? []) {
+    const key = card.category_key ?? card.category_name;
+    countByKey.set(key, (countByKey.get(key) ?? 0) + 1);
+  }
   return {
     categories: categories.map(category => ({
       key: category.key,
       name: category.name,
       view: category.view,
-      count: countById.get(category.id) ?? 0,
+      count: view ? countByKey.get(category.key ?? category.name) ?? 0 : countById.get(category.id) ?? 0,
     })),
     templates: templateList,
   };
@@ -192,8 +199,9 @@ function renderDirectory(
 export async function buildWorkspaceSystem(
   db: DB,
   input: WorkspaceInput,
+  view?: ReadView,
 ): Promise<string> {
-  const directory = await readDirectory(db, input.bookId);
+  const directory = await readDirectory(db, input.bookId, view);
   const rules = workspaceRules(input);
   const stageTemplates = await readStageTemplates(db, input.stageKey);
   return [rules, renderDirectory(input, directory), stageTemplates].filter(Boolean).join('\n\n');
