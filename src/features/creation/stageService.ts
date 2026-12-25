@@ -1,11 +1,10 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { createBookWithPresets } from '../../db/createBook';
-import { setBookId, updateSessionConfig } from '../../db/repos/aiSessions';
 import { updateMessageMeta } from '../../db/repos/aiMessages';
-import { listCategories } from '../../db/repos/categories';
-import { queryAll } from '../../db/sql';
+import { queryAll, queryOne, run, now } from '../../db/sql';
+import { adoptMessageCard, writeCreationCard } from '../../db/repos/creationCards';
+import { parseSessionConfig, serializeSessionConfig } from '../../ai/agent/session/sessionConfig';
 import type { ParsedCard } from '../../lib/cards';
-import { adoptCards } from '../../lib/adoptCards';
 import { mergeContentRefs, type ContentRef } from '../../lib/contentRefs';
 import { CATEGORY } from '../../lib/keys';
 import { STAGES, normalizeStageKey, type StageDef, type StageKey } from '../../ai/prompts/stages';
@@ -25,16 +24,21 @@ export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
     { categoryKey: CATEGORY.world },
   ],
   overall: [
+    { categoryKey: CATEGORY.narrative_goal }, { categoryKey: CATEGORY.narrative_relation },
+    { categoryKey: CATEGORY.narrative_growth }, { categoryKey: CATEGORY.narrative_suspense },
+    { categoryKey: CATEGORY.narrative_world }, { categoryKey: CATEGORY.narrative_theme },
     { categoryKey: CATEGORY.work },
     { categoryKey: CATEGORY.character },
     { categoryKey: CATEGORY.world },
   ],
   narrative: [
+    { categoryKey: CATEGORY.world }, { categoryKey: CATEGORY.event },
     { categoryKey: CATEGORY.work },
     { categoryKey: CATEGORY.character },
     { categoryKey: CATEGORY.outline_overall },
   ],
   volume: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.event }],
+  chapter: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.outline_volume }, { categoryKey: CATEGORY.event }],
 };
 
 export type StageStatus = StageDef & { done: boolean; enabled: boolean };
@@ -152,6 +156,8 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
     overall: filled.has(CATEGORY.outline_overall),
     narrative: narrativeKeys.some(key => filled.has(key)),
     volume: filled.has(CATEGORY.outline_volume),
+    chapter: Number((await queryAll<{ n: number }>(db,
+      'SELECT COUNT(*) AS n FROM chapters WHERE book_id = ?', [bookId]))[0]?.n ?? 0) > 0,
   };
 }
 
@@ -178,20 +184,11 @@ export function resolveLandingView(
   progress: StageProgress,
   savedStageKey: string | null | undefined,
 ): number {
-  const workDone = progress.stages.find(stage => stage.key === 'work')?.done ?? false;
-  if (!workDone) {
-    const ideaStage = progress.stages.find(stage => stage.key === 'idea' && stage.enabled);
-    if (ideaStage && !ideaStage.done) {
-      const ideaIdx = progress.stages.findIndex(stage => stage.key === 'idea' && stage.enabled);
-      return ideaIdx >= 0 ? ideaIdx + 1 : 0;
-    }
-    const workIdx = progress.stages.findIndex(stage => stage.key === 'work' && stage.enabled);
-    return workIdx >= 0 ? workIdx + 1 : 0;
-  }
   const savedKey = normalizeStageKey(savedStageKey);
-  if (savedKey && savedKey !== 'idea') {
+  if (savedKey) {
     const idx = progress.stages.findIndex(stage => stage.key === savedKey);
-    if (idx >= 0 && progress.stages[idx].enabled) {
+    if (idx >= 0 && progress.stages[idx].enabled &&
+        !(savedKey === 'idea' && progress.stages.some(stage => stage.key === 'work' && stage.done))) {
       return idx + 1;
     }
   }
@@ -288,7 +285,7 @@ export async function collectAdoptedCards(db: DB, sessionId: string): Promise<Pa
   const byKey = new Map<string, ParsedCard>();
   for (const row of rows) {
     for (const entry of readAdoptedEntries(row.meta_json)) {
-      byKey.set(`${entry.card.categoryName}:${entry.card.title}`, entry.card);
+      byKey.set(entry.card.categoryName === '作品' ? '作品' : `${entry.card.categoryName}:${entry.card.title}`, entry.card);
     }
   }
   return Array.from(byKey.values());
@@ -317,80 +314,33 @@ export async function createWorkFromAdopted(
   if (!workCard) {
     throw new Error('请先采纳作品卡');
   }
-  const title = cleanBookTitle(workCard.title) || '未命名作品';
-  const bookId = await createBookWithPresets(db, { title, status: 'writing' });
-  const categories = await listCategories(db, bookId);
-  const idByName = new Map(categories.map(category => [category.name, category.id]));
-  const items = cards
-    .map(card => {
-      const categoryId = idByName.get(card.categoryName);
-      return categoryId ? { categoryId, title: card.title, contentMd: card.contentMd } : null;
-    })
-    .filter(
-      (item): item is { categoryId: string; title: string; contentMd: string } => item !== null,
-    );
-  const result = await adoptCards(db, { bookId, items });
   if (sourceSessionId) {
-    await setBookId(db, sourceSessionId, bookId);
-    // Cards adopted on the global 起书 page had no book/category ids then, so
-    // the migrated session's associations must be filled in now for later turns.
-    await appendSessionAdoptedRefs(
-      db,
-      sourceSessionId,
-      result.items.map(item => ({ kind: 'card', id: item.id })),
-    );
+    const session = await queryOne<{ book_id: string | null }>(db,
+      'SELECT book_id FROM ai_sessions WHERE id = ?', [sourceSessionId]);
+    if (!session) throw new Error('灵感会话不存在。');
+    if (session.book_id) return session.book_id;
   }
-  return bookId;
-}
-
-/**
- * Write adopted card(s) into an already-created book's categories (used by the
- * in-book 导向 mode). The 作品 document keeps the book's own title instead of
- * overwriting it with the generated one.
- */
-export async function adoptDraftIntoBook(
-  db: DB,
-  bookId: string,
-  cards: ParsedCard[],
-): Promise<ContentRef[]> {
-  if (cards.length === 0) {
-    return [];
-  }
-  const bookRow = await queryAll<{ title: string }>(
-    db,
-    'SELECT title FROM books WHERE id = ?',
-    [bookId],
-  );
-  const bookTitle = bookRow[0]?.title ?? '';
-  const categories = await listCategories(db, bookId);
-  const idByName = new Map(categories.map(category => [category.name, category.id]));
-  const items = cards.flatMap(card => {
-    const categoryId = idByName.get(card.categoryName);
-    if (!categoryId) {
-      return [];
-    }
-    const title = card.categoryName === '作品' && bookTitle ? bookTitle : card.title;
-    // Valid ids update the existing card in place; unknown/foreign ids fall
-    // back to create inside `adoptCards`.
-    return [{ categoryId, title, contentMd: card.contentMd, id: card.id, initialState: card.initialState }];
+  const title = cleanBookTitle(workCard.title) || '未命名作品';
+  const bookId = await createBookWithPresets(db, { title, status: 'writing',
+    initialize: async (tx, id) => {
+      const session = sourceSessionId ? await queryOne<{ book_id: string | null; config_json: string }>(tx,
+        'SELECT book_id, config_json FROM ai_sessions WHERE id = ?', [sourceSessionId]) : null;
+      if (sourceSessionId && (!session || session.book_id)) throw new Error('会话已绑定作品，请重新打开。');
+      const refs: ContentRef[] = [];
+      for (const card of cards) {
+        const itemId = await writeCreationCard(tx, id, { ...card, id: undefined,
+          title: card.categoryName === '作品' ? title : card.title });
+        refs.push({ kind: 'card', id: itemId });
+      }
+      if (sourceSessionId && session) {
+        const config = parseSessionConfig(session.config_json);
+        config.adoptedRefs = mergeContentRefs(config.adoptedRefs ?? [], refs);
+        await run(tx, 'UPDATE ai_sessions SET book_id = ?, config_json = ?, updated_at = ? WHERE id = ?',
+          [id, serializeSessionConfig(config), now(), sourceSessionId]);
+      }
+    },
   });
-  const result = await adoptCards(db, { bookId, items });
-  return result.items.map(item => ({ kind: 'card', id: item.id }));
-}
-
-/** Merge adopted card refs into the session's persisted association list. */
-export async function appendSessionAdoptedRefs(
-  db: DB,
-  sessionId: string,
-  refs: ContentRef[],
-): Promise<void> {
-  if (refs.length === 0) {
-    return;
-  }
-  await updateSessionConfig(db, sessionId, config => ({
-    ...config,
-    adoptedRefs: mergeContentRefs(config.adoptedRefs ?? [], refs),
-  }));
+  return bookId;
 }
 
 /**
@@ -407,11 +357,8 @@ export async function adoptCardFromDraft(
     card: ParsedCard;
   },
 ): Promise<ContentRef[]> {
-  const refs = await adoptDraftIntoBook(db, input.bookId, [input.card]);
-  if (input.sessionId) {
-    await appendSessionAdoptedRefs(db, input.sessionId, refs);
-  }
-  await markCardAdopted(db, input.messageId, input.index, input.card);
+  const id = await adoptMessageCard(db, input);
+  const refs: ContentRef[] = [{ kind: 'card', id }];
   return refs;
 }
 

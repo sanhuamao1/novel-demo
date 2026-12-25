@@ -1,7 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../lib/id';
 import { PRESET_CATEGORIES } from './presets';
-import { nextSort, now } from './sql';
+import { nextSort, now, type Executor } from './sql';
 import { SETTING_CURRENT_BOOK } from './repos/settings';
 import { DEFAULT_CATEGORY_ICONS } from '../lib/categoryIcon';
 import { CATEGORY } from '../lib/keys';
@@ -19,7 +19,7 @@ import type { BookStatus } from './types';
  */
 export async function createBookWithPresets(
   db: DB,
-  input: { title: string; status?: BookStatus },
+  input: { title: string; status?: BookStatus; initialize?: (tx: Executor, bookId: string) => Promise<void> },
 ): Promise<string> {
   const bookId = makeId();
   const bookTitle = input.title.trim();
@@ -98,6 +98,8 @@ export async function createBookWithPresets(
         [makeId(), bookId, categoryId, cardTitle, ts, ts],
       );
     }
+
+    await input.initialize?.(tx, bookId);
 
     // 3. Point the app at the new book.
     await tx.execute(

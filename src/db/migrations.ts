@@ -663,6 +663,15 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       state_json TEXT NOT NULL
     )`);
   },
+  // 导向草稿采纳凭据保留删除后的空引用，避免重试重建。
+  async (db: DB) => {
+    await db.execute(`CREATE TABLE ai_card_adoptions (
+      message_id TEXT NOT NULL REFERENCES ai_messages(id) ON DELETE CASCADE,
+      card_index INTEGER NOT NULL CHECK (card_index >= 0),
+      item_id TEXT REFERENCES lore_items(id) ON DELETE SET NULL,
+      PRIMARY KEY (message_id, card_index)
+    )`);
+  },
 ];
 
 export type LegacyRelationLine = {

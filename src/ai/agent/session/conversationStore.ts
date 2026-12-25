@@ -448,7 +448,9 @@ async function sendLocked(
     toolsEnabled: supportsTools,
     allowedTools: allowedToolNames,
     capabilityPrompt: capability.prompt,
-    sessionInstruction: config.instruction,
+    sessionInstruction: current.stage_key
+      ? scope.mode === 'planning' && !scope.chapterId ? getStageInstruction(current.stage_key) : ''
+      : config.instruction,
     instructionLabel: current.preset_id ? '预设指令' : current.stage_key ? '阶段指令' : '会话指令',
   });
   await setSnapshot(db, current.id, system ?? '');

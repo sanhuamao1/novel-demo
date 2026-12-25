@@ -179,6 +179,7 @@ export function BookIdeaScreen() {
   const [configs, setConfigs] = useState<AiConfigRow[]>([]);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
   const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
   /** True once a work card has been adopted (enables 「创建作品」). */
   const [canCreate, setCanCreate] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -495,9 +496,11 @@ export function BookIdeaScreen() {
 
   /** Create the book from all adopted cards, then enter the in-book 导向 mode. */
   const handleCreate = useCallback(async () => {
-    if (!session || creating) {
+    if (!session || creatingRef.current) {
       return;
     }
+    creatingRef.current = true;
+    setCreating(true);
     try {
       const db = await getDb();
       const cards = await collectAdoptedCards(db, session.id);
@@ -512,9 +515,11 @@ export function BookIdeaScreen() {
       navigation.reset({ index: 0, routes: [{ name: 'Main', params: { tab: 'Ai' } }] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '创建失败，请重试。');
+    } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
-  }, [session, creating, selectBook, navigation, toast]);
+  }, [session, selectBook, navigation, toast]);
 
   const questionContextByIndex = useMemo(() => {
     const out: QuestionContext[] = new Array(messages.length);

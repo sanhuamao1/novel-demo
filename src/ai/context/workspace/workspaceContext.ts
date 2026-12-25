@@ -74,7 +74,7 @@ async function readDirectory(
  * every template in the library to be loaded into the prompt.
  */
 const STAGE_TEMPLATE_KEYS: Record<string, string[]> = {
-  work: ['work'],
+  work: ['work', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_goal'],
   narrative: [
     'narrative_goal', 'narrative_relation', 'narrative_growth',
     'narrative_suspense', 'narrative_world', 'narrative_theme',

@@ -1,3 +1,4 @@
+import { CreationGuide } from '../creation/CreationGuide';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,7 +37,6 @@ import { listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
 import { getChapter } from '../../db/repos/chapters';
 import {
-  deleteOtherSessionsByStage,
   deleteSessionsByStage,
   getSession,
   setModel,
@@ -229,6 +229,7 @@ export function AiTabScreen() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [switcher, setSwitcher] = useState(false);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeSourcesOpen, setScopeSourcesOpen] = useState(false);
@@ -323,7 +324,7 @@ export function AiTabScreen() {
    * taps send. An existing conversation whose upstream cards changed asks
    * whether to reset.
    */
-  const selectView = useCallback(
+  const performSelectView = useCallback(
     async (
       viewIndex: number,
       options: {
@@ -356,8 +357,6 @@ export function AiTabScreen() {
           target = await openStageSession(db, bookId, stage.key, {
             forceNew: options.forceNew,
           });
-          // Enforce "one conversation per stage": drop older ones.
-          await deleteOtherSessionsByStage(db, bookId, stage.key, target.id);
         }
         const rows = await listMessages(db, target.id);
         setSession(target);
@@ -380,14 +379,13 @@ export function AiTabScreen() {
           const stale = await stageDepsChanged(db, bookId, stage.key, target.baseline_at);
           if (stale) {
             setStaleIndex(sIndex);
-            return target;
           }
         }
 
         setPendingRefs(target.turn_count === 0 ? config.attachments : []);
         if (target.turn_count === 0) {
           setInput(stage?.kickoff ?? '');
-          requestAnimationFrame(() => inputRef.current?.focus());
+          if (!stage) requestAnimationFrame(() => inputRef.current?.focus());
         } else {
           setInput('');
         }
@@ -421,6 +419,17 @@ export function AiTabScreen() {
     },
     [bookId, toast, refreshTraces],
   );
+
+  // Serialize navigation and discard superseded queued selections.
+  const selectionQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const selectionVersion = useRef(0);
+  const selectView = useCallback((...args: Parameters<typeof performSelectView>) => {
+    const version = ++selectionVersion.current;
+    const task = selectionQueue.current.catch(() => {}).then(() =>
+      version === selectionVersion.current ? performSelectView(...args) : null);
+    selectionQueue.current = task;
+    return task;
+  }, [performSelectView]);
 
   const load = useCallback(async () => {
     if (!bookId) {
@@ -499,9 +508,11 @@ export function AiTabScreen() {
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
+      setLoadError('');
       hydrateThinking().catch(error => console.log('[Moxia] hydrate thinking failed', error));
       load().catch(error => {
         console.log('[Moxia] load AI tab failed', error);
+        setLoadError(error instanceof Error ? error.message : '导向资料加载失败。');
         setLoading(false);
       });
       setFocusTick(tick => tick + 1);
@@ -512,6 +523,8 @@ export function AiTabScreen() {
   );
 
   const sessionId = session?.id ?? null;
+  const currentSessionId = useRef<string | null>(null);
+  currentSessionId.current = sessionId;
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -539,7 +552,9 @@ export function AiTabScreen() {
       return;
     }
     setActiveSession(sessionId);
+    let alive = true;
     const unsubscribe = subscribe(sessionId, delta => {
+      if (!alive) return;
       if (delta.status === 'streaming') {
         // Streaming only touches the live map; `messages` (and every memo
         // derived from it) stays stable until the turn finishes.
@@ -580,6 +595,7 @@ export function AiTabScreen() {
       getDb()
         .then(db => Promise.all([getSession(db, sessionId), listMessages(db, sessionId)]))
         .then(([row, rows]) => {
+          if (!alive) return;
           if (row) {
             setSession(row);
           }
@@ -589,6 +605,7 @@ export function AiTabScreen() {
         .catch(error => console.log('[Moxia] refresh session failed', error));
     });
     return () => {
+      alive = false;
       unsubscribe();
     };
   }, [sessionId, focusTick, refreshTraces, scheduleScrollToBottom]);
@@ -794,6 +811,7 @@ export function AiTabScreen() {
           listMessages(db, session.id),
           getSession(db, session.id),
         ]);
+        if (currentSessionId.current !== session.id) return;
         setMessages(rows);
         if (row) {
           setSession(row);
@@ -905,7 +923,7 @@ export function AiTabScreen() {
           listMessages(db, session.id),
           deriveStageProgress(db, bookId),
         ]);
-        setMessages(rows);
+        if (currentSessionId.current === session.id) setMessages(rows);
         setStageProgress(progress);
         await loadMeta();
       } catch (error) {
@@ -1276,7 +1294,25 @@ export function AiTabScreen() {
       />
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
-        {loading ? (
+        {loadError ? (
+          <View style={styles.center}>
+            <Text style={styles.emptyBody}>{loadError}</Text>
+            <Pressable accessibilityRole="button" onPress={() => {
+              setLoading(true);
+              setLoadError('');
+              load().catch(error => {
+                setLoadError(error instanceof Error ? error.message : '导向资料加载失败。');
+                setLoading(false);
+              });
+            }}><Text style={styles.stageRetry}>重新加载</Text></Pressable>
+          </View>
+        ) : null}
+        {!loading && !loadError && stageReady && stageProgress && currentStage && !isIdeaStage ? (
+          <CreationGuide stages={stageProgress.stages} index={stageIndex}
+            onSelect={index => { selectView(index + 1).catch(error => console.log('[Moxia] switch stage failed', error)); }}
+            onChapters={() => navigation.navigate('Chapters')} />
+        ) : null}
+        {loadError ? null : loading ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={colors.accent} />
           </View>
@@ -1443,9 +1479,8 @@ export function AiTabScreen() {
       <ConfirmDialog
         visible={staleIndex !== null}
         title="上游内容已更新"
-        message="本环节的上游卡片发生变化，是否重置本环节并按最新上游重新填入提示词？取消则继续查看当前对话。"
-        confirmLabel="重置并填入"
-        destructive
+        message="上游卡片已变化。可以继续当前对话修订，或保留旧对话并新建对话。"
+        confirmLabel="新建对话"
         onConfirm={() => {
           const index = staleIndex;
           setStaleIndex(null);
@@ -1530,6 +1565,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 20,
   },
+  stageRetry: { color: colors.accent, fontSize: fontSize.md, fontWeight: '700' },
   stageReset: {
     width: 30,
     height: 30,

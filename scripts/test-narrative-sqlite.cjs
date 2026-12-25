@@ -204,9 +204,76 @@ async function connectionChecks() {
   db.close();
 }
 
+async function creationChecks() {
+  require.extensions['.md'] = (module, filename) => {
+    module.exports = fs.readFileSync(filename, 'utf8');
+  };
+  const { createSession } = require('../src/db/repos/aiSessions.ts');
+  const { createMessage } = require('../src/db/repos/aiMessages.ts');
+  const { adoptMessageCard } = require('../src/db/repos/creationCards.ts');
+  const guide = require('../src/features/creation/stageService.ts');
+  const db = await schema(false);
+  const global = await createSession(db, { bookId: null, stageKey: 'work' });
+  const work = { categoryName: '作品', title: '雾港', contentMd: '前提：港口谜案' };
+  const line = { categoryName: '关系线', title: '林与沈', contentMd: '方向：建立信任', initialState: '陌生' };
+  const first = await createMessage(db, { sessionId: global.id, role: 'assistant',
+    metaJson: JSON.stringify({ type: 'cards', items: [work, line] }) });
+  await guide.markCardAdopted(db, first.id, 0, work);
+  await guide.markCardAdopted(db, first.id, 1, line);
+  const cards = await guide.collectAdoptedCards(db, global.id);
+  assert.equal(cards.length, 2);
+  await assert.rejects(guide.createWorkFromAdopted(db, [...cards, { ...line, categoryName: '不存在' }], global.id));
+  assert.equal((await db.execute('SELECT COUNT(*) n FROM books')).rows[0].n, 0);
+  const bookId = await guide.createWorkFromAdopted(db, cards, global.id);
+  assert.equal(await guide.createWorkFromAdopted(db, cards, global.id), bookId);
+  assert.equal((await db.execute('SELECT COUNT(*) n FROM books')).rows[0].n, 1);
+  const lineRow = (await db.execute(`SELECT i.id, d.initial_state FROM lore_items i
+    JOIN narrative_details d ON d.line_id = i.id WHERE i.book_id = ?`, [bookId])).rows[0];
+  assert.equal(lineRow.initial_state, '陌生');
+  const session = await createSession(db, { bookId, stageKey: 'character' });
+  const person = { categoryName: '人物', title: '林舟', contentMd: '身份：调查员' };
+  const msg = await createMessage(db, { sessionId: session.id, role: 'assistant',
+    metaJson: JSON.stringify({ type: 'cards', items: [person] }) });
+  const input = { bookId, sessionId: session.id, messageId: msg.id, index: 0, card: person };
+  const id = await adoptMessageCard(db, input);
+  await db.execute('UPDATE lore_items SET title = ? WHERE id = ?', ['改名', id]);
+  assert.equal(await adoptMessageCard(db, input), id);
+  assert.equal((await db.execute('SELECT title FROM lore_items WHERE id = ?', [id])).rows[0].title, '改名');
+  await assert.rejects(adoptMessageCard(db, { ...input, bookId: 'other' }));
+  await db.execute('DELETE FROM lore_items WHERE id = ?', [id]);
+  await assert.rejects(adoptMessageCard(db, input));
+  const guideProgress = await guide.deriveStageProgress(db, bookId);
+  assert.equal(guideProgress.stages.find(s => s.key === 'work').done, true);
+  assert.equal(guideProgress.stages.find(s => s.key === 'character').done, false);
+  assert.equal(guideProgress.stages.find(s => s.key === 'volume').enabled, true);
+  assert.equal(guide.STAGES[guide.resolveLandingView(guideProgress, 'chapter') - 1].key, 'chapter');
+  assert.equal(guide.STAGES[guide.resolveLandingView(guideProgress, 'narrative') - 1].key, 'narrative');
+  async function adoptStage(stageKey, card) {
+    const stage = await createSession(db, { bookId, stageKey });
+    const message = await createMessage(db, { sessionId: stage.id, role: 'assistant',
+      metaJson: JSON.stringify({ type: 'cards', items: [card] }) });
+    return adoptMessageCard(db, { bookId, sessionId: stage.id, messageId: message.id, index: 0, card });
+  }
+  await adoptStage('world', { categoryName: '世界观', title: '世界观', contentMd: '规则：潮汐封港' });
+  await adoptStage('overall', { categoryName: '总纲', title: '总纲', contentMd: '阶段：调查与揭露' });
+  const eventId = await adoptStage('event', { categoryName: '事件', title: '调查港口', contentMd: '结果：发现线索' });
+  const volumeId = await adoptStage('volume', { categoryName: '篇纲', title: '第一篇', contentMd: '目标：进入港口' });
+  await beats.createNarrativeBeat(db, { lineId: lineRow.id, eventId, stateBefore: '陌生', stateAfter: '合作' });
+  const chapter = await chapters.createChapter(db, { bookId, title: '开港', volumeId, outline: '调查港口' });
+  await links.addEventChapter(db, { eventId, chapterId: chapter.id });
+  assert.equal((await progress.getEventDetails(db, eventId)).story_status, 'not_started');
+  assert.equal((await links.listEventsByVolume(db, volumeId)).length, 1);
+  await db.execute('DELETE FROM event_chapters WHERE event_id = ?', [eventId]);
+  assert.equal((await beats.listNarrativeBeats(db, lineRow.id)).length, 1);
+  assert.equal((await guide.deriveStageProgress(db, bookId)).stages.find(s => s.key === 'chapter').done, true);
+  assert.equal((await db.execute('SELECT COUNT(*) n FROM event_chapters')).rows[0].n, 0);
+  db.close();
+}
+
 async function main() {
   await projectionChecks();
   await connectionChecks();
+  await creationChecks();
   for (const upgrade of [false, true]) {
     const db = await schema(upgrade);
     await fixture(db);

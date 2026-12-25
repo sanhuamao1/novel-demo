@@ -156,3 +156,49 @@ test('continuity reads only the previous chapter tail unless explicitly selected
     [{ kind: 'chapter', id: 'ch8' }]);
   expect(projectReadView(selected, cards, input).chapters[0].content).toContain('PRIVATE_PREFIX');
 });
+
+test('guide planning exposes structural lines while writing keeps future plans out', async () => {
+  const db = database();
+  const planning = createReadScope({ bookId: 'book', mode: 'planning', stageKey: 'overall' });
+  const { view, system } = await buildScopedSystem(db, planning, { toolsEnabled: true, allowedTools: [] });
+  expect(view.cards.map(c => c.id)).toContain('relation');
+  expect(view.cards.map(c => c.id)).toContain('outline');
+  expect(view.cards.map(c => c.id)).not.toContain('cross');
+  const ctx = { db, bookId: 'book', scope: planning };
+  const result = JSON.parse(await executeTool('read_card', '{"id":"cross","mode":"global"}', ctx));
+  expect(result.error).toBeTruthy();
+  const writing = createReadScope({ bookId: 'book', mode: 'writing', stageKey: 'overall', chapterId: 'ch9' });
+  const safe = await buildScopedSystem(db, writing, { toolsEnabled: true, allowedTools: [] });
+  expect(safe.system).not.toContain('FUTURE_RELATION_SECRET');
+  expect(safe.system).not.toContain('FUTURE_OUTLINE_PLAN');
+  const denied = JSON.parse(await executeTool('read_card', '{"id":"relation","mode":"global"}',
+    { db, bookId: 'book', scope: writing }));
+  expect(denied.error).toBeTruthy();
+  const sent: string[] = [];
+  const original = globalThis.XMLHttpRequest;
+  class CaptureXHR {
+    open() {}
+    setRequestHeader() {}
+    send(body: string) { sent.push(body); }
+    abort() {}
+  }
+  globalThis.XMLHttpRequest = CaptureXHR as unknown as typeof XMLHttpRequest;
+  try {
+    const abort = streamChat({
+      config: { base_url: 'https://example.test', api_key: 'test', model: 'test',
+        temperature: 0, max_tokens: 100, extra_json: '' },
+      messages: [{ role: 'system', content: safe.system },
+        { role: 'user', content: '写本章' }, { role: 'tool', content: JSON.stringify(denied), tool_call_id: 'test' }],
+      onDelta: () => {}, onDone: () => {}, onError: () => {},
+    });
+    abort();
+  } finally {
+    globalThis.XMLHttpRequest = original;
+  }
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).not.toContain('FUTURE_RELATION_SECRET');
+  expect(sent[0]).not.toContain('FUTURE_OUTLINE_PLAN');
+  expect(system).toContain('规划');
+  expect(scopedHistory([{ id: 'old', context_json: JSON.stringify({ scopeKey: scopeKey(planning) }) },
+    { id: 'now', context_json: null }], writing, scopeKey(writing), 'now').map(m => m.id)).toEqual(['now']);
+});
