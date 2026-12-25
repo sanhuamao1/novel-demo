@@ -39,67 +39,20 @@ async function logBootStats(instance: DB): Promise<void> {
   console.log('[Moxia] table counts', counts);
 }
 
-/**
- * Development-stage policy: the latest preset structure is the only source of
- * truth. When `PRESET_VERSION` changes, wipe all book/scene/template data and
- * re-seed instead of backfilling. AI provider configs (API keys) are kept.
- */
+/** Record the seeded preset version without clearing user data. */
 async function syncPresetData(instance: DB): Promise<void> {
-  const row = (
-    await instance.execute('SELECT value FROM app_settings WHERE key = ?', [
-      SETTING_PRESETS_VERSION,
-    ])
-  ).rows[0] as { value?: string } | undefined;
-  const current = row?.value ? Number(row.value) : null;
-  if (current === PRESET_VERSION) {
-    return;
-  }
-
-  console.log(
-    `[Moxia] preset structure ${current ?? 'none'} -> ${PRESET_VERSION}: clearing user data`,
+  await instance.execute(
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [SETTING_PRESETS_VERSION, String(PRESET_VERSION)],
   );
-  await instance.execute('PRAGMA foreign_keys = OFF');
-  try {
-    await instance.transaction(async tx => {
-      for (const table of [
-        'ai_book_memory',
-        'content_mentions',
-        'chapter_characters',
-        'narrative_beats',
-        'event_chapters',
-        'event_participants',
-        'event_places',
-        'lore_relations',
-        'ai_traces',
-        'ai_messages',
-        'ai_sessions',
-        'presets',
-        'chapter_snapshots',
-        'chapters',
-        'lore_items',
-        'lore_categories',
-        'md_templates',
-        'books',
-      ]) {
-        await tx.execute(`DELETE FROM ${table}`);
-      }
-      await tx.execute(
-        `INSERT INTO app_settings (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-        [SETTING_PRESETS_VERSION, String(PRESET_VERSION)],
-      );
-      await tx.execute("DELETE FROM app_settings WHERE key = 'currentBookId'");
-    });
-  } finally {
-    await instance.execute('PRAGMA foreign_keys = ON');
-  }
 }
 
 /**
  * Whether `ai_sessions` has the columns a current build expects. A dev DB
  * touched by an obsolete build can be stuck at a `user_version` that already
- * skipped a migration, leaving INSERTs failing. Detecting a missing column lets
- * boot rebuild from scratch instead of crashing later.
+ * skipped a migration, leaving INSERTs failing. Report the error so the user
+ * can choose whether to rebuild.
  */
 async function hasRequiredSessionColumns(instance: DB): Promise<boolean> {
   const required = ['baseline_at', 'stage_key'];
@@ -108,46 +61,39 @@ async function hasRequiredSessionColumns(instance: DB): Promise<boolean> {
     const names = new Set(
       (res.rows ?? []).map((row: { name?: string }) => row.name),
     );
-    return required.every(name => names.has(name));
+    return names.size === 0 || required.every(name => names.has(name));
   } catch {
     return true; // Table not there yet (fresh DB) — migrate will create it.
   }
 }
 
 async function openAndInit(): Promise<DB> {
-  let instance = open({ name: DB_NAME, location: 'default' });
-  // Rebuild if the schema drifted (stale user_version skipped a column add).
+  const instance = open({ name: DB_NAME, location: 'default' });
   if (!(await hasRequiredSessionColumns(instance))) {
-    console.log('[Moxia] stale schema detected; recreating database');
-    try {
-      instance.close();
-    } catch {
-      // ignore
-    }
-    try {
-      instance.delete();
-    } catch {
-      // ignore
-    }
-    instance = open({ name: DB_NAME, location: 'default' });
+    instance.close();
+    throw new Error('数据库结构异常。请在确认数据可清除后重建数据库。');
   }
-  await instance.execute('PRAGMA journal_mode = WAL');
-  // Migrations may rebuild tables with foreign-key references; enforcing FKs
-  // mid-migration would block drops. Re-enable before seeding.
-  await instance.execute('PRAGMA foreign_keys = OFF');
-  await migrate(instance);
-  await instance.execute('PRAGMA foreign_keys = ON');
-  await syncPresetData(instance);
-  await seed(instance);
-  if (__DEV__) {
-    await logBootStats(instance);
+  try {
+    await instance.execute('PRAGMA journal_mode = WAL');
+    // Historical migrations may rebuild referenced tables.
+    await instance.execute('PRAGMA foreign_keys = OFF');
+    await migrate(instance);
+    await instance.execute('PRAGMA foreign_keys = ON');
+    await seed(instance);
+    await syncPresetData(instance);
+    if (__DEV__) {
+      await logBootStats(instance);
+    }
+    return instance;
+  } catch (error) {
+    try { instance.close(); } catch { /* already closed */ }
+    throw error;
   }
-  return instance;
 }
 
 /**
  * Single shared DB connection. Opens once, applies PRAGMAs, runs pending
- * migrations, resets stale preset data and seeds presets on every cold start
+ * migrations and seeds presets on every cold start
  * (seeding itself is idempotent).
  */
 export function getDb(): Promise<DB> {
@@ -173,18 +119,9 @@ export function getDb(): Promise<DB> {
  * data" action). The next `getDb()` rebuilds schema + seed from scratch.
  */
 export function resetDb(): void {
-  if (db) {
-    try {
-      db.close();
-    } catch {
-      // ignore
-    }
-    try {
-      db.delete();
-    } catch {
-      // ignore
-    }
-    db = null;
-  }
+  const instance = db ?? open({ name: DB_NAME, location: 'default' });
+  instance.close();
+  instance.delete();
+  db = null;
   dbPromise = null;
 }

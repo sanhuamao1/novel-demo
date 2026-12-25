@@ -1,6 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { makeId } from '../lib/id';
 import type { RelationDirection } from './types';
+import { migrateNarrative } from './narrativeSchema';
 
 /**
  * v1 full DDL (TECH §5.1). The statements are ordered so foreign keys always
@@ -646,6 +647,8 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   async (db: DB) => {
     await db.execute('DROP TABLE IF EXISTS event_volumes');
   },
+  // Structured narrative state and explicitly confirmed event progress.
+  migrateNarrative,
 ];
 
 export type LegacyRelationLine = {

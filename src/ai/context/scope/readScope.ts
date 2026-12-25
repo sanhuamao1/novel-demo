@@ -1,4 +1,5 @@
 import type { ContentRef } from '../../../lib/contentRefs';
+import type { NarrativeBoundary, NarrativeProjection } from '../../../domain/narrative/projectNarrativeState';
 
 export type ReadMode = 'planning' | 'writing' | 'global';
 
@@ -9,6 +10,7 @@ export type ReadScope = {
   chapterId?: string;
   stageKey?: string;
   targetLineId?: string;
+  completedEventIds?: string[];
   viewpoint?: string;
   selectedCardIds: string[];
   selectedChapterIds: string[];
@@ -28,6 +30,7 @@ export function createReadScope(input: {
   chapterId?: string;
   stageKey?: string | null;
   targetLineId?: string;
+  completedEventIds?: string[];
   viewpoint?: string;
 }, refs: ContentRef[] = []): ReadScope {
   const ids = (kind: 'card' | 'chapter') => [...new Set(refs
@@ -39,6 +42,7 @@ export function createReadScope(input: {
     ...(input.chapterId ? { chapterId: input.chapterId } : {}),
     ...(input.stageKey ? { stageKey: input.stageKey } : {}),
     ...(input.targetLineId ? { targetLineId: input.targetLineId } : {}),
+    ...(input.completedEventIds ? { completedEventIds: [...input.completedEventIds] } : {}),
     ...(input.viewpoint ? { viewpoint: input.viewpoint } : {}),
     selectedCardIds: ids('card'),
     selectedChapterIds: ids('chapter'),
@@ -57,21 +61,7 @@ export function scopeDescription(scope: ReadScope): string {
     '资料标注事实、未核实设定、计划或草稿。章节关联不能证明事件已经发生。未确认的叙事状态为未知。';
 }
 
-/** 阶段 3、4 接管后，由实现提供经章节边界验证的状态。 */
+/** 经作品、章节与确认位置验证的状态读取契约。 */
 export interface NarrativeStateReader {
-  readAtBoundary(input: {
-    bookId: string;
-    chapterId: string;
-    lineId: string;
-    completedEventIds?: string[];
-  }): Promise<
-    | { status: 'unknown' | 'conflict'; reason: string }
-    | { status: 'known'; initialState: string; effectiveState: string; changes: { eventId: string; impact: string }[] }
-  >;
+  readAtBoundary(input: NarrativeBoundary): Promise<NarrativeProjection>;
 }
-
-export const unavailableNarrativeState: NarrativeStateReader = {
-  async readAtBoundary() {
-    return { status: 'unknown', reason: '阶段 3、4 的确认数据与状态投影尚未提供' };
-  },
-};

@@ -2,7 +2,8 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { queryAll } from '../../../db/sql';
 import { CONTEXT_MAX_CHARS, resolveContentRefs, type ContentRef, type ResolvedBlock } from '../../../lib/contentRefs';
 import { splitCardModule } from '../../../lib/cardModule';
-import { type ReadScope, type SourceInfo, unavailableNarrativeState, type NarrativeStateReader } from './readScope';
+import { type ReadScope, type SourceInfo, type NarrativeStateReader } from './readScope';
+import { readNarrativeState } from '../../../db/repos/narrativeProjection';
 
 export type ScopeCard = {
   id: string;
@@ -107,7 +108,7 @@ export function projectReadView(
 }
 
 export async function loadReadView(
-  db: DB, scope: ReadScope, states: NarrativeStateReader = unavailableNarrativeState,
+  db: DB, scope: ReadScope, states: NarrativeStateReader = { readAtBoundary: input => readNarrativeState(db, input) },
 ): Promise<ReadView> {
   if (!scope.bookId) return { cards: [], chapters: [], context: [] };
   const [cards, chapters] = await Promise.all([
@@ -121,12 +122,16 @@ export async function loadReadView(
       FROM chapters WHERE book_id = ? ORDER BY sort, created_at, id`, [scope.bookId]),
   ]);
   const view = projectReadView(scope, cards, chapters);
-  if (scope.mode === 'writing' && scope.chapterId && scope.targetLineId &&
-      cards.some(c => c.id === scope.targetLineId && c.placement === 'narrative') &&
+  if (scope.mode !== 'global' && scope.chapterId &&
       view.chapters.some(c => c.id === scope.chapterId)) {
-    const state = await states.readAtBoundary({ bookId: scope.bookId, chapterId: scope.chapterId, lineId: scope.targetLineId });
-    view.context.push({ label: '目标线状态', content: JSON.stringify(state),
-      source: { kind: 'state', id: scope.targetLineId, layer: 'fact', boundary: scope.chapterId } });
+    const lineIds = new Set([scope.targetLineId, ...scope.selectedCardIds].filter((id): id is string => !!id));
+    for (const card of cards) {
+      if (card.placement !== 'narrative' || !lineIds.has(card.id)) continue;
+      const state = await states.readAtBoundary({ bookId: scope.bookId, chapterId: scope.chapterId,
+        lineId: card.id, completedEventIds: card.id === scope.targetLineId ? scope.completedEventIds : undefined });
+      view.context.push({ label: `叙事线状态 · ${card.title}`, content: JSON.stringify(state),
+        source: { kind: 'state', id: card.id, layer: 'fact', boundary: scope.chapterId } });
+    }
   }
   return view;
 }

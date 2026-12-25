@@ -54,6 +54,6 @@ npm run eval:compare -- eval-results/第一份.json eval-results/第二份.json
 - SQL 访问集中在 `src/db/repos/`。追加迁移并同步类型和数据文档。
 - AI 编排放在 `src/ai/`。修改工具、提示词或上下文时更新相关测试。
 - 导航变更同步更新路由类型和用户指南。
-- 提升 `PRESET_VERSION` 前检查启动清理行为并备份作品。
+- `PRESET_VERSION` 仅记录预设版本，启动不据此清库。开发设置可在确认后重建数据库。
 
-- 更新骨架时在 `src/db/seed.ts` 登记旧默认内容指纹，验证自定义模板保留，避免提升清库版本。
+- 更新骨架时在 `src/db/seed.ts` 登记旧默认内容指纹，验证自定义模板保留，保留自定义模板。

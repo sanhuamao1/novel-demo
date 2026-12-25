@@ -71,8 +71,5 @@ export function getPresetCategory(key: string): PresetCategory | null {
   return PRESET_CATEGORY_BY_KEY.get(key) ?? null;
 }
 
-/**
- * Legacy reset version. Changing it clears user data on startup. Template-only
- * changes use targeted updates in seed instead.
- */
+/** Recorded preset version. Template updates are targeted in seed. */
 export const PRESET_VERSION = 65;

@@ -4,6 +4,7 @@ import { countWords } from '../../lib/wordcount';
 import { escapeLike, nextSort, now, queryAll, queryOne, run } from '../sql';
 import { deleteMentionsForSource, pruneSourceMentions } from './mentions';
 import type { ChapterRow, ChapterStatus } from '../types';
+import { assertEventPositionsOrdered } from './eventDetails';
 
 export type ChapterFilter = {
   status?: ChapterStatus | 'all';
@@ -19,7 +20,7 @@ const SUMMARY_COLUMNS =
 export async function listChapters(db: DB, bookId: string): Promise<ChapterRow[]> {
   return queryAll<ChapterRow>(
     db,
-    'SELECT * FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
+    'SELECT * FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC, id ASC',
     [bookId],
   );
 }
@@ -31,7 +32,7 @@ export async function listChapterSummaries(
 ): Promise<ChapterSummary[]> {
   return queryAll<ChapterSummary>(
     db,
-    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC`,
+    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC, id ASC`,
     [bookId],
   );
 }
@@ -44,7 +45,7 @@ export async function getChapterPosition(
 ): Promise<number | null> {
   const rows = await queryAll<{ id: string }>(
     db,
-    'SELECT id FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC',
+    'SELECT id FROM chapters WHERE book_id = ? ORDER BY sort ASC, created_at ASC, id ASC',
     [bookId],
   );
   const index = rows.findIndex(row => row.id === chapterId);
@@ -75,7 +76,7 @@ export async function searchChapters(
 
   return queryAll<ChapterSummary>(
     db,
-    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE ${clauses.join(' AND ')} ORDER BY sort ASC, created_at ASC`,
+    `SELECT ${SUMMARY_COLUMNS} FROM chapters WHERE ${clauses.join(' AND ')} ORDER BY sort ASC, created_at ASC, id ASC`,
     params,
   );
 }
@@ -257,6 +258,16 @@ export async function applyChapterReorder(
   const ts = now();
   const CHUNK = 300;
   await db.transaction(async tx => {
+    if (new Set(orderedIds).size !== orderedIds.length) throw new Error('章节顺序包含重复记录。');
+    const ids = [...new Set([...orderedIds, ...volumeChanges.map(change => change.id)])];
+    let bookId: string | null = null;
+    for (const id of ids) {
+      const chapter = await queryOne<{ book_id: string }>(tx, 'SELECT book_id FROM chapters WHERE id = ?', [id]);
+      if (!chapter || (bookId !== null && chapter.book_id !== bookId)) {
+        throw new Error('章节排序包含不存在或跨作品的章节。');
+      }
+      bookId = chapter.book_id;
+    }
     for (const change of volumeChanges) {
       await tx.execute('UPDATE chapters SET volume_id = ?, updated_at = ? WHERE id = ?', [
         change.volumeId,
@@ -278,5 +289,6 @@ export async function applyChapterReorder(
         params,
       );
     }
+    if (bookId) await assertEventPositionsOrdered(tx, bookId);
   });
 }

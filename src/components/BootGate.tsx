@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { getDb, resetDb } from '../db/db';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 
@@ -31,8 +31,17 @@ export function BootGate({ children }: Props) {
   }, [boot]);
 
   const handleClearData = useCallback(() => {
-    resetDb();
-    boot();
+    Alert.alert('重建本地数据库', '将清除所有作品、章节、卡片、会话、模板、模型配置和应用设置。此操作无法撤销。', [
+      { text: '取消', style: 'cancel' },
+      { text: '清空并重建', style: 'destructive', onPress: () => {
+        try {
+          resetDb();
+          boot();
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } },
+    ]);
   }, [boot]);
 
   if (status === 'ready') {

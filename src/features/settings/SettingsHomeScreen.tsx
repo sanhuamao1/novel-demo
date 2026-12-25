@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
+  Alert,
+  DevSettings,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookTitle } from '../../components/BookTitle';
 import { ChevronIcon } from '../../components/CopyIcon';
 import { useToast } from '../../components/Toast';
-import { getDb } from '../../db/db';
+import { getDb, resetDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { countPresetsForBook } from '../../db/repos/presets';
 import { CAPABILITIES } from '../../ai';
@@ -82,6 +84,20 @@ export function SettingsHomeScreen() {
 
   const itemWidth = (width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
 
+  const rebuildDatabase = () => {
+    Alert.alert('重建本地数据库', '将清除所有作品、章节、卡片、会话、模板、模型配置和应用设置。此操作无法撤销。', [
+      { text: '取消', style: 'cancel' },
+      { text: '清空并重建', style: 'destructive', onPress: () => {
+        try {
+          resetDb();
+          DevSettings.reload();
+        } catch (error) {
+          toast.info(error instanceof Error ? error.message : String(error));
+        }
+      } },
+    ]);
+  };
+
   const sections: Section[] = [
     {
       title: '写作资源',
@@ -137,6 +153,13 @@ export function SettingsHomeScreen() {
           label: '请求检查器',
           icon: 'test',
           onPress: () => navigation.navigate('AiWire'),
+        },
+        {
+          key: 'rebuildDatabase',
+          label: '重建数据库',
+          icon: 'test',
+          danger: true,
+          onPress: rebuildDatabase,
         },
       ],
     });

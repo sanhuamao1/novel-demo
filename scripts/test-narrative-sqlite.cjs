@@ -1,0 +1,214 @@
+/* eslint-env node, es2022 */
+// Exercise the production migrations and repositories against SQLite.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const { DatabaseSync } = require('node:sqlite');
+
+require.extensions['.ts'] = (module, filename) => {
+  const source = fs.readFileSync(filename, 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+  }).outputText;
+  module._compile(js, filename);
+};
+
+const { migrate, migrations, SCHEMA_VERSION } = require('../src/db/migrations.ts');
+const beats = require('../src/db/repos/narrativeBeats.ts');
+const subjects = require('../src/db/repos/narrativeDetails.ts');
+const progress = require('../src/db/repos/eventDetails.ts');
+const chapters = require('../src/db/repos/chapters.ts');
+const links = require('../src/db/repos/eventChapters.ts');
+const { readNarrativeState } = require('../src/db/repos/narrativeProjection.ts');
+
+function database() {
+  const sqlite = new DatabaseSync(':memory:');
+  const db = {
+    async execute(sql, params = []) {
+      if (!params.length && sql.trim().includes(';')) {
+        sqlite.exec(sql);
+        return { rows: [], rowsAffected: 0 };
+      }
+      const statement = sqlite.prepare(sql);
+      if (/^\s*(SELECT|PRAGMA|WITH|EXPLAIN)\b/i.test(sql)) {
+        return { rows: statement.all(...params), rowsAffected: 0 };
+      }
+      const result = statement.run(...params);
+      return { rows: [], rowsAffected: Number(result.changes) };
+    },
+    async transaction(fn) {
+      sqlite.exec('BEGIN');
+      try {
+        await fn(db);
+        sqlite.exec('COMMIT');
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    close() { sqlite.close(); },
+  };
+  return db;
+}
+
+async function schema(upgrade) {
+  const db = database();
+  if (upgrade) {
+    for (let i = 0; i < SCHEMA_VERSION - 1; i++) {
+      await migrations[i](db);
+      await db.execute(`PRAGMA user_version = ${i + 1}`);
+    }
+  }
+  await migrate(db);
+  await db.execute('PRAGMA foreign_keys = ON');
+  assert.equal((await db.execute('PRAGMA user_version')).rows[0].user_version, SCHEMA_VERSION);
+  await migrate(db);
+  return db;
+}
+
+async function fixture(db) {
+  for (const book of ['a', 'b']) {
+    await db.execute('INSERT INTO books(id,title,created_at,updated_at) VALUES (?,?,1,1)', [book, book]);
+    for (const [key, placement] of [['event', 'outline'], ['line', 'narrative'], ['character', 'lore'], ['outline_volume', 'outline']]) {
+      await db.execute(`INSERT INTO lore_categories(id,book_id,name,key,placement,created_at,updated_at)
+        VALUES (?,?,?,?,?,1,1)`, [book + key, book, key, key, placement]);
+    }
+    for (const [id, key] of [['e', 'event'], ['e2', 'event'], ['l', 'line'], ['p', 'character'], ['v', 'outline_volume']]) {
+      await db.execute(`INSERT INTO lore_items(id,book_id,category_id,title,created_at,updated_at)
+        VALUES (?,?,?,?,1,1)`, [book + id, book, book + key, id]);
+    }
+    for (const [id, sort] of [['c1', 1], ['c2', 2], ['c3', 3]]) {
+      await db.execute(`INSERT INTO chapters(id,book_id,title,sort,created_at,updated_at)
+        VALUES (?,?,?,?,1,1)`, [book + id, book, id, sort]);
+    }
+  }
+}
+
+async function projectionChecks() {
+  const db = await schema(false);
+  await fixture(db);
+  const boundary = { bookId: 'a', lineId: 'al', chapterId: 'ac3' };
+  const read = (patch = {}) => readNarrativeState(db, { ...boundary, ...patch });
+  assert.equal((await read()).status, 'unknown');
+  await subjects.setNarrativeInitialState(db, 'al', '初');
+  assert.equal((await read()).effectiveState, '初');
+  assert.equal((await read({ bookId: 'b' })).status, 'unknown');
+  assert.equal((await read({ chapterId: 'bc3' })).status, 'unknown');
+  assert.equal((await read({ lineId: 'ap' })).status, 'unknown');
+  await db.execute("INSERT INTO chapters(id,book_id,title,sort,created_at,updated_at) VALUES ('ac4','a','c4',4,1,1)");
+  const first = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae', stateBefore: '初', stateAfter: '计划', impact: '第一变' });
+  await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae2', stateBefore: '实际', stateAfter: '终', impact: '第二变' });
+  for (const [eventId, chapterId] of [['ae', 'ac1'], ['ae', 'ac2'], ['ae2', 'ac3']]) {
+    await links.addEventChapter(db, { eventId, chapterId });
+  }
+  assert.equal((await read()).effectiveState, '初');
+  await progress.confirmEventStarted(db, 'ae', 'ac1');
+  assert.equal((await read()).effectiveState, '初');
+  await progress.confirmEventCompleted(db, 'ae', 'ac2', [{ beatId: first.id, stateAfter: '实际' }]);
+  await progress.confirmEventStarted(db, 'ae2', 'ac3');
+  await progress.confirmEventCompleted(db, 'ae2', 'ac3');
+  assert.equal((await read()).effectiveState, '实际');
+  assert.equal((await read({ completedEventIds: ['ae2'] })).effectiveState, '终');
+  assert.equal((await read({ completedEventIds: ['ae'] })).status, 'conflict');
+  await progress.undoEventCompleted(db, 'ae2');
+  assert.equal((await read({ completedEventIds: ['ae2'] })).status, 'conflict');
+  assert.equal((await read({ chapterId: 'ac4' })).effectiveState, '实际');
+  await progress.confirmEventCompleted(db, 'ae2', 'ac3');
+  await chapters.applyChapterReorder(db, ['ac1', 'ac3', 'ac2', 'ac4'], []);
+  assert.equal((await read({ chapterId: 'ac4' })).status, 'conflict');
+  await chapters.applyChapterReorder(db, ['ac1', 'ac2', 'ac3', 'ac4'], []);
+  assert.equal((await read({ chapterId: 'ac4' })).effectiveState, '终');
+  await progress.undoEventStarted(db, 'ae');
+  assert.equal((await read({ chapterId: 'ac4' })).status, 'conflict');
+  db.close();
+}
+
+async function main() {
+  await projectionChecks();
+  for (const upgrade of [false, true]) {
+    const db = await schema(upgrade);
+    await fixture(db);
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+    assert.equal((await subjects.getNarrativeDetails(db, 'al')).initial_state, '');
+    await subjects.setNarrativeInitialState(db, 'al', '起点');
+    await assert.rejects(subjects.setNarrativeInitialState(db, 'ae', '错误'));
+    await subjects.addNarrativeSubject(db, { lineId: 'al', itemId: 'ap', role: '主体' });
+    await subjects.addNarrativeSubject(db, { lineId: 'al', itemId: 'av' });
+    await assert.rejects(subjects.addNarrativeSubject(db, { lineId: 'al', itemId: 'ap' }));
+    await assert.rejects(subjects.addNarrativeSubject(db, { lineId: 'al', itemId: 'bp' }));
+    await assert.rejects(subjects.addNarrativeSubject(db, { lineId: 'ae', itemId: 'ap' }));
+    await assert.rejects(db.execute('INSERT INTO narrative_subjects VALUES (?,?,?)', ['al', 'bp', '']));
+    assert.equal((await subjects.listNarrativeLinesBySubject(db, 'ap'))[0].line_id, 'al');
+    await subjects.addNarrativeSubject(db, { lineId: 'bl', itemId: 'bp' });
+    await subjects.updateNarrativeSubjectRole(db, 'al', 'ap', '关系方');
+
+    const beat = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae', stateBefore: '甲', stateAfter: '乙' });
+    await assert.rejects(beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae' }));
+    await assert.rejects(beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'be' }));
+    await assert.rejects(db.execute('INSERT INTO narrative_beats(id,line_id,event_id,created_at,updated_at) VALUES (?,?,?,1,1)', ['dup', 'al', 'ae']));
+    const other = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae2' });
+    await assert.rejects(beats.updateNarrativeBeat(db, other.id, { eventId: 'ae' }));
+    await beats.updateNarrativeBeat(db, beat.id, { stateAfter: '丙' });
+    await beats.reorderNarrativeBeats(db, 'al', [other.id, beat.id]);
+    await assert.rejects(beats.reorderNarrativeBeats(db, 'al', [beat.id, beat.id]));
+
+    await assert.rejects(links.addEventChapter(db, { eventId: 'ae', chapterId: 'bc1' }));
+    for (const chapterId of ['ac1', 'ac2', 'ac3']) await links.addEventChapter(db, { eventId: 'ae', chapterId });
+    await assert.rejects(links.addEventChapter(db, { eventId: 'ae', chapterId: 'ac1' }));
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+    await assert.rejects(progress.confirmEventCompleted(db, 'ae', 'ac2'));
+    await assert.rejects(progress.confirmEventStarted(db, 'ae', 'bc1'));
+    await progress.confirmEventStarted(db, 'ae', 'ac2');
+    await progress.confirmEventStarted(db, 'ae', 'ac2');
+    await assert.rejects(db.execute("UPDATE event_details SET story_status = 'completed', completed_chapter_id = 'ac3', started_chapter_id = 'ac1' WHERE event_id = 'ae'"));
+    await assert.rejects(progress.confirmEventStarted(db, 'ae', 'ac1'));
+    await assert.rejects(progress.confirmEventCompleted(db, 'ae', 'ac1'));
+    await assert.rejects(progress.confirmEventCompleted(db, 'ae', 'ac3', [{ beatId: 'missing', stateAfter: 'x' }]));
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'in_progress');
+    await progress.confirmEventCompleted(db, 'ae', 'ac3', [{ beatId: beat.id, stateAfter: '实际结果' }]);
+    await progress.confirmEventCompleted(db, 'ae', 'ac3');
+    assert.equal((await beats.listNarrativeBeatRevisions(db, beat.id)).length, 1);
+    await assert.rejects(chapters.applyChapterReorder(db, ['ac3', 'ac2', 'ac1'], []));
+    assert.equal((await db.execute('SELECT sort FROM chapters WHERE id = ?', ['ac3'])).rows[0].sort, 3);
+    await chapters.applyChapterReorder(db, ['ac1', 'ac2', 'ac3'], [{ id: 'ac1', volumeId: 'av' }]);
+    await assert.rejects(chapters.setChapterVolume(db, 'ac1', 'bv'));
+    assert.equal((await links.listEventsByVolume(db, 'av')).length, 1);
+    await db.execute("INSERT INTO lore_items(id,book_id,category_id,title,created_at,updated_at) VALUES ('av2','a','aoutline_volume','v2',1,1)");
+    await chapters.setChapterVolume(db, 'ac2', 'av');
+    await chapters.setChapterVolume(db, 'ac3', 'av2');
+    assert.equal((await links.listEventsByVolume(db, 'av'))[0].chapters.length, 2);
+    assert.equal((await links.listEventsByVolume(db, 'av2')).length, 1);
+    await chapters.setChapterVolume(db, 'ac3', 'av');
+    assert.equal((await links.listEventsByVolume(db, 'av')).length, 1);
+    assert.equal((await links.listEventsByVolume(db, 'av2')).length, 0);
+    await progress.undoEventCompleted(db, 'ae');
+    await progress.undoEventCompleted(db, 'ae');
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'in_progress');
+    await progress.confirmEventCompleted(db, 'ae', 'ac3');
+    await links.removeEventChapter(db, { eventId: 'ae', chapterId: 'ac3' });
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'in_progress');
+    await progress.undoEventStarted(db, 'ae');
+    await progress.undoEventStarted(db, 'ae');
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+    await progress.confirmEventStarted(db, 'ae', 'ac2');
+    await progress.confirmEventCompleted(db, 'ae', 'ac2');
+    await chapters.deleteChapter(db, 'ac2');
+    assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
+    await db.execute('DELETE FROM lore_items WHERE id = ?', ['ae']);
+    assert.equal(await progress.getEventDetails(db, 'ae'), null);
+    assert.equal((await beats.listNarrativeBeats(db, 'al')).length, 1);
+    await db.execute('DELETE FROM lore_items WHERE id = ?', ['ap']);
+    assert.equal((await subjects.listNarrativeSubjects(db, 'al')).length, 1);
+    await db.execute('DELETE FROM lore_items WHERE id = ?', ['al']);
+    assert.equal((await subjects.listNarrativeSubjects(db, 'al')).length, 0);
+    assert.equal((await beats.listNarrativeBeats(db, 'al')).length, 0);
+    await links.addEventChapter(db, { eventId: 'be', chapterId: 'bc1' });
+    await progress.confirmEventStarted(db, 'be', 'bc1');
+    await progress.confirmEventCompleted(db, 'be', 'bc1');
+    await db.execute('DELETE FROM books WHERE id = ?', ['b']);
+    assert.equal((await db.execute('PRAGMA foreign_key_check')).rows.length, 0);
+    db.close();
+  }
+  process.stdout.write('SQLite narrative checks passed\n');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -107,6 +107,19 @@ export type EventChapterLink = {
   chapter_title: string;
 };
 
+export type StoryStatus = 'not_started' | 'in_progress' | 'completed';
+export type EventDetails = {
+  event_id: string;
+  story_status: StoryStatus;
+  started_chapter_id: string | null;
+  completed_chapter_id: string | null;
+};
+export type NarrativeDetails = { line_id: string; initial_state: string };
+export type NarrativeSubject = { line_id: string; item_id: string; role: string };
+export type NarrativeSubjectView = NarrativeSubject & {
+  item_title: string; category_id: string; category_name: string;
+};
+
 export type NarrativeBeatRow = {
   id: string;
   line_id: string;
@@ -114,6 +127,8 @@ export type NarrativeBeatRow = {
   sort: number;
   change_type: string;
   change_description: string;
+  state_before: string;
+  state_after: string;
   impact: string;
   created_at: number;
   updated_at: number;
@@ -123,6 +138,14 @@ export type NarrativeBeatView = NarrativeBeatRow & {
   event_title: string;
   event_category_id: string;
   event_category_name: string;
+};
+
+export type NarrativeBeatRevision = {
+  id: string;
+  beat_id: string;
+  previous_state_after: string;
+  state_after: string;
+  created_at: number;
 };
 
 export type LoreItemRow = {

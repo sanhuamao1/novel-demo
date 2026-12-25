@@ -7,6 +7,7 @@ export type SessionReadScope = {
   mode: ReadMode;
   chapterId?: string;
   targetLineId?: string;
+  completedEventIds?: string[];
   viewpoint?: string;
 };
 
@@ -55,6 +56,8 @@ export function parseSessionConfig(raw: string | null | undefined): SessionConfi
       mode: scope.mode as ReadMode,
       ...(typeof scope.chapterId === 'string' && scope.chapterId ? { chapterId: scope.chapterId } : {}),
       ...(typeof scope.targetLineId === 'string' && scope.targetLineId ? { targetLineId: scope.targetLineId } : {}),
+      ...(Array.isArray(scope.completedEventIds) && scope.completedEventIds.every(id => typeof id === 'string')
+        ? { completedEventIds: scope.completedEventIds } : {}),
       ...(typeof scope.viewpoint === 'string' && scope.viewpoint ? { viewpoint: scope.viewpoint } : {}),
     };
   }

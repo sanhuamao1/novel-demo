@@ -166,17 +166,21 @@ export async function createItem(
 
 /** Copy a card as a new one appended after the others in its category. */
 export async function duplicateItem(db: DB, id: string): Promise<LoreItemRow | null> {
-  const source = await getItem(db, id);
-  if (!source) {
-    return null;
-  }
-  return createItem(db, {
-    bookId: source.book_id,
-    categoryId: source.category_id,
-    title: `${source.title} 副本`,
-    content: source.content_md,
-    aliases: parseAliases(source.aliases_json),
+  let copy: LoreItemRow | null = null;
+  await db.transaction(async tx => {
+    const source = await getItem(tx, id);
+    if (!source) return;
+    copy = await createItem(tx, {
+      bookId: source.book_id,
+      categoryId: source.category_id,
+      title: `${source.title} 副本`,
+      content: source.content_md,
+      aliases: parseAliases(source.aliases_json),
+    });
+    await run(tx, `UPDATE narrative_details SET initial_state =
+      (SELECT initial_state FROM narrative_details WHERE line_id = ?) WHERE line_id = ?`, [id, copy.id]);
   });
+  return copy;
 }
 
 export async function deleteItem(db: DB, id: string): Promise<void> {

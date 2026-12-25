@@ -29,7 +29,7 @@ export async function listEventChapters(
        FROM event_chapters ec
        JOIN chapters ch ON ch.id = ec.chapter_id
       WHERE ec.event_id = ?
-      ORDER BY ch.sort ASC, ch.created_at ASC`,
+      ORDER BY ch.sort ASC, ch.created_at ASC, ch.id ASC`,
     [eventId],
   );
 }

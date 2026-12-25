@@ -1,5 +1,5 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import { createReadScope, scopeKey, unavailableNarrativeState } from '../src/ai/context/scope/readScope';
+import { createReadScope, scopeKey } from '../src/ai/context/scope/readScope';
 import { buildScopedSystem } from '../src/ai/context/scope/scopedSystem';
 import { projectReadView, resolveScopedRefs, type ScopeCard, type ScopeChapter } from '../src/ai/context/scope/readView';
 import { scopedHistory } from '../src/ai/context/scope/scopedHistory';
@@ -61,8 +61,7 @@ test('writing request on the wire excludes unselected future material, including
     { id: 'now', context_json: JSON.stringify({ scopeKey: key }) },
   ], scope, key, 'now');
   expect(history.map(m => m.id)).toEqual(['now']);
-  expect(await unavailableNarrativeState.readAtBoundary({ bookId: 'book', chapterId: 'ch9', lineId: 'relation' }))
-    .toMatchObject({ status: 'unknown' });
+  expect(system).toContain('"status":"unknown"');
 
   const sent: string[] = [];
   const original = globalThis.XMLHttpRequest;
