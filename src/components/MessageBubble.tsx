@@ -20,8 +20,11 @@ import {
 import { MarkdownBlock } from './MarkdownView';
 import { QuestionCard } from './QuestionCard';
 import { TraceBlock } from './TraceBlock';
+import { RenameProposal } from './RenameProposal';
 
 type Props = {
+  messageId?: string;
+  bookId?: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   status: AiMessageStatus;
@@ -53,9 +56,12 @@ type Props = {
   traces?: AiTraceRow[];
   /** Live streaming state (steps / reasoning / text / expected skeleton). */
   live?: LiveStreamState;
+  sources?: { label: string; layer: string }[];
 };
 
 export const MessageBubble = memo(function MessageBubbleView({
+  messageId,
+  bookId,
   role,
   content,
   status,
@@ -77,7 +83,9 @@ export const MessageBubble = memo(function MessageBubbleView({
   turnTags,
   traces,
   live,
+  sources,
 }: Props) {
+  const [showSources, setShowSources] = useState(false);
   const isUser = role === 'user';
   const meta = useMemo(() => readMessageMeta(metaJson), [metaJson]);
   const streaming = status === 'streaming';
@@ -85,6 +93,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   // the render branches below can switch on.
   const view = useMemo(() => {
     if (meta.type === 'connections') return { type: 'connections' as const };
+    if (meta.type === 'rename') return { type: 'rename' as const };
     if (meta.type === 'cards' && meta.items.length > 0) {
       return { type: 'cards' as const, items: meta.items };
     }
@@ -130,7 +139,7 @@ export const MessageBubble = memo(function MessageBubbleView({
     );
   }
 
-  const wideFinal = view?.type === 'cards' || view?.type === 'question' || view?.type === 'connections';
+  const wideFinal = view?.type === 'cards' || view?.type === 'question' || view?.type === 'connections' || view?.type === 'rename';
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
@@ -154,6 +163,8 @@ export const MessageBubble = memo(function MessageBubbleView({
             <Pressable accessibilityRole="button" disabled={!onReviewConnections} onPress={onReviewConnections}
               style={styles.nextStageButton}><Text style={styles.nextStageText}>整理关联 ›</Text></Pressable>
           </View>
+        ) : view && view.type === 'rename' && meta.rename && messageId && bookId ? (
+          <RenameProposal messageId={messageId} bookId={bookId} proposal={meta.rename} />
         ) : view && view.type === 'question' && onAnswerQuestion ? (
           <QuestionCard
             question={view.question}
@@ -192,6 +203,19 @@ export const MessageBubble = memo(function MessageBubbleView({
         {!streaming && view?.type === 'text' && view.content ? (
           <View style={styles.actions}>
             <CopyButton text={view.content} />
+          </View>
+        ) : null}
+        {!streaming && role === 'assistant' ? (
+          <View style={styles.sourcePanel}>
+            <Pressable accessibilityRole="button" onPress={() => setShowSources(value => !value)}>
+              <Text style={styles.sourceToggle}>使用的资料 {showSources ? '⌃' : '⌄'}</Text>
+            </Pressable>
+            {showSources ? (sources?.length ? sources.map((source, index) => (
+              <Text key={`${index}-${source.label}`} style={styles.sourceText}>
+                {source.layer === 'fact' ? '事实' : source.layer === 'plan' ? '计划'
+                  : source.layer === 'draft' ? '草稿' : source.layer === 'template' ? '模板' : '参考'} · {source.label}
+              </Text>
+            )) : <Text style={styles.sourceText}>本轮没有附加资料</Text>) : null}
           </View>
         ) : null}
       </View>
@@ -543,6 +567,9 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     marginTop: spacing.xs,
   },
+  sourcePanel: { marginTop: spacing.sm },
+  sourceToggle: { color: colors.textMuted, fontSize: fontSize.xs },
+  sourceText: { color: colors.textMuted, fontSize: fontSize.xs, marginTop: spacing.xs },
   live: {
     gap: spacing.sm,
     alignSelf: 'stretch',

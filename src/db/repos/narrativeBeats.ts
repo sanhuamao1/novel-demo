@@ -58,7 +58,6 @@ export async function createNarrativeBeatIn(
     changeDescription?: string;
     stateBefore?: string;
     stateAfter?: string;
-    impact?: string;
   },
 ): Promise<NarrativeBeatRow> {
   let created: NarrativeBeatRow | null = null;
@@ -77,14 +76,13 @@ export async function createNarrativeBeatIn(
       (await nextSort(tx, 'narrative_beats', 'line_id = ?', [input.lineId]));
     const changeType = (input.changeType ?? '').trim();
     const changeDescription = (input.changeDescription ?? '').trim();
-    const impact = (input.impact ?? '').trim();
     const stateBefore = (input.stateBefore ?? '').trim();
     const stateAfter = (input.stateAfter ?? '').trim();
     await run(
       tx,
       `INSERT INTO narrative_beats
-         (id, line_id, event_id, sort, change_type, change_description, impact, state_before, state_after, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, line_id, event_id, sort, change_type, change_description, state_before, state_after, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.lineId,
@@ -92,7 +90,6 @@ export async function createNarrativeBeatIn(
         sort,
         changeType,
         changeDescription,
-        impact,
         stateBefore,
         stateAfter,
         ts,
@@ -106,7 +103,6 @@ export async function createNarrativeBeatIn(
       sort,
       change_type: changeType,
       change_description: changeDescription,
-      impact,
       state_before: stateBefore,
       state_after: stateAfter,
       created_at: ts,
@@ -137,7 +133,6 @@ export async function updateNarrativeBeat(
     changeDescription?: string;
     stateBefore?: string;
     stateAfter?: string;
-    impact?: string;
   },
 ): Promise<void> {
   await db.transaction(async tx => {
@@ -165,16 +160,15 @@ export async function updateNarrativeBeat(
       patch.changeDescription !== undefined
         ? patch.changeDescription.trim()
         : existing.change_description;
-    const impact = patch.impact !== undefined ? patch.impact.trim() : existing.impact;
     const stateBefore = patch.stateBefore?.trim() ?? existing.state_before;
     const stateAfter = patch.stateAfter?.trim() ?? existing.state_after;
     await run(
       tx,
       `UPDATE narrative_beats
           SET event_id = ?, sort = ?, change_type = ?, change_description = ?,
-              impact = ?, state_before = ?, state_after = ?, updated_at = ?
+              state_before = ?, state_after = ?, updated_at = ?
         WHERE id = ?`,
-      [eventId, sort, changeType, changeDescription, impact, stateBefore, stateAfter, now(), id],
+      [eventId, sort, changeType, changeDescription, stateBefore, stateAfter, now(), id],
     );
   });
 }

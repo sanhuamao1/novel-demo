@@ -11,6 +11,7 @@
 | [DATA_MODEL.md](DATA_MODEL.md) | SQLite 中保存什么数据，实体如何关联 |
 | [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、记忆、Agent 和评估如何工作 |
 | [AI_IMPLEMENTATION.md](AI_IMPLEMENTATION.md) | AI 业务契约、卡片格式和实现边界 |
+| [AI_CREATION_AND_RETRIEVAL_REDESIGN.md](AI_CREATION_AND_RETRIEVAL_REDESIGN.md) | AI 阶段、检索、叙事事件与改名同步的设计与实现说明 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查、评估和维护项目 |
 | [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) | 每阶段的结构、封装、健壮性与维护验收规范 |
 | [NARRATIVE_HANDOFF.md](NARRATIVE_HANDOFF.md) | 叙事系统交接、已完成变更与待开发事项 |

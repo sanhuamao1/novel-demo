@@ -10,14 +10,13 @@ export type NarrativeBoundary = {
 
 export type NarrativeProjection =
   | { status: 'unknown' | 'conflict'; reason: string }
-  | { status: 'known'; initialState: string; effectiveState: string; changes: { eventId: string; impact: string }[] };
+  | { status: 'known'; initialState: string; effectiveState: string; changes: { eventId: string }[] };
 
 export type ProjectionBeat = {
   eventId: string;
   sort: number;
   stateBefore: string;
   stateAfter: string;
-  impact: string;
   details: EventDetails | null;
   startLinked: boolean;
   completionLinked: boolean;
@@ -80,7 +79,7 @@ export function projectNarrativeState(input: {
     requested.includes(row.beat.eventId));
   let state = initial;
   let previousSort: number | undefined;
-  const changes: { eventId: string; impact: string }[] = [];
+  const changes: { eventId: string }[] = [];
   for (const { beat } of included) {
     if (previousSort !== undefined && beat.sort <= previousSort) {
       return conflict('章节叙述顺序与线内顺序冲突，请核对节点排序。');
@@ -91,7 +90,7 @@ export function projectNarrativeState(input: {
     if (before !== state) return conflict('节点变化前状态与上一有效状态不连续，请核对。');
     state = after;
     previousSort = beat.sort;
-    changes.push({ eventId: beat.eventId, impact: beat.impact });
+    changes.push({ eventId: beat.eventId });
   }
   return { status: 'known', initialState: initial, effectiveState: state, changes: changes.slice(-5) };
 }

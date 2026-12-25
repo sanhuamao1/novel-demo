@@ -19,11 +19,6 @@ export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
   work: [],
   character: [{ categoryKey: CATEGORY.work }],
   world: [{ categoryKey: CATEGORY.work }, { categoryKey: CATEGORY.character }],
-  event: [
-    { categoryKey: CATEGORY.work },
-    { categoryKey: CATEGORY.character },
-    { categoryKey: CATEGORY.world },
-  ],
   overall: [
     { categoryKey: CATEGORY.narrative_goal }, { categoryKey: CATEGORY.narrative_relation },
     { categoryKey: CATEGORY.narrative_growth }, { categoryKey: CATEGORY.narrative_suspense },
@@ -31,12 +26,6 @@ export const STAGE_DEPS: Record<StageKey, StageDep[]> = {
     { categoryKey: CATEGORY.work },
     { categoryKey: CATEGORY.character },
     { categoryKey: CATEGORY.world },
-  ],
-  narrative: [
-    { categoryKey: CATEGORY.world }, { categoryKey: CATEGORY.event },
-    { categoryKey: CATEGORY.work },
-    { categoryKey: CATEGORY.character },
-    { categoryKey: CATEGORY.outline_overall },
   ],
   volume: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.event }],
   chapter: [{ categoryKey: CATEGORY.outline_overall }, { categoryKey: CATEGORY.outline_volume }, { categoryKey: CATEGORY.event }],
@@ -107,24 +96,14 @@ export async function stageDepsChanged(
 }
 
 async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, boolean>> {
-  const narrativeKeys = [
-    CATEGORY.narrative_goal,
-    CATEGORY.narrative_relation,
-    CATEGORY.narrative_growth,
-    CATEGORY.narrative_suspense,
-    CATEGORY.narrative_world,
-    CATEGORY.narrative_theme,
-  ];
   const doneKeys = [
     CATEGORY.work,
     CATEGORY.character,
     CATEGORY.world,
     CATEGORY.org,
     CATEGORY.place,
-    CATEGORY.event,
     CATEGORY.outline_overall,
     CATEGORY.outline_volume,
-    ...narrativeKeys,
   ];
   const rows = await queryAll<{ key: string; content_md: string | null }>(
     db,
@@ -153,9 +132,7 @@ async function readStageDone(db: DB, bookId: string): Promise<Record<StageKey, b
     work: filled.has(CATEGORY.work),
     character: filled.has(CATEGORY.character),
     world: [CATEGORY.world, CATEGORY.org, CATEGORY.place].some(key => filled.has(key)),
-    event: filled.has(CATEGORY.event),
     overall: filled.has(CATEGORY.outline_overall),
-    narrative: narrativeKeys.some(key => filled.has(key)),
     volume: filled.has(CATEGORY.outline_volume),
     chapter: Number((await queryAll<{ n: number }>(db,
       'SELECT COUNT(*) AS n FROM chapters WHERE book_id = ?', [bookId]))[0]?.n ?? 0) > 0,

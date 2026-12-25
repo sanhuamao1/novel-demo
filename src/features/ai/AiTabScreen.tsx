@@ -21,7 +21,6 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
-import { ActionSheet } from '../../components/ActionSheet';
 import type { SessionReadScope } from '../../ai/agent/session/sessionConfig';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
@@ -30,6 +29,7 @@ import { ModelPicker } from '../../components/ModelPicker';
 import { ResetIcon } from '../../components/ResetIcon';
 import { SendIcon } from '../../components/SendIcon';
 import { ContentRefPicker } from '../../components/ContentRefPicker';
+import { NarrativeBoundaryPanel, type BoundarySelection } from '../../components/NarrativeBoundaryPanel';
 import { ContextRing } from '../../components/ContextRing';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
@@ -108,6 +108,7 @@ const keyExtractor = (item: AiMessageRow) => item.id;
 type QuestionContext = { answered: boolean; answerText?: string };
 
 type MessageRowProps = {
+  bookId: string | null;
   onReviewConnections?: (messageId: string) => void;
   item: AiMessageRow;
   categories: CategoryRow[];
@@ -119,6 +120,7 @@ type MessageRowProps = {
   nextStage?: { label: string; onPress: () => void };
   questionAnswered: boolean;
   questionAnswerText?: string;
+  sources?: { label: string; layer: string }[];
   onAdoptCard: (messageId: string, card: ParsedCard, index: number) => Promise<void>;
   onOpenCard: (messageId: string, index: number, isUpdate: boolean) => void;
   onAnswerQuestion: (
@@ -129,6 +131,7 @@ type MessageRowProps = {
 };
 
 const MessageRowView = memo(function MessageRow({
+  bookId,
   item,
   onReviewConnections,
   categories,
@@ -140,6 +143,7 @@ const MessageRowView = memo(function MessageRow({
   nextStage,
   questionAnswered,
   questionAnswerText,
+  sources,
   onAdoptCard,
   onOpenCard,
   onAnswerQuestion,
@@ -160,6 +164,8 @@ const MessageRowView = memo(function MessageRow({
   );
   return (
     <MessageBubble
+      messageId={item.id}
+      bookId={bookId ?? undefined}
       role={item.role}
       content={item.content}
       status={item.status}
@@ -176,6 +182,7 @@ const MessageRowView = memo(function MessageRow({
       nextStage={nextStage}
       questionAnswered={questionAnswered}
       questionAnswerText={questionAnswerText}
+      sources={sources}
       onAnswerQuestion={onAnswerQuestion}
       onReroll={onReroll}
     />
@@ -231,10 +238,9 @@ export function AiTabScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [switcher, setSwitcher] = useState(false);
-  const [scopePicker, setScopePicker] = useState(false);
-  const [scopeSourcesOpen, setScopeSourcesOpen] = useState(false);
-  const [scopeChapterTitle, setScopeChapterTitle] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [boundaryOpen, setBoundaryOpen] = useState(false);
+  const [turnBoundary, setTurnBoundary] = useState<BoundarySelection>({});
   const [focusTick, setFocusTick] = useState(0);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
   /** Global thinking toggle (AI-Tab only; persisted). */
@@ -360,6 +366,8 @@ export function AiTabScreen() {
         }
         const rows = await listMessages(db, target.id);
         setSession(target);
+        setBoundaryOpen(false);
+        setTurnBoundary({});
         setMessages(rows);
         setStreaming(false);
         await setUnread(db, target.id, 0);
@@ -449,7 +457,7 @@ export function AiTabScreen() {
     let refreshOnly = false;
     // Arriving from a card/category (prefill or itemId) always lands on 对话 and
     // starts a fresh conversation, regardless of the previously active view.
-    const forceNew = !!(prefill || itemId);
+    const forceNew = !!(prefill || itemId || readScope);
     if (prefill || itemId || readScope) {
       viewInitializedRef.current = true;
       view = 0;
@@ -474,7 +482,7 @@ export function AiTabScreen() {
     const current = await selectView(view, { refreshOnly, forceNew, readScope });
 
     // Apply one-shot route params (pre-filled prompt / @-tagged card).
-    if (current && (prefill || itemId)) {
+    if (current && (prefill || itemId || readScope)) {
       const cfg = parseSessionConfig(current.config_json);
       let pending = current.turn_count === 0 ? cfg.attachments : [];
       if (itemId) {
@@ -493,8 +501,14 @@ export function AiTabScreen() {
         }
       }
       setPendingRefs(pending);
-      if (prefill) {
-        setInput(prefill);
+      if (prefill) setInput(prefill);
+      else if (readScope?.chapterId) {
+        const chapter = await getChapter(db, readScope.chapterId);
+        if (chapter?.book_id === bookId) {
+          setInput(readScope.mode === 'writing'
+            ? `帮我写作《${chapter.title}》。先参考本章规划和已有正文，给出可以采纳的内容。`
+            : `帮我规划《${chapter.title}》。结合已有设定和前文，先给出本章的情节安排。`);
+        }
       }
     }
     if (prefill || itemId || readScope) {
@@ -805,6 +819,19 @@ export function AiTabScreen() {
         return;
       }
       try {
+        const configured = parseSessionConfig(session.config_json).readScope;
+        if (configured?.chapterId) {
+          const db = await getDb();
+          await updateSessionConfig(db, session.id, current => ({ ...current,
+            readScope: current.readScope ? {
+              ...current.readScope,
+              targetLineId: turnBoundary.targetLineId,
+              completedEventIds: turnBoundary.completedEventIds,
+              planEventIds: turnBoundary.planEventIds,
+              excludedEventIds: turnBoundary.excludedEventIds,
+            } : undefined,
+          }));
+        }
         await send(session, text, refs);
         const db = await getDb();
         const [rows, row] = await Promise.all([
@@ -819,6 +846,8 @@ export function AiTabScreen() {
         // Manual tags belong to a single turn; adopted cards are re-attached by
         // `send()` from the session config, so the chips reset completely.
         setPendingRefs([]);
+        setBoundaryOpen(false);
+        setTurnBoundary({});
         requestAnimationFrame(() => {
           stickToBottomRef.current = true;
           listRef.current?.scrollToEnd({ animated: true });
@@ -827,7 +856,7 @@ export function AiTabScreen() {
         toast.error(error instanceof Error ? error.message : '请稍后重试。');
       }
     },
-    [session, bookId, streaming, toast],
+    [session, bookId, streaming, toast, turnBoundary],
   );
 
   const sendFromIdea = useCallback(
@@ -1133,6 +1162,7 @@ export function AiTabScreen() {
       const questionContext = questionContextByIndex[index];
       return (
         <MessageRowView
+          bookId={bookId}
           item={item}
           onReviewConnections={openConnectionReview}
           categories={categories}
@@ -1144,6 +1174,12 @@ export function AiTabScreen() {
           nextStage={nextStage}
           questionAnswered={questionContext?.answered ?? false}
           questionAnswerText={questionContext?.answerText}
+          sources={item.role === 'assistant' ? [
+            ...(parseTurnContext(
+              [...messages.slice(0, index)].reverse().find(message => message.role === 'user')?.context_json,
+            ).sources ?? []),
+            ...readMessageMeta(item.meta_json).sources,
+          ].map(source => ({ label: source.label, layer: source.source.layer })) : undefined}
           onAdoptCard={handleAdoptCard}
           onOpenCard={openCardDetail}
           onAnswerQuestion={handleAnswerQuestion}
@@ -1153,6 +1189,7 @@ export function AiTabScreen() {
     },
     [
       openConnectionReview,
+      bookId,
       categories,
       cardCategoryIdById,
       turnTagsByIndex,
@@ -1160,6 +1197,7 @@ export function AiTabScreen() {
       liveByMessage,
       supersededCardsIndices,
       questionContextByIndex,
+      messages,
       nextStage,
       handleAdoptCard,
       openCardDetail,
@@ -1218,25 +1256,7 @@ export function AiTabScreen() {
   const handleCloseSwitcher = useCallback(() => setSwitcher(false), []);
   const handleClosePicker = useCallback(() => setPickerOpen(false), []);
   const canSend = input.trim().length > 0;
-  const readScope = session ? parseSessionConfig(session.config_json).readScope : undefined;
-  const scopeChapterId = readScope?.chapterId;
-  useEffect(() => {
-    let active = true;
-    setScopeChapterTitle('');
-    if (scopeChapterId && bookId) {
-      getDb().then(db => getChapter(db, scopeChapterId)).then(chapter => {
-        if (active && chapter?.book_id === bookId) setScopeChapterTitle(chapter.title);
-      }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [scopeChapterId, bookId]);
-  const scopeLabel = readScope?.mode === 'global' ? '全局编辑 · 完整计划'
-    : readScope?.mode === 'writing' ? `写作 · ${scopeChapterTitle || (scopeChapterId ? '当前章节' : '仅显式资料')}`
-    : `规划 · ${scopeChapterTitle || currentStage?.title || '按需选择'}`;
-  const lastUserMessage = [...messages].reverse().find(message => message.role === 'user');
-  const requestSources = parseTurnContext(lastUserMessage?.context_json).sources ?? [];
-  const layerLabels = { fact: '事实', reference: '未核实设定', plan: '计划', draft: '草稿', template: '模板' };
-
+  const chapterScope = session ? parseSessionConfig(session.config_json).readScope : undefined;
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
@@ -1258,40 +1278,6 @@ export function AiTabScreen() {
           <Text style={styles.addButtonText}>＋</Text>
         </Pressable>
       </View>
-      {!loading ? (
-        <Pressable
-          disabled={streaming}
-          onPress={() => setScopePicker(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`资料范围 ${scopeLabel}`}
-          style={styles.scopeButton}>
-          <Text style={styles.scopeText}>资料范围 · {scopeLabel} ▾</Text>
-        </Pressable>
-      ) : null}
-      <ActionSheet
-        visible={scopePicker}
-        onClose={() => setScopePicker(false)}
-        items={[
-          { label: '查看最近请求的资料来源', onPress: () => setScopeSourcesOpen(true) },
-          { label: '规划 · 新会话', onPress: () => {
-            selectView(0, { readScope: { mode: 'planning', chapterId: readScope?.chapterId } }).catch(() => {});
-          } },
-          { label: scopeChapterId ? '写作 · 当前章节' : '写作 · 仅显式选择的资料', onPress: () => {
-            selectView(0, { readScope: { mode: 'writing', chapterId: readScope?.chapterId } }).catch(() => {});
-          } },
-          { label: '全局编辑 · 允许读取完整计划', onPress: () => {
-            selectView(0, { readScope: { mode: 'global' } }).catch(() => {});
-          } },
-        ]}
-      />
-      <ActionSheet
-        visible={scopeSourcesOpen}
-        onClose={() => setScopeSourcesOpen(false)}
-        items={requestSources.length ? requestSources.map((item, index) => ({
-          label: `${index + 1}. ${layerLabels[item.source.layer]} · ${item.label}`,
-          disabled: true, onPress: () => {},
-        })) : [{ label: '暂无附加资料来源', disabled: true, onPress: () => {} }]}
-      />
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loadError ? (
@@ -1392,6 +1378,15 @@ export function AiTabScreen() {
 
         {mode === 'chat' || stageReady ? (
         <View style={styles.composer}>
+          {bookId && chapterScope?.chapterId ? <>
+            <Pressable accessibilityRole="button" onPress={() => setBoundaryOpen(value => !value)}
+              style={styles.boundaryButton}>
+              <Text style={styles.boundaryText}>本章参考 {boundaryOpen ? '⌃' : '⌄'}</Text>
+            </Pressable>
+            {boundaryOpen ? <NarrativeBoundaryPanel bookId={bookId}
+              chapterId={chapterScope.chapterId} initial={turnBoundary}
+              onScopeChange={setTurnBoundary} /> : null}
+          </> : null}
           <View style={styles.composerTags}>
             <Pressable
               onPress={() => setPickerOpen(true)}
@@ -1534,8 +1529,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
   },
-  scopeButton: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
-  scopeText: { color: colors.textMuted, fontSize: fontSize.sm },
+  boundaryButton: { paddingHorizontal: spacing.md, paddingBottom: spacing.xs },
+  boundaryText: { color: colors.textMuted, fontSize: fontSize.sm },
   content: {
     flex: 1,
   },

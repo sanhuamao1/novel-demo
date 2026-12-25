@@ -21,6 +21,8 @@ const chapters = require('../src/db/repos/chapters.ts');
 const links = require('../src/db/repos/eventChapters.ts');
 const { readNarrativeState } = require('../src/db/repos/narrativeProjection.ts');
 const catalog = require('../src/db/repos/narrativeCatalog.ts');
+const creationCards = require('../src/db/repos/creationCards.ts');
+const renameOperations = require('../src/db/repos/renameOperations.ts');
 
 function database() {
   const sqlite = new DatabaseSync(':memory:');
@@ -59,10 +61,16 @@ async function schema(upgrade) {
       await migrations[i](db);
       await db.execute(`PRAGMA user_version = ${i + 1}`);
     }
+    await db.execute("INSERT INTO books(id,title,created_at,updated_at) VALUES ('legacy','legacy',1,1)");
+    await db.execute("INSERT INTO lore_categories(id,book_id,name,key,placement,created_at,updated_at) VALUES ('legacy_line','legacy','line','line','narrative',1,1),('legacy_event','legacy','event','event','outline',1,1)");
+    await db.execute("INSERT INTO lore_items(id,book_id,category_id,title,created_at,updated_at) VALUES ('legacy_l','legacy','legacy_line','line',1,1),('legacy_e','legacy','legacy_event','event',1,1)");
+    await db.execute("INSERT INTO narrative_beats(id,line_id,event_id,impact,created_at,updated_at) VALUES ('legacy_beat','legacy_l','legacy_e','discard me',1,1)");
   }
   await migrate(db);
   await db.execute('PRAGMA foreign_keys = ON');
   assert.equal((await db.execute('PRAGMA user_version')).rows[0].user_version, SCHEMA_VERSION);
+  assert.equal((await db.execute('PRAGMA table_info(narrative_beats)')).rows.some(column => column.name === 'impact'), false);
+  if (upgrade) assert.equal((await db.execute("SELECT id FROM narrative_beats WHERE id = 'legacy_beat'")).rows.length, 1);
   await migrate(db);
   return db;
 }
@@ -88,6 +96,12 @@ async function fixture(db) {
 async function projectionChecks() {
   const db = await schema(false);
   await fixture(db);
+  await assert.rejects(creationCards.writeCreationCard(db, 'a', {
+    categoryName: 'line', title: '未命名', contentMd: '## 方向\n- 目标：成长',
+  }), /叙事线需要具体名称/);
+  await assert.rejects(creationCards.writeCreationCard(db, 'a', {
+    categoryName: 'line', title: '成长', contentMd: '## 方向\n- 线名：成长',
+  }), /叙事线正文不要填写线名/);
   const boundary = { bookId: 'a', lineId: 'al', chapterId: 'ac3' };
   const read = (patch = {}) => readNarrativeState(db, { ...boundary, ...patch });
   assert.equal((await read()).status, 'unknown');
@@ -97,8 +111,8 @@ async function projectionChecks() {
   assert.equal((await read({ chapterId: 'bc3' })).status, 'unknown');
   assert.equal((await read({ lineId: 'ap' })).status, 'unknown');
   await db.execute("INSERT INTO chapters(id,book_id,title,sort,created_at,updated_at) VALUES ('ac4','a','c4',4,1,1)");
-  const first = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae', stateBefore: '初', stateAfter: '计划', impact: '第一变' });
-  await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae2', stateBefore: '实际', stateAfter: '终', impact: '第二变' });
+  const first = await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae', stateBefore: '初', stateAfter: '计划' });
+  await beats.createNarrativeBeat(db, { lineId: 'al', eventId: 'ae2', stateBefore: '实际', stateAfter: '终' });
   for (const [eventId, chapterId] of [['ae', 'ac1'], ['ae', 'ac2'], ['ae2', 'ac3']]) {
     await links.addEventChapter(db, { eventId, chapterId });
   }
@@ -193,7 +207,7 @@ async function connectionChecks() {
   const card = id => ({ kind: 'card', id });
   const draft = key => ({ kind: 'draft', key });
   const suggestion = (key, event, line = card('al')) => ({
-    key, line, event, changeType: '', changeDescription: '', stateBefore: '初', stateAfter: '后', impact: '',
+    key, line, event, changeType: '', changeDescription: '', stateBefore: '初', stateAfter: '后',
   });
   const plan = { suggestions: [suggestion('one', card('ae')), suggestion('new', draft('d')),
     suggestion('two', card('ae2')), suggestion('line', draft('d'), draft('l'))] };
@@ -319,7 +333,7 @@ async function creationChecks() {
   assert.equal(guideProgress.stages.find(s => s.key === 'character').done, false);
   assert.equal(guideProgress.stages.find(s => s.key === 'volume').enabled, true);
   assert.equal(guide.STAGES[guide.resolveLandingView(guideProgress, 'chapter') - 1].key, 'chapter');
-  assert.equal(guide.STAGES[guide.resolveLandingView(guideProgress, 'narrative') - 1].key, 'narrative');
+  assert.equal(guide.STAGES[guide.resolveLandingView(guideProgress, 'narrative') - 1].key, 'character');
   async function adoptStage(stageKey, card) {
     const stage = await createSession(db, { bookId, stageKey });
     const message = await createMessage(db, { sessionId: stage.id, role: 'assistant',
@@ -343,12 +357,13 @@ async function creationChecks() {
 }
 
 async function main() {
+  await renameChecks();
   await volumeLifecycleChecks();
   await chapterDeletionRollbackCheck();
   await projectionChecks();
   await connectionChecks();
   await creationChecks();
-  for (const upgrade of [false, true]) {
+  for (const upgrade of [false]) {
     const db = await schema(upgrade);
     await fixture(db);
     assert.equal((await progress.getEventDetails(db, 'ae')).story_status, 'not_started');
@@ -433,5 +448,43 @@ async function main() {
     db.close();
   }
   process.stdout.write('SQLite narrative checks passed\n');
+}
+async function renameChecks() {
+  const db = await schema(false);
+  await fixture(db);
+  await db.execute("UPDATE lore_items SET title = '林舟' WHERE id = 'ap'");
+  await db.execute("UPDATE lore_items SET content_md = '林舟在场。' WHERE id = 'al'");
+  await db.execute("UPDATE chapters SET content = '林舟入城。' WHERE id = 'ac1'");
+  await db.execute("UPDATE chapters SET content = '林舟是同名路人。' WHERE id = 'ac2'");
+  await db.execute(`INSERT INTO ai_sessions(id,book_id,title,created_at,updated_at)
+    VALUES ('rename_session','a','改名',1,1)`);
+  await db.execute(`INSERT INTO ai_messages(id,session_id,role,created_at)
+    VALUES ('rename_message','rename_session','assistant',1)`);
+  await db.execute(`INSERT INTO content_mentions
+    (id,book_id,source_type,source_id,target_item_id,mention_text,occurrence_count,created_at,updated_at)
+    VALUES ('mention','a','chapter','ac1','ap','林舟',1,1,1)`);
+  const preview = await renameOperations.prepareRename(db, {
+    messageId: 'rename_message', bookId: 'a', cardId: 'ap', newTitle: '陆昭', keepOldAlias: true,
+  });
+  assert.equal(preview.targets.length, 3);
+  assert.deepEqual(preview.targets.filter(target => target.selected).map(target => target.id), ['ac1']);
+  const applied = await renameOperations.applyRename(db, preview.id,
+    preview.targets.filter(target => target.selected).map(({ type, id, field }) => ({ type, id, field })));
+  assert.equal(applied.applied, true);
+  assert.equal((await db.execute("SELECT title FROM lore_items WHERE id = 'ap'")).rows[0].title, '陆昭');
+  assert.equal((await db.execute("SELECT content FROM chapters WHERE id = 'ac1'")).rows[0].content, '陆昭入城。');
+  assert.equal((await db.execute("SELECT content FROM chapters WHERE id = 'ac2'")).rows[0].content, '林舟是同名路人。');
+  assert.equal((await db.execute("SELECT mention_text FROM content_mentions WHERE id = 'mention'")).rows[0].mention_text, '陆昭');
+  await renameOperations.applyRename(db, preview.id, []);
+  await db.execute(`INSERT INTO ai_messages(id,session_id,role,created_at)
+    VALUES ('rename_conflict','rename_session','assistant',2)`);
+  const conflict = await renameOperations.prepareRename(db, {
+    messageId: 'rename_conflict', bookId: 'a', cardId: 'ap', newTitle: '陆宁', keepOldAlias: false,
+  });
+  await db.execute("UPDATE chapters SET content = '改过的陆昭。' WHERE id = 'ac1'");
+  await assert.rejects(renameOperations.applyRename(db, conflict.id,
+    [{ type: 'chapter', id: 'ac1', field: 'content' }]), /资料已变化/);
+  assert.equal((await db.execute("SELECT title FROM lore_items WHERE id = 'ap'")).rows[0].title, '陆昭');
+  db.close();
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -13,9 +13,7 @@ export type StageKey =
   | 'work'
   | 'character'
   | 'world'
-  | 'event'
   | 'overall'
-  | 'narrative'
   | 'volume'
   | 'chapter';
 
@@ -165,7 +163,7 @@ const WORK_INSTRUCTION = `
 严格遵循模板结构。
 
 本阶段产出作品卡，并按需提出少量必要的叙事线种子（通常 0–3 条），每条独立采纳。
-作品卡负责定位、前提和核心冲突。叙事线只描述对象或关系的初态、变化机制和预期方向，初态放在 initialState。
+作品卡负责定位、前提和核心冲突。叙事线只描述对象或关系的初态、变化机制和预期方向，初态放在 initialState。每条线必须有具体卡片标题，线名只写在 title，正文不要写线名或线类型。
 使用对应模板，不生成完整事件链。人物、世界、总纲和篇纲留待作者按需完善。
 信息足够后调用 emit_cards。未绑定作品时使用预设分类名称，种子使用「关系线」「成长线」「悬疑线」「世界线」「目标线」分类名称，与作品卡一起作为草稿供采纳。
 
@@ -182,24 +180,16 @@ const OVERALL_INSTRUCTION =
 
 const CHARACTER_INSTRUCTION =
   '你是网文创意助手，正在「核心人物」阶段。基于作品卡，用 emit_cards 产出核心人物卡：' +
-  '先用 read_template 读取 key 为「character」的骨架设计人物——先判定单主角还是双主角，主角 1–2 张（故事角色填「主角」），' +
+  '使用预加载的人物与叙事线模板设计人物——先判定单主角还是双主角，主角 1–2 张（故事角色填「主角」），' +
   '再加与主线紧密相关的核心角色 1–3 张（按作用填「配角」或「反派」）。' +
-  '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成世界设定或剧情。';
+  '人物的稳定设定写人物卡；若人物的成长或两人的关系已有明确的独立变化过程，可按需同时产出成长线或关系线草稿，初态放在 initialState，线名只写卡片标题。' +
+  '需要用户做选择、或方向不明确时用 ask_question 追问。本阶段不生成世界设定或具体事件。';
 
 const WORLD_INSTRUCTION =
   '你是网文创意助手，正在「故事基础建设」阶段。基于已有作品卡与核心人物卡，缺少可选资料时继续，用 emit_cards 建立故事真正需要的世界观：' +
   '先用 read_template 读取 key 为「world」的骨架并按其小节与 guide 撰写；' +
   '按故事需要补充地点（key「place」）与组织（key「org」），非必需时可不产出。' +
   '需要用户做选择时用 ask_question 追问。';
-
-const NARRATIVE_INSTRUCTION =
-  '你是小说结构编辑，正在「叙事线」阶段。作品卡保存稳定的故事发动机，总纲保存全书结构，本阶段只建立会随事件推进而变化的叙事线。' +
-  '按需读取已有作品卡、总纲和核心人物卡，缺少时可继续设计，再判断真正需要的线，不要为了凑齐类型而创建六类卡。' +
-  '目标线仅在目标有独立变化过程时建立，主题通常由总纲承担。其他类型按需建立。' +
-  '使用预加载的对应模板，每张卡写清初态、变化机制、计划方向与收束条件。' +
-  '标题与分类承担名称和类型，正文不重复。事件和追踪对象由关联维护，节点记录事件对线的影响。' +
-  '初态单独写入 initialState，正文保留规划方向，未来方向标为预期，不编造事件 ID 或把计划写成已发生事实。' +
-  '需要作者决定且会改变故事方向时只问一个问题。信息足够后用 emit_cards 只产出叙事卡。';
 
 export const STAGES: StageDef[] = [
   {
@@ -210,7 +200,7 @@ export const STAGES: StageDef[] = [
   },
   {
     key: 'work',
-    label: '作品',
+    label: '作品·叙事线',
     title: '作品定位',
     enabled: true,
     instruction: WORK_INSTRUCTION,
@@ -239,19 +229,6 @@ export const STAGES: StageDef[] = [
     enabled: true,
     instruction: OVERALL_INSTRUCTION,
     kickoff: '请基于作品卡、核心人物卡及世界设定，先与我确认会影响全书结构的关键决策，再规划全书总纲。',
-  },
-  {
-    key: 'narrative',
-    label: '叙事线',
-    title: '叙事线设计',
-    enabled: true,
-    instruction: NARRATIVE_INSTRUCTION,
-    kickoff: '请基于作品卡、总纲和核心人物卡，按需建立具有独立变化过程的叙事线。',
-  },
-  {
-    key: 'event', label: '事件', title: '按阶段编排事件', enabled: true,
-    instruction: '你是小说事件规划助手。先确认作者指定的篇或全书阶段，读取相关总纲、叙事线和已有事件。优先复用已有事件，仅为缺口生成事件草稿。用 emit_connections 提交逐项确认的线内变化，已有事件用真实 ID，新事件与建议同批通过 draftKey 引用。无需关联时可只输出事件卡。章节安排和剧情发生由作者另行确认。没有叙事线也可独立规划事件。',
-    kickoff: '请根据总纲和已有叙事线，按我指定的篇或阶段规划必要事件，优先复用已有事件。',
   },
   {
     key: 'volume', label: '篇纲', title: '分篇规划', enabled: true,

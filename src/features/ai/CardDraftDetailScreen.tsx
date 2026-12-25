@@ -17,6 +17,7 @@ import { CategoryIcon } from '../../components/CategoryIcon';
 import { CheckIcon } from '../../components/CheckIcon';
 import { ChangesOnlyToggle, DiffView } from '../../components/DiffView';
 import { PreviewIcon, SourceIcon, DiffIcon, EditIcon } from '../../components/EditorModeIcon';
+import { PromptDialog } from '../../components/PromptDialog';
 import { MarkdownToolbar } from '../../components/MarkdownToolbar';
 import { MarkdownView } from '../../components/MarkdownView';
 import { useToast } from '../../components/Toast';
@@ -29,7 +30,7 @@ import { buildDiff } from '../../lib/diff';
 import { adoptCardFromDraft, markCardAdopted, readAdoptedEntries } from '../creation/stageService';
 import { useMarkdownEditor } from '../../hooks/useMarkdownEditor';
 import { readMessageMeta } from '../../lib/messageMeta';
-import type { ParsedCard } from '../../lib/cards';
+import { hasUsableCardTitle, type ParsedCard } from '../../lib/cards';
 import type { RootStackParamList } from '../../nav/types';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 
@@ -65,6 +66,7 @@ export function CardDraftDetailScreen() {
   const [changesOnly, setChangesOnly] = useState(false);
   const [adopted, setAdopted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const {
     content,
@@ -215,19 +217,36 @@ export function CardDraftDetailScreen() {
           onPress={() => {
             handleAdopt().catch(error => console.log('[Moxia] adopt card failed', error));
           }}
-          disabled={adopted || saving || !card}
+          disabled={adopted || saving || !card || !hasUsableCardTitle(card.title)}
           hitSlop={6}
           accessibilityRole="button"
           accessibilityLabel={adopted ? '已采纳' : '采纳'}
           style={({ pressed }) => [
             styles.adoptButton,
             adopted && styles.adoptDone,
-            (saving || !card) && styles.disabled,
+            (saving || !card || !hasUsableCardTitle(card.title)) && styles.disabled,
             pressed && styles.pressed,
           ]}>
           <CheckIcon color={adopted ? colors.accent : colors.onAccent} size={18} />
         </Pressable>
       </View>
+
+      {card && !adopted && !hasUsableCardTitle(card.title) ? (
+        <Pressable onPress={() => setRenaming(true)} accessibilityRole="button"
+          accessibilityLabel="填写卡片标题" style={styles.titlePrompt}>
+          <Text style={styles.titleChange}>标题为「未命名」，点此填写具体名称后采纳</Text>
+        </Pressable>
+      ) : null}
+
+      <PromptDialog visible={renaming} title="填写卡片标题" initialValue=""
+        placeholder="卡片名称" onConfirm={value => {
+          if (!hasUsableCardTitle(value)) {
+            toast.error('请填写具体名称，不能使用「未命名」。');
+            return;
+          }
+          setCard(current => current ? { ...current, title: value.trim() } : current);
+          setRenaming(false);
+        }} onCancel={() => setRenaming(false)} />
 
       {existing ? (
         <>
@@ -384,6 +403,9 @@ const styles = StyleSheet.create({
     color: colors.warning,
     fontSize: fontSize.sm,
     fontWeight: '600',
+  },
+  titlePrompt: {
+    paddingVertical: spacing.sm,
   },
   adoptButton: {
     width: 34,

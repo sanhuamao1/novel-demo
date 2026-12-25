@@ -16,7 +16,7 @@ DDL 以 `src/db/migrations.ts` 和 `src/db/narrativeSchema.ts` 为准，行类�
 | `event_details` | 事件确认状态、开始和完成章节 |
 | `narrative_details` | 叙事线初态，独立于规划正文 |
 | `narrative_subjects` | 线与追踪卡片的关联，含可空语义的角色文本 |
-| `narrative_beats`、`narrative_beat_revisions` | 线内事件、计划顺序、变化前后状态、影响及完成确认时的结果修订记录 |
+| `narrative_beats`、`narrative_beat_revisions` | 线内事件、计划顺序、变化说明与前后状态，以及完成确认时的结果修订记录 |
 | `chapter_characters` | 章节涉及人物及出现方式 |
 | `md_templates` | 骨架和规则模板 |
 | `ai_configs`、`presets` | 模型服务商配置与作品级 AI 预设 |

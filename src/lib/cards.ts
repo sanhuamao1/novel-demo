@@ -24,6 +24,21 @@ export type ParsedCard = {
 
 const UNTITLED = '未命名';
 
+/** New AI drafts must supply a real title; the fallback is only for old metadata. */
+export function hasUsableCardTitle(title: unknown): title is string {
+  return typeof title === 'string' && !!title.trim() && title.trim() !== UNTITLED;
+}
+
+const NARRATIVE_CATEGORY_NAMES = new Set(['目标线', '关系线', '成长线', '悬疑线', '世界线', '主题线']);
+
+export function isNarrativeCategoryName(name: unknown): boolean {
+  return typeof name === 'string' && NARRATIVE_CATEGORY_NAMES.has(name.trim());
+}
+
+export function hasNarrativeIdentityField(contentMd: string): boolean {
+  return /^[ \t]*[-*][ \t]*(?:\*\*)?(?:线名|线类型)(?:\*\*)?[ \t]*[：:]/m.test(contentMd);
+}
+
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }

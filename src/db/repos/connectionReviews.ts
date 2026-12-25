@@ -2,6 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { readMessageMeta } from '../../lib/messageMeta';
 import type { ConnectionRef, ConnectionSuggestion } from '../../domain/narrative/connectionPlan';
 import { splitCardModule } from '../../lib/cardModule';
+import { hasNarrativeIdentityField, hasUsableCardTitle } from '../../lib/cards';
 import { createItem, getItem } from './items';
 import { createNarrativeBeatIn } from './narrativeBeats';
 import { requireCard } from './relations';
@@ -11,7 +12,7 @@ export type ReviewState = {
   revision: number;
   order: string[];
   rejected: string[];
-  edits: Record<string, Pick<ConnectionSuggestion, 'changeType' | 'changeDescription' | 'stateBefore' | 'stateAfter' | 'impact'>>;
+  edits: Record<string, Pick<ConnectionSuggestion, 'changeType' | 'changeDescription' | 'stateBefore' | 'stateAfter'>>;
 };
 type Receipt = { kind: string; local_key: string; item_id: string | null; beat_id: string | null };
 
@@ -66,7 +67,7 @@ function validateState(state: ReviewState, keys: string[], prior: ReviewState, s
     throw new Error('确认记录已变化，请重新加载。');
   }
   for (const [key, edit] of Object.entries(state.edits)) {
-    if (!keys.includes(key) || !edit || ['changeType', 'changeDescription', 'stateBefore', 'stateAfter', 'impact']
+    if (!keys.includes(key) || !edit || ['changeType', 'changeDescription', 'stateBefore', 'stateAfter']
       .some(k => typeof edit[k as keyof typeof edit] !== 'string' || edit[k as keyof typeof edit].length > 10000)) {
       throw new Error('变化内容无效。');
     }
@@ -113,6 +114,12 @@ export async function saveConnectionReview(db: DB, input: {
             }
             const content = splitCardModule(draft.contentMd).template;
             if (!draft.title.trim() || !content) throw new Error('草稿内容不完整。');
+            if (kind === 'narrative_line' && !hasUsableCardTitle(draft.title)) {
+              throw new Error('叙事线需要具体名称，请在卡片标题中填写线名。');
+            }
+            if (kind === 'narrative_line' && hasNarrativeIdentityField(content)) {
+              throw new Error('叙事线正文不要填写线名或线类型。');
+            }
             const item = await createItem(tx, { bookId, categoryId: categories[0].id, title: draft.title, content,
               initialState: kind === 'narrative_line' ? draft.initialState : undefined });
             id = item.id;
@@ -130,7 +137,7 @@ export async function saveConnectionReview(db: DB, input: {
       const edit = state.edits[confirmKey] ?? suggestion;
       const beat = await createNarrativeBeatIn(tx, { lineId, eventId, changeType: edit.changeType,
         changeDescription: edit.changeDescription, stateBefore: edit.stateBefore,
-        stateAfter: edit.stateAfter, impact: edit.impact });
+        stateAfter: edit.stateAfter });
       await run(tx, 'INSERT INTO ai_connection_receipts(message_id, kind, local_key, beat_id) VALUES (?, ?, ?, ?)',
         [messageId, 'beat', confirmKey, beat.id]);
       saved.push({ kind: 'beat', local_key: confirmKey, item_id: null, beat_id: beat.id });

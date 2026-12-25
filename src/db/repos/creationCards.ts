@@ -1,5 +1,5 @@
 import type { DB } from '@op-engineering/op-sqlite';
-import type { ParsedCard } from '../../lib/cards';
+import { hasNarrativeIdentityField, hasUsableCardTitle, type ParsedCard } from '../../lib/cards';
 import { splitCardModule } from '../../lib/cardModule';
 import { nextCopyTitle } from '../../lib/cardTitles';
 import { readMessageMeta } from '../../lib/messageMeta';
@@ -19,6 +19,12 @@ export async function writeCreationCard(tx: Executor, bookId: string, card: Pars
   const category = categories[0];
   const content = splitCardModule(card.contentMd).template;
   if (!card.title.trim() || !content.trim()) throw new Error('卡片内容不完整。');
+  if (category.placement === 'narrative' && !hasUsableCardTitle(card.title)) {
+    throw new Error('叙事线需要具体名称，请在卡片标题中填写线名。');
+  }
+  if (category.placement === 'narrative' && hasNarrativeIdentityField(content)) {
+    throw new Error('叙事线正文不要填写线名或线类型。');
+  }
   if (card.initialState !== undefined && category.placement !== 'narrative') {
     throw new Error('只有叙事线可以设置初态。');
   }

@@ -67,7 +67,7 @@ export function ConnectionReviewScreen() {
   const edit = (s: ConnectionSuggestion, field: keyof ReviewState['edits'][string], value: string) => {
     setState(prev => prev && ({ ...prev, edits: { ...prev.edits, [s.key]: {
       ...(prev.edits[s.key] ?? { changeType: s.changeType, changeDescription: s.changeDescription,
-        stateBefore: s.stateBefore, stateAfter: s.stateAfter, impact: s.impact }), [field]: value,
+        stateBefore: s.stateBefore, stateAfter: s.stateAfter }), [field]: value,
     } } }));
   };
   function label(ref: ConnectionRef): string {
@@ -79,7 +79,7 @@ export function ConnectionReviewScreen() {
   }
   const fields = [
     ['changeType', '变化类型'], ['changeDescription', '变化说明'], ['stateBefore', '变化前'],
-    ['stateAfter', '变化后'], ['impact', '影响'],
+    ['stateAfter', '变化后'],
   ] as const;
 
   return <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

@@ -18,13 +18,13 @@ export async function readConnections(db: DB, scope: ReadScope, id?: string): Pr
   const allowPlans = scope.mode === 'global' || scope.mode === 'planning';
   const beats = allowPlans ? (await queryAll<{
     line_id: string; event_id: string; sort: number; change_type: string; change_description: string;
-    state_before: string; state_after: string; impact: string;
+    state_before: string; state_after: string;
   }>(db, `SELECT b.* FROM narrative_beats b JOIN lore_items l ON l.id = b.line_id
     JOIN lore_items e ON e.id = b.event_id AND e.book_id = l.book_id
     WHERE l.book_id = ? ORDER BY b.line_id, b.sort, b.created_at, b.id`, [scope.bookId]))
     .filter(b => matches(b.line_id, b.event_id))
     .map(b => ({ lineId: b.line_id, eventId: b.event_id, sort: b.sort, changeType: b.change_type,
-      changeDescription: b.change_description, stateBefore: b.state_before, stateAfter: b.state_after, impact: b.impact })) : [];
+      changeDescription: b.change_description, stateBefore: b.state_before, stateAfter: b.state_after })) : [];
   const subjects = allowPlans ? (await queryAll<{ line_id: string; item_id: string; role: string }>(db,
     `SELECT s.* FROM narrative_subjects s JOIN lore_items l ON l.id = s.line_id
       JOIN lore_items i ON i.id = s.item_id AND i.book_id = l.book_id WHERE l.book_id = ?`, [scope.bookId]))

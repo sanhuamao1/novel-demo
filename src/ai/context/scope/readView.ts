@@ -33,15 +33,11 @@ export type ScopedBlock = ResolvedBlock & { source: SourceInfo };
 
 const STAGE_CATEGORIES: Record<string, string[]> = {
   work: ['work', 'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world'],
-  character: ['work', 'character'],
+  character: ['work', 'character', 'narrative_growth', 'narrative_relation'],
   world: ['work', 'character', 'world', 'place', 'org', 'item'],
   overall: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall', 'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
-  narrative: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall',
-    'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme', 'event', 'outline_volume'],
   volume: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall', 'outline_volume', 'event', 'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
   chapter: ['work', 'outline_overall', 'outline_volume', 'event', 'character', 'world', 'place', 'org', 'item', 'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
-  event: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall', 'outline_volume', 'event',
-    'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
 };
 const LORE_KEYS = new Set(['character', 'place', 'org', 'item', 'world']);
 

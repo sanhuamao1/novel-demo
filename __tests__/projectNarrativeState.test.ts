@@ -3,7 +3,7 @@ import { projectNarrativeState, type ProjectionBeat } from '../src/domain/narrat
 const chapters = ['c1', 'c2', 'c3', 'c4'];
 const boundary = { bookId: 'book', lineId: 'line', chapterId: 'c3' };
 function beat(eventId: string, sort: number, start: string, end: string, before: string, after: string): ProjectionBeat {
-  return { eventId, sort, stateBefore: before, stateAfter: after, impact: eventId,
+  return { eventId, sort, stateBefore: before, stateAfter: after,
     startLinked: true, completionLinked: true,
     details: { event_id: eventId, story_status: 'completed', started_chapter_id: start, completed_chapter_id: end } };
 }
@@ -27,7 +27,7 @@ test('no events and planned or in-progress events do not change the initial stat
 
 test('cross-chapter completion and explicit same-chapter prefix', () => {
   expect(project([future, c, b, a])).toMatchObject({
-    status: 'known', effectiveState: '乙', changes: [{ eventId: 'a', impact: 'a' }],
+    status: 'known', effectiveState: '乙', changes: [{ eventId: 'a' }],
   });
   expect(project([c, a, b, future], { boundary: { ...boundary, completedEventIds: ['b', 'c'] } }))
     .toMatchObject({ status: 'known', effectiveState: '丁', changes: [

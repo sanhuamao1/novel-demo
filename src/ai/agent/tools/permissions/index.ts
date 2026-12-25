@@ -30,7 +30,8 @@ export function getAgentTools(context: ToolPermissionContext): ChatTool[] {
   if (hasBook) {
     return context.mode === 'writing' ? AGENT_TOOLS.filter(t => t.function.name !== 'emit_connections') : AGENT_TOOLS;
   }
-  return AGENT_TOOLS.filter(item => !isBookRetrievalTool(item.function.name) && item.function.name !== 'emit_connections');
+  return AGENT_TOOLS.filter(item => !isBookRetrievalTool(item.function.name) &&
+    item.function.name !== 'emit_connections' && item.function.name !== 'propose_rename');
 }
 
 export function getAgentToolNames(context: ToolPermissionContext): string[] {

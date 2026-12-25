@@ -266,7 +266,7 @@
         <li><code>event_details</code>：事件卡 1:1 扩展（状态 / 类型 / 时空 / 结果）。地点用 <code>place_text</code> 自由文本，不必建地点卡。</li>
         <li><code>event_places</code>：事件与地点卡可选多对多；<code>place_id</code> 应指向 place 分类卡。</li>
         <li><code>event_chapters</code>：事件 ↔ 章节多对多。篇纲事件通过章节的 <code>volume_id</code> 汇总，按事件去重。</li>
-        <li><code>narrative_beats</code>：叙事线 × 事件 = 一行事件元素（顺序 / 变化类型 / 变化描述 / 影响）；<code>UNIQUE(line_id, event_id)</code>。</li>
+        <li><code>narrative_beats</code>：叙事线 × 事件 = 一行事件元素（顺序 / 变化类型 / 变化描述 / 前后状态）；<code>UNIQUE(line_id, event_id)</code>。</li>
         <li>叙事线不另建状态表：一条线就是按 <code>sort</code> 串起来的事件行。</li>
       </ul>
     </div>
@@ -436,7 +436,7 @@
     },
     {
       id: 'narrative_beats', title: 'narrative_beats', tag: '新增 · 核心', isNew: true, x: 1150, y: 1200, w: 330,
-      note: '叙事线 × 事件 = 一行事件元素；同一事件可出现在多条线，各自记录顺序、变化与影响。',
+      note: '叙事线 × 事件 = 一行事件元素；同一事件可出现在多条线，各自记录顺序与变化。',
       fields: [
         ['pk', 'id', '行主键'],
         ['fk', 'line_id', '→ lore_items.id（叙事线卡）'],
@@ -444,8 +444,9 @@
         ['uk', 'line_id + event_id', '同一事件在同线只记一行'],
         ['', 'sort', '行在本线内顺序'],
         ['', 'change_type', '成长/关系/信息/格局变化等'],
-        ['', 'change_text', '变化描述（变化前 → 变化后）'],
-        ['', 'impact', '影响 / 对主线改变了什么'],
+        ['', 'change_description', '变化说明'],
+        ['', 'state_before', '变化前状态'],
+        ['', 'state_after', '变化后状态'],
         ['', 'updated_at', '更新时间'],
       ],
     },

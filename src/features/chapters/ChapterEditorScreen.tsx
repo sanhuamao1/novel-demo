@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   KeyboardAvoidingView,
   Pressable,
@@ -17,11 +17,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { streamSummary } from '../../ai';
-import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
+import { Popover, type PopoverItem } from '../../components/Popover';
 import { BackButton } from '../../components/BackButton';
 import { ChapterEventDrawer } from '../../components/ChapterEventDrawer';
-import { ChapterScopeSheet } from '../../components/ChapterScopeSheet';
-import type { BoundarySelection } from '../../components/NarrativeBoundaryPanel';
 import { useNarrativeLoad } from '../../components/NarrativeUI';
 import { MentionDrawer } from '../../components/MentionDrawer';
 import { MenuIcon } from '../../components/MenuIcon';
@@ -67,6 +65,7 @@ import { colors, fontSize, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<ChaptersStackParamList, 'ChapterEditor'>;
 type Route = RouteProp<ChaptersStackParamList, 'ChapterEditor'>;
+type Anchor = { x: number; y: number; w: number; h: number };
 
 const AUTOSAVE_DELAY = 2000;
 
@@ -85,20 +84,19 @@ export function ChapterEditorScreen() {
   const [view, setView] = useState<'body' | 'outline'>(route.params.view ?? 'body');
   const [status, setStatus] = useState<ChapterStatus>('draft');
   const [wordCount, setWordCount] = useState(0);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
+  const [aiAnchor, setAiAnchor] = useState<Anchor | null>(null);
+  const menuRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const aiRef = useRef<ComponentRef<typeof Pressable>>(null);
   const [savingVersion, setSavingVersion] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const [summaryAt, setSummaryAt] = useState<number | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryGenerating, setSummaryGenerating] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
-  const [scopeOpen, setScopeOpen] = useState(false);
-  const [boundary, setBoundary] = useState<BoundarySelection>({});
   const creatingEvent = useRef(false);
   useEffect(() => {
-    setBoundary({});
     setEventsOpen(false);
-    setScopeOpen(false);
   }, [chapterId]);
   const loadEvents = useCallback(async () => bookId
     ? listChapterEventOptions(await getDb(), bookId, chapterId) : [], [bookId, chapterId]);
@@ -510,9 +508,8 @@ export function ChapterEditorScreen() {
 
   const openScopedAi = async (mode: 'writing' | 'planning') => {
     await autosave.flush();
-    setScopeOpen(false);
     navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai', {
-      readScope: { mode, chapterId, ...boundary },
+      readScope: { mode, chapterId },
     });
   };
 
@@ -534,22 +531,21 @@ export function ChapterEditorScreen() {
     handleStatus(next).catch(error => console.log('[Moxia] update status failed', error));
   }, [status, handleStatus]);
 
-  const menuItems: ActionSheetItem[] = [
-    ...(['planning', 'writing'] as const).map(mode => ({
-      label: mode === 'planning' ? 'AI 规划本章' : 'AI 写作本章',
-      onPress: () => {
-        openScopedAi(mode)
-          .catch(() => toast.error('保存章节失败，请稍后重试。'));
-      },
-    })),
-    { label: '存为版本', onPress: () => setSavingVersion(true) },
+  const menuItems: PopoverItem[] = [
+    { key: 'save-version', label: '存为版本', onPress: () => setSavingVersion(true) },
     {
+      key: 'versions',
       label: '版本历史',
       onPress: () => {
         openHistory().catch(error => console.log('[Moxia] open history failed', error));
       },
     },
   ];
+  const aiItems: PopoverItem[] = (['planning', 'writing'] as const).map(mode => ({
+    key: mode,
+    label: mode === 'planning' ? '规划' : '写作',
+    onPress: () => openScopedAi(mode).catch(() => toast.error('保存章节失败，请稍后重试。')),
+  }));
 
   // Menu capabilities drive the AI bar; each dispatches by its key.
   // Mention counts only power the header badge; defer so typing stays snappy.
@@ -563,9 +559,13 @@ export function ChapterEditorScreen() {
     item.key === 'summary'
       ? {
           key: item.key,
-          label: item.name,
+          label: '摘要',
           active: summaryOpen,
-          onPress: () => setSummaryOpen(current => !current),
+          onPress: () => {
+            if (summaryGenerating) setSummaryOpen(true);
+            else if (summary) setSummaryOpen(current => !current);
+            else handleGenerateSummary().catch(() => toast.error('生成摘要失败。'));
+          },
         }
       : {
           key: item.key,
@@ -626,7 +626,8 @@ export function ChapterEditorScreen() {
           <Text style={styles.statusButtonText}>{CHAPTER_STATUS_LABEL[status]}</Text>
         </Pressable>
         <Pressable
-          onPress={() => setMenuOpen(true)}
+          ref={menuRef}
+          onPress={() => menuRef.current?.measureInWindow((x, y, w, h) => setMenuAnchor({ x, y, w, h }))}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="更多操作"
@@ -638,8 +639,13 @@ export function ChapterEditorScreen() {
       {aiActions.length > 0 || view === 'body' ? (
         <EditorAiBar
           actions={aiActions}
-          trailing={
-            view === 'body' ? (
+          leading={<Pressable ref={aiRef}
+            onPress={() => aiRef.current?.measureInWindow((x, y, w, h) => setAiAnchor({ x, y, w, h }))}
+            accessibilityRole="button" accessibilityLabel="AI 操作" style={styles.aiButton}>
+            <Text style={styles.aiButtonText}>AI ▾</Text>
+          </Pressable>}
+          trailing={<View style={styles.associationActions}>
+            {view === 'body' ? (
               <Pressable
                 onPress={() => setDrawerOpen(true)}
                 hitSlop={8}
@@ -650,20 +656,14 @@ export function ChapterEditorScreen() {
                   {activeCount > 0 ? `引用 ${activeCount}` : '引用'}
                 </Text>
               </Pressable>
-            ) : undefined
-          }
+            ) : null}
+            <Pressable accessibilityRole="button" accessibilityLabel="本章关联事件"
+              onPress={() => setEventsOpen(true)} style={styles.refButton}>
+              <Text style={styles.refText}>关联事件 {chapterEvents.error ? '· 失败' : eventCount}</Text>
+            </Pressable>
+          </View>}
         />
       ) : null}
-
-      <View style={styles.chapterTools}>
-        <Pressable accessibilityRole="button" onPress={() => setSummaryOpen(v => !v)} style={styles.refButton}>
-          <Text style={styles.refText}>摘要 {summaryOpen ? '▴' : '▾'}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="本章关联事件"
-          onPress={() => setEventsOpen(true)} style={styles.refButton}>
-          <Text style={styles.refText}>关联事件 {chapterEvents.error ? '· 失败' : eventCount} ▾</Text>
-        </Pressable>
-      </View>
 
       {summaryOpen ? (
         <View style={styles.summaryPanel}>
@@ -682,7 +682,7 @@ export function ChapterEditorScreen() {
           ) : summaryGenerating ? (
             <TextSkeleton lines={4} />
           ) : (
-            <Text style={styles.summaryPlaceholder}>还没有摘要，点下方按钮生成。</Text>
+            <Text style={styles.summaryPlaceholder}>还没有摘要。</Text>
           )}
           <View style={styles.summaryActions}>
             {summary ? (
@@ -690,15 +690,15 @@ export function ChapterEditorScreen() {
                 <Text style={[styles.summaryAction, styles.summaryDanger]}>清空</Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={handleGenerateSummary} disabled={summaryGenerating} hitSlop={6}>
+            {summary ? <Pressable onPress={handleGenerateSummary} disabled={summaryGenerating} hitSlop={6}>
               <Text
                 style={[
                   styles.summaryAction,
                   summaryGenerating && styles.summaryActionDisabled,
                 ]}>
-                {summaryGenerating ? '生成中…' : summary ? '重新生成' : '生成摘要'}
+                {summaryGenerating ? '生成中…' : '重新生成'}
               </Text>
-            </Pressable>
+            </Pressable> : null}
           </View>
         </View>
       ) : null}
@@ -718,17 +718,10 @@ export function ChapterEditorScreen() {
         submitBehavior="newline"
         scrollEnabled
       />
-      <Pressable accessibilityRole="button" onPress={() => setScopeOpen(true)} style={styles.scopeButton}>
-        <Text style={styles.refText}>写作 · {boundary.completedEventIds?.length ? '章内边界' : '章开始前'} ▾</Text>
-      </Pressable>
       {eventsOpen && bookId ? <ChapterEventDrawer bookId={bookId} chapterId={chapterId}
         onClose={() => { setEventsOpen(false); chapterEvents.reload(); }}
         onOpen={itemId => { setEventsOpen(false); navigation.navigate('ItemPreview', { itemId }); }}
         onNew={() => { createChapterEvent(); }} /> : null}
-      {scopeOpen && bookId ? <ChapterScopeSheet bookId={bookId} chapterId={chapterId} selection={boundary}
-        onChange={setBoundary} onClose={() => setScopeOpen(false)}
-        onAi={() => { openScopedAi('writing').catch(() => toast.error('保存章节失败。')); }} /> : null}
-
       <PolishPopover
         visible={polish !== null}
         bookId={bookId ?? ''}
@@ -739,10 +732,19 @@ export function ChapterEditorScreen() {
         onAdopt={handlePolishAdopt}
       />
 
-      <ActionSheet
-        visible={menuOpen}
+      <Popover
+        visible={menuAnchor !== null}
         items={menuItems}
-        onClose={() => setMenuOpen(false)}
+        onClose={() => setMenuAnchor(null)}
+        top={menuAnchor ? menuAnchor.y + menuAnchor.h + 6 : 0}
+        right={menuAnchor ? Math.max(spacing.lg, width - menuAnchor.x - menuAnchor.w) : spacing.lg}
+      />
+      <Popover
+        visible={aiAnchor !== null}
+        items={aiItems}
+        onClose={() => setAiAnchor(null)}
+        top={aiAnchor ? aiAnchor.y + aiAnchor.h + 6 : 0}
+        right={aiAnchor ? Math.max(spacing.lg, width - aiAnchor.x - aiAnchor.w) : spacing.lg}
       />
 
       <PromptDialog
@@ -782,8 +784,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
-  chapterTools: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs },
-  scopeButton: { alignSelf: 'flex-start', marginHorizontal: spacing.lg, marginBottom: spacing.sm, padding: spacing.sm },
+  associationActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  aiButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.16)' },
+  aiButtonText: { color: colors.accent, fontSize: fontSize.xs, fontWeight: '800' },
   titleInput: {
     flex: 1,
     minWidth: 70,

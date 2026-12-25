@@ -3,10 +3,13 @@ import { parseConnectionPlan, type ConnectionPlan } from '../domain/narrative/co
 
 import { toParsedCards, type ParsedCard } from './cards';
 import { normalizeQuestion, type ReplyQuestion } from './question';
+import type { TurnSource } from '../ai/context/turn/turnContext';
 
 export type MessageMeta = {
   /** Reply kind recorded when the message finished streaming. */
-  type: 'text' | 'cards' | 'question' | 'connections';
+  type: 'text' | 'cards' | 'question' | 'connections' | 'rename';
+  rename: { cardId: string; newTitle: string; keepOldAlias: boolean } | null;
+  sources: TurnSource[];
   plan: ConnectionPlan | null;
   capabilityKey: string | null;
   error: string | null;
@@ -24,6 +27,8 @@ export type MessageMeta = {
 
 const EMPTY: MessageMeta = {
   type: 'text',
+  rename: null,
+  sources: [],
   plan: null,
   capabilityKey: null,
   error: null,
@@ -68,7 +73,11 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
   }
   const source = parsed as Record<string, unknown>;
   const type =
-    source.type === 'cards' || source.type === 'question' || source.type === 'connections' ? source.type : 'text';
+    source.type === 'cards' || source.type === 'question' || source.type === 'connections' || source.type === 'rename' ? source.type : 'text';
+  const renameValue = source.rename && typeof source.rename === 'object' ? source.rename as Record<string, unknown> : null;
+  const rename = renameValue && typeof renameValue.cardId === 'string' && typeof renameValue.newTitle === 'string'
+    ? { cardId: renameValue.cardId, newTitle: renameValue.newTitle,
+      keepOldAlias: renameValue.keepOldAlias !== false } : null;
   const items = toParsedCards(source.items);
   const question =
     source.question && typeof source.question === 'object'
@@ -76,6 +85,10 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
       : null;
   return {
     type,
+    rename,
+    sources: Array.isArray(source.sources) ? source.sources.filter((item): item is TurnSource =>
+      !!item && typeof item.label === 'string' && typeof item.source?.id === 'string' &&
+      typeof item.source?.layer === 'string') : [],
     plan: parseConnectionPlan(source.plan),
     capabilityKey: asField(source.capabilityKey),
     error: asField(source.error),

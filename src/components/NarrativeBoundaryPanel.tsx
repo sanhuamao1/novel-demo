@@ -88,7 +88,7 @@ export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChang
         <NarrativeHint>初态 · {state.initialState}</NarrativeHint>
         <NarrativeHint>当前 · {state.effectiveState}</NarrativeHint>
         {state.changes.map(c => <NarrativeHint key={c.eventId}>
-          来源 · {projection.data?.beats.find(b => b.event_id === c.eventId)?.event_title ?? '事件已删除'}{c.impact ? ' · ' + c.impact : ''}
+          来源 · {projection.data?.beats.find(b => b.event_id === c.eventId)?.event_title ?? '事件已删除'}
         </NarrativeHint>)}
       </> : <NarrativeHint>{state.reason}</NarrativeHint> : null}
       {!projection.loading && !projection.error ? <>

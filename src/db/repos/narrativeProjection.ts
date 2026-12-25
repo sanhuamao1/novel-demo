@@ -17,13 +17,13 @@ export async function readNarrativeState(db: Executor, boundary: NarrativeBounda
   const chapters = await queryAll<{ id: string }>(db,
     'SELECT id FROM chapters WHERE book_id = ? ORDER BY sort, created_at, id', [boundary.bookId]);
   type Row = {
-    event_id: string; sort: number; state_before: string; state_after: string; impact: string;
+    event_id: string; sort: number; state_before: string; state_after: string;
     story_status: EventDetails['story_status'] | null;
     started_chapter_id: string | null; completed_chapter_id: string | null;
     valid_event: number; start_linked: number; completion_linked: number;
   };
   const rows = await queryAll<Row>(db, `
-    SELECT b.event_id, b.sort, b.state_before, b.state_after, b.impact,
+    SELECT b.event_id, b.sort, b.state_before, b.state_after,
       d.story_status, d.started_chapter_id, d.completed_chapter_id,
       EXISTS (SELECT 1 FROM lore_items e JOIN lore_categories c
         ON c.id = e.category_id AND c.book_id = e.book_id
@@ -38,7 +38,7 @@ export async function readNarrativeState(db: Executor, boundary: NarrativeBounda
   if (rows.some(row => !row.valid_event)) return { status: 'unknown', reason: '节点事件引用无效，请核对。' };
   const beats: ProjectionBeat[] = rows.map(row => ({
     eventId: row.event_id, sort: row.sort, stateBefore: row.state_before,
-    stateAfter: row.state_after, impact: row.impact,
+    stateAfter: row.state_after,
     details: row.story_status ? {
       event_id: row.event_id, story_status: row.story_status,
       started_chapter_id: row.started_chapter_id, completed_chapter_id: row.completed_chapter_id,

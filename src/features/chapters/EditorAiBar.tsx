@@ -6,6 +6,7 @@ export type AiAction = { key: string; label: string; onPress: () => void; active
 
 type Props = {
   actions: AiAction[];
+  leading?: ReactNode;
   /** Pinned to the right edge of the row (e.g. the mention drawer entry). */
   trailing?: ReactNode;
 };
@@ -16,9 +17,10 @@ type Props = {
  * 「摘要」 panel toggle) and is meant to grow as more AI features are added.
  * Horizontally scrollable so a growing set of actions never overflows.
  */
-export function EditorAiBar({ actions, trailing }: Props) {
+export function EditorAiBar({ actions, leading, trailing }: Props) {
   return (
     <View style={styles.bar}>
+      {leading ? <View style={styles.leading}>{leading}</View> : null}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -54,6 +56,9 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+  },
+  leading: {
+    paddingLeft: spacing.lg,
   },
   content: {
     flexDirection: 'row',

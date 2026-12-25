@@ -7,7 +7,6 @@ export type ConnectionSuggestion = {
   changeDescription: string;
   stateBefore: string;
   stateAfter: string;
-  impact: string;
 };
 export type ConnectionPlan = { suggestions: ConnectionSuggestion[] };
 
@@ -43,7 +42,7 @@ export function parseConnectionPlan(value: unknown): ConnectionPlan | null {
     pairs.add(pair);
     suggestions.push({ key, line, event, changeType: field(r.changeType),
       changeDescription: field(r.changeDescription), stateBefore: field(r.stateBefore),
-      stateAfter: field(r.stateAfter), impact: field(r.impact) });
+      stateAfter: field(r.stateAfter) });
   }
   return { suggestions };
 }

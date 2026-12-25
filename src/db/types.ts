@@ -129,7 +129,6 @@ export type NarrativeBeatRow = {
   change_description: string;
   state_before: string;
   state_after: string;
-  impact: string;
   created_at: number;
   updated_at: number;
 };

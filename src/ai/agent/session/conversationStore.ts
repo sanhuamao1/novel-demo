@@ -594,6 +594,7 @@ async function sendLocked(
   /** Accumulated reasoning text across agent steps (persisted in meta + traces). */
   let reasoningBuf = '';
   let traceStep = 0;
+  const toolSources: { label: string; source: { kind: string; id: string; layer: string; boundary?: string } }[] = [];
   /** Serializes trace writes so finalize can wait for them. */
   let traceChain: Promise<void> = Promise.resolve();
   /** Serializes streaming content writes so they can't overlap or land late. */
@@ -667,6 +668,7 @@ async function sendLocked(
         ...(status === 'done' && compacted.summary ? { historySummary: compacted.summary } : {}),
         ...(status === 'done' && taskState ? { taskState } : {}),
         type,
+        sources: toolSources,
         ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
       };
@@ -677,6 +679,9 @@ async function sendLocked(
         meta.items = result.items;
       } else if (result?.kind === 'question') {
         meta.question = result.question;
+      } else if (result?.kind === 'rename') {
+        meta.rename = { cardId: result.cardId, newTitle: result.newTitle,
+          keepOldAlias: result.keepOldAlias };
       }
       if (result && result.kind !== 'text' && result.preamble) {
         meta.preamble = result.preamble;
@@ -727,6 +732,12 @@ async function sendLocked(
         )
         .catch(error => console.log('[Moxia] persist reasoning trace failed', error));
       return;
+    }
+    for (const source of trace.sources ?? []) {
+      if (!toolSources.some(item => item.source.kind === source.source.kind &&
+        item.source.id === source.source.id && item.source.layer === source.source.layer)) {
+        toolSources.push(source);
+      }
     }
     traceChain = traceChain
       .then(() =>

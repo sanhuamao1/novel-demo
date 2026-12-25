@@ -6,11 +6,9 @@ import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 const guidance: Record<StageKey, string> = {
   idea: '从灵感开始，先确定作品前提。',
   work: '确定作品定位，按需采纳少量叙事线种子。',
-  character: '完善人物的稳定设定，成长与关系变化交给叙事线。',
+  character: '完善人物设定，按需建立成长线或关系线。',
   world: '按故事需要补充世界观、地点和组织。',
   overall: '规划全书结构和关键转折。可随时返回叙事线修订。',
-  narrative: '为对象或关系设计变化方向，可与总纲往返调整。',
-  event: '指定篇或阶段，优先复用事件，再逐项确认叙事节点。',
   volume: '按需规划本篇目标、转折与衔接。',
   chapter: '进入章节列表创建章节，在编辑器中规划和写作。',
 };

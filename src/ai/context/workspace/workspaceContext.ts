@@ -75,6 +75,7 @@ async function readDirectory(
  */
 const STAGE_TEMPLATE_KEYS: Record<string, string[]> = {
   work: ['work', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_goal'],
+  character: ['character', 'narrative_growth', 'narrative_relation'],
   narrative: [
     'narrative_goal', 'narrative_relation', 'narrative_growth',
     'narrative_suspense', 'narrative_world', 'narrative_theme',

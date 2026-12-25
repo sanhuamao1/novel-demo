@@ -18,6 +18,7 @@ import { parseTaskState, type TaskState } from '../task/taskState';
 import { resolvedQuestionTopic } from '../task/collaboration';
 import { queryOne } from '../../../db/sql';
 import { repairCharacterRename } from '../../../lib/cardRename';
+import type { TurnSource } from '../../context/turn/turnContext';
 
 /**
  * Agent turn engine.
@@ -31,7 +32,7 @@ import { repairCharacterRename } from '../../../lib/cardRename';
 
 export type AgentTrace =
   | { kind: 'reasoning'; text: string }
-  | { kind: 'tool'; name: string; args: string; result: string };
+  | { kind: 'tool'; name: string; args: string; result: string; sources?: TurnSource[] };
 
 export type AgentRunArgs = {
   onTaskState?: (state: TaskState) => void;
@@ -75,7 +76,7 @@ const MAX_TRANSIENT_TOOL_RETRIES = 1;
  * final result now instead of trying to search again.
  */
 const FORCE_FINAL_INSTRUCTION =
-  '本轮没有检索工具，请直接产出最终结果：要出卡就调用 emit_cards，要提问就调用 ask_question，否则直接文本回答。';
+  '本轮没有检索工具，请直接产出最终结果：要出卡就调用 emit_cards，明确改名且已确认卡片 ID 时调用 propose_rename，要提问就调用 ask_question，否则直接文本回答。';
 
 /**
  * Parse tool calls a model emitted as plain text instead of native `tool_calls`.
@@ -378,6 +379,16 @@ export function runAgent(args: AgentRunArgs): () => void {
             }
             if (cancelled) return;
           }
+          if (agentResult?.kind === 'rename') {
+            const card = await queryOne<{ id: string }>(args.toolContext.db,
+              'SELECT id FROM lore_items WHERE id = ? AND book_id = ?',
+              [agentResult.cardId, args.toolContext.bookId ?? '']);
+            if (!card) {
+              if (forcedFinal) throw new Error('改名目标不属于当前作品。');
+              working.push({ role: 'user', content: '改名目标卡片无效。请重新检索当前作品中的卡片 ID。' });
+              continue;
+            }
+          }
           const preamble = stripToolCallMarkup(result.content ?? '').trim();
           let finalResult: AgentResult;
           if (!agentResult) {
@@ -388,6 +399,8 @@ export function runAgent(args: AgentRunArgs): () => void {
             finalResult = { ...agentResult, preamble };
           } else if (agentResult.kind === 'cards') {
             finalResult = { kind: 'cards', items: agentResult.items, preamble };
+          } else if (agentResult.kind === 'rename') {
+            finalResult = { ...agentResult, preamble };
           } else {
             finalResult = { kind: 'question', question: agentResult.question, preamble };
           }
@@ -463,7 +476,9 @@ export function runAgent(args: AgentRunArgs): () => void {
             });
           } else if (isTerminalTool(call.function.name)) {
             toolResult = JSON.stringify({
-              error: '终结工具必须单独调用且参数有效。请检查卡片内容或问题选项后重新提交。',
+              error: call.function.name === 'emit_cards'
+                ? '卡片 title 必须是具体名称，不能留空或写「未命名」。叙事线的线名只写在 title，正文不要填写线名或线类型字段。请重新提交完整卡片列表。'
+                : '终结工具必须单独调用且参数有效。请检查卡片内容或问题选项后重新提交。',
               errorCode: 'terminal_deferred',
               retryable: false,
             });
@@ -534,6 +549,20 @@ export function runAgent(args: AgentRunArgs): () => void {
             name: call.function.name,
             args: call.function.arguments,
             result: toolResult,
+            sources: (() => {
+              if (!['read_card', 'read_chapter', 'read_template'].includes(call.function.name)) return [];
+              try {
+                const value = JSON.parse(toolResult);
+                if (!value || value.error) return [];
+                if (call.function.name === 'read_template') return [{
+                  label: `模板 · ${value.name}`,
+                  source: { kind: 'template', id: value.name, layer: 'template' },
+                }] as TurnSource[];
+                if (typeof value.id !== 'string' || !value.source) return [];
+                return [{ label: `${call.function.name === 'read_card' ? value.category : '章节'} · ${value.title}`,
+                  source: value.source }] as TurnSource[];
+              } catch { return []; }
+            })(),
           });
           working.push({
             role: 'tool',

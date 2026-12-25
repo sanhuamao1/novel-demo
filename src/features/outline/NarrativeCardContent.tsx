@@ -14,7 +14,7 @@ import { NarrativeAction, NarrativeForm, NarrativeHint, NarrativeLoadState, Narr
 
 const beatFields = [
   ['changeType', '变化类型'], ['changeDescription', '变化说明'], ['stateBefore', '变化前状态'],
-  ['stateAfter', '变化后状态'], ['impact', '影响'],
+  ['stateAfter', '变化后状态'],
 ] as const;
 type FormTarget = { kind: 'initial' } | { kind: 'role'; itemId: string; role: string } |
   { kind: 'beat'; eventId: string; beat?: NarrativeBeatView };
@@ -54,7 +54,7 @@ export function NarrativeLineContent({ id, bookId, categoryName, planning, onOpe
   const beatValues = (beat?: NarrativeBeatView) => ({
     changeType: beat?.change_type ?? '', changeDescription: beat?.change_description ?? '',
     stateBefore: beat?.state_before ?? data?.beats.at(-1)?.state_after ?? data?.details.initial_state ?? '',
-    stateAfter: beat?.state_after ?? '', impact: beat?.impact ?? '',
+    stateAfter: beat?.state_after ?? '',
   });
   const values = form?.kind === 'beat' ? beatValues(form.beat) : null;
   const fields = form?.kind === 'initial' ? [{ key: 'initial', label: '初态', value: data?.details.initial_state ?? '' }]

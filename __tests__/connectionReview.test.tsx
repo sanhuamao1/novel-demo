@@ -24,7 +24,7 @@ jest.mock('../src/db/repos/connectionReviews', () => ({
 jest.mock('../src/components/MarkdownView', () => ({ MarkdownBlock: () => null }));
 
 const suggestion = { key: 's', line: { kind: 'card', id: 'l' }, event: { kind: 'draft', key: 'd' },
-  changeType: '', changeDescription: '', stateBefore: '陌生', stateAfter: '合作', impact: '' };
+  changeType: '', changeDescription: '', stateBefore: '陌生', stateAfter: '合作' };
 const data = { meta: { plan: { suggestions: [suggestion] }, items: [{ draftKey: 'd', title: '相遇', contentMd: '经过' }] },
   state: { revision: 0, order: ['s'], rejected: [], edits: {} }, saved: [], titles: { l: '关系线' } };
 

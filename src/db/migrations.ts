@@ -672,6 +672,25 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
       PRIMARY KEY (message_id, card_index)
     )`);
   },
+  // A beat's before/after states and change description cover the event's effect.
+  async (db: DB) => {
+    await db.execute('ALTER TABLE narrative_beats DROP COLUMN impact');
+  },
+  async (db: DB) => {
+    await db.execute(`CREATE TABLE ai_rename_operations (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL UNIQUE REFERENCES ai_messages(id) ON DELETE CASCADE,
+      book_id TEXT NOT NULL,
+      card_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
+      old_title TEXT NOT NULL,
+      new_title TEXT NOT NULL,
+      keep_old_alias INTEGER NOT NULL,
+      targets_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL,
+      applied_at INTEGER
+    )`);
+  },
 ];
 
 export type LegacyRelationLine = {

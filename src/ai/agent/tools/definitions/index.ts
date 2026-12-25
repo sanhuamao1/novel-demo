@@ -111,11 +111,11 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
 ];
 
 /** Terminal tool names (carry the final result, handled by agentRuntime). */
-export const TERMINAL_TOOL_NAMES = ['emit_cards', 'emit_connections', 'ask_question'] as const;
+export const TERMINAL_TOOL_NAMES = ['emit_cards', 'emit_connections', 'ask_question', 'propose_rename'] as const;
 export type TerminalToolName = (typeof TERMINAL_TOOL_NAMES)[number];
 
 export function isTerminalTool(name: string): name is TerminalToolName {
-  return name === 'emit_cards' || name === 'emit_connections' || name === 'ask_question';
+  return name === 'emit_cards' || name === 'emit_connections' || name === 'ask_question' || name === 'propose_rename';
 }
 
 /** Terminal tools. Their arguments ARE the structured result. */
@@ -127,6 +127,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '【卡片格式】\n' +
       '- 一张卡片只对应一个实体。\n' +
       '- categoryName 用分类名称本身，title 承担卡片名称，正文不另写名称或类型字段。\n' +
+      '- 每张卡的 title 必须是具体名称，不能留空或写「未命名」。叙事线的线名就是卡片 title，正文不要写线名或线类型。\n' +
       '- 正文遵循模板小节顺序，省略没有内容的小节和字段。\n' +
       '- 章节、追踪对象和事件关联由关联功能维护，正文不生成重复清单。计划方向标为预期。\n' +
       '- 模板里每个字段的（括号提示）只是填写说明，不是正文：删除括号内容，写成「字段：值」。\n' +
@@ -136,7 +137,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       '【新建与更新】\n' +
       '- 新建卡片：item 不带 id，只给 categoryName / title / contentMd。\n' +
       '- 更新已有卡片：item 必须带 id；contentMd 写更新后的【完整正文】。\n' +
-        '- 修改名称时必须把新名称写入 title，并保留原卡 id；不要只修改正文中的姓名。用户只要求起名建议时先给候选，用户选定后再更新。\n' +
+      '- 仅修改卡片名称时使用 propose_rename，不同时提交仅改标题的卡片草稿。\n' +
       '- id 以检索结果（search_cards / read_card 等）里给出的卡片 id 为准；无法确认 id 时按新建处理（不带 id）。\n' +
       '【内容质量要求】\n' +
       '- 产出内容必须以用户提供的灵感和已经确认的信息为依据。\n' +
@@ -161,7 +162,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
               draftKey: { type: 'string', description: '需要关联新卡时填写本轮唯一临时键；新卡省略 id' },
               id: { type: 'string', description: '更新已有卡时填其真实 id；新建卡省略' },
               categoryName: { type: 'string', description: '分类名称，如「人物」「作品」' },
-                title: { type: 'string', description: '卡片标题。改名时填写新名称，人物姓名以此为准' },
+                title: { type: 'string', description: '具体卡片名称，不能为空或「未命名」；叙事线的线名填在这里，正文不重复' },
               contentMd: { type: 'string', description: '完整 Markdown 正文' },
             },
             required: ['categoryName', 'title', 'contentMd'],
@@ -177,12 +178,19 @@ export const TERMINAL_TOOLS: ChatTool[] = [
         key: { type: 'string' },
         line: { $ref: '#/$defs/ref' }, event: { $ref: '#/$defs/ref' },
         changeType: { type: 'string' }, changeDescription: { type: 'string' },
-        stateBefore: { type: 'string' }, stateAfter: { type: 'string' }, impact: { type: 'string' },
+        stateBefore: { type: 'string' }, stateAfter: { type: 'string' },
       }, required: ['key', 'line', 'event'],
     } } }, required: ['suggestions'],
     $defs: { ref: { type: 'object', properties: {
       kind: { type: 'string', enum: ['card', 'draft'] }, id: { type: 'string' }, key: { type: 'string' },
     }, required: ['kind'] } },
+  }),
+  tool('propose_rename', '作者明确要求给已有卡片改名时提交改名建议。先查找并确认真实卡片 ID。应用会展示正文同步预览，由作者确认后写入。只求名字建议时不要调用。不要与 emit_cards 同时提交同一改名。', {
+    type: 'object', properties: {
+      cardId: { type: 'string', description: '已检索到的真实卡片 ID' },
+      newTitle: { type: 'string', description: '确定的新名称' },
+      keepOldAlias: { type: 'boolean', description: '是否保留旧名称为别名，默认是' },
+    }, required: ['cardId', 'newTitle'],
   }),
   tool(
     'ask_question',
