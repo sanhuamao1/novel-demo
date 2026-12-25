@@ -13,6 +13,7 @@ import {
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { streamSummary } from '../../ai';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
@@ -50,7 +51,7 @@ import {
 import { PARAGRAPH_INDENT, applyParagraphIndent, isBlankBody, normalizeParagraphIndent } from '../../lib/text';
 import { countWords } from '../../lib/wordcount';
 import { useAutosave } from '../../hooks/useAutosave';
-import type { ChaptersStackParamList } from '../../nav/types';
+import type { ChaptersStackParamList, TabParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { colors, fontSize, spacing } from '../../theme/tokens';
 
@@ -411,6 +412,8 @@ export function ChapterEditorScreen() {
     setSummaryOpen(true);
     setSummaryGenerating(true);
     summaryAbortRef.current = streamSummary({
+      bookId,
+      chapterId,
       chapterTitle: titleRef.current.trim() || '未命名章节',
       content,
       onDelta: delta => {
@@ -448,7 +451,7 @@ export function ChapterEditorScreen() {
         toast.error(error.message);
       },
     });
-  }, [summaryGenerating, autosave, chapterId, toast]);
+  }, [summaryGenerating, autosave, chapterId, bookId, toast]);
 
   const handleClearSummary = useCallback(async () => {
     try {
@@ -480,6 +483,14 @@ export function ChapterEditorScreen() {
   }, [status, handleStatus]);
 
   const menuItems: ActionSheetItem[] = [
+    ...(['planning', 'writing'] as const).map(mode => ({
+      label: mode === 'planning' ? 'AI 规划本章' : 'AI 写作本章',
+      onPress: () => {
+        autosave.flush().then(() => navigation.getParent<BottomTabNavigationProp<TabParamList>>()
+          ?.navigate('Ai', { readScope: { mode, chapterId } }))
+          .catch(() => toast.error('保存章节失败，请稍后重试。'));
+      },
+    })),
     { label: '存为版本', onPress: () => setSavingVersion(true) },
     {
       label: '版本历史',

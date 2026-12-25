@@ -3,6 +3,7 @@ import { getDb } from '../../../db/db';
 import { streamChat } from '../../core/transport/sse';
 import { applyCapabilityOverride, getCapability } from '../../prompts/capabilities';
 import { buildSystem } from '../../context/related/renderer';
+import { createReadScope } from '../../context/scope/readScope';
 import { resolveProvider } from '../../core/providers/resolveProvider';
 import { buildPolishMessages } from './messages';
 
@@ -54,6 +55,7 @@ export function runPolish(args: PolishArgs): () => void {
 
       const system = await buildSystem(db, {
         bookId: args.bookId,
+        scope: createReadScope({ mode: 'writing', bookId: args.bookId, chapterId: args.chapterId }),
         prompt: capability.prompt,
         refs: [],
       });

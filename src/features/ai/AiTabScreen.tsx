@@ -20,6 +20,8 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageBubble } from '../../components/MessageBubble';
+import { ActionSheet } from '../../components/ActionSheet';
+import type { SessionReadScope } from '../../ai/agent/session/sessionConfig';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { HistoryIcon } from '../../components/HistoryIcon';
 import { IdeaSeedsPanel } from '../../components/IdeaSeedsPanel';
@@ -32,6 +34,7 @@ import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { listConfigs } from '../../db/repos/aiConfigs';
 import { listMessages } from '../../db/repos/aiMessages';
+import { getChapter } from '../../db/repos/chapters';
 import {
   deleteOtherSessionsByStage,
   deleteSessionsByStage,
@@ -224,6 +227,9 @@ export function AiTabScreen() {
   const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
   const [switcher, setSwitcher] = useState(false);
+  const [scopePicker, setScopePicker] = useState(false);
+  const [scopeSourcesOpen, setScopeSourcesOpen] = useState(false);
+  const [scopeChapterTitle, setScopeChapterTitle] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
   const [lastUsed, setLastUsed] = useState<{ configId: string; model: string } | null>(null);
@@ -319,6 +325,7 @@ export function AiTabScreen() {
       viewIndex: number,
       options: {
         forceNew?: boolean;
+        readScope?: SessionReadScope;
         refreshOnly?: boolean;
         /** Send this text into the target session right after switching. */
         autoSend?: string;
@@ -341,7 +348,7 @@ export function AiTabScreen() {
         const db = await getDb();
         let target: AiSessionRow;
         if (!stage) {
-          target = await openSession(bookId, { forceNew: options.forceNew });
+          target = await openSession(bookId, { forceNew: options.forceNew, readScope: options.readScope });
         } else {
           target = await openStageSession(db, bookId, stage.key, {
             forceNew: options.forceNew,
@@ -424,13 +431,14 @@ export function AiTabScreen() {
 
     const itemId = paramsRef.current?.itemId ?? null;
     const prefill = paramsRef.current?.prefill ?? null;
+    const readScope = paramsRef.current?.readScope;
 
     let view: number;
     let refreshOnly = false;
     // Arriving from a card/category (prefill or itemId) always lands on 对话 and
     // starts a fresh conversation, regardless of the previously active view.
     const forceNew = !!(prefill || itemId);
-    if (prefill || itemId) {
+    if (prefill || itemId || readScope) {
       viewInitializedRef.current = true;
       view = 0;
     } else if (viewInitializedRef.current) {
@@ -451,7 +459,7 @@ export function AiTabScreen() {
       view = resolveLandingView(progress, savedKey);
     }
 
-    const current = await selectView(view, { refreshOnly, forceNew });
+    const current = await selectView(view, { refreshOnly, forceNew, readScope });
 
     // Apply one-shot route params (pre-filled prompt / @-tagged card).
     if (current && (prefill || itemId)) {
@@ -477,8 +485,8 @@ export function AiTabScreen() {
         setInput(prefill);
       }
     }
-    if (prefill || itemId) {
-      navigation.setParams({ prefill: undefined, itemId: undefined });
+    if (prefill || itemId || readScope) {
+      navigation.setParams({ prefill: undefined, itemId: undefined, readScope: undefined });
     }
 
     setLoading(false);
@@ -929,7 +937,7 @@ export function AiTabScreen() {
       return;
     }
     try {
-      const target = await openSession(bookId);
+      const target = await openSession(bookId, { forceNew: true });
       const db = await getDb();
       const rows = await listMessages(db, target.id);
       setActiveView(0);
@@ -1182,6 +1190,24 @@ export function AiTabScreen() {
   const handleCloseSwitcher = useCallback(() => setSwitcher(false), []);
   const handleClosePicker = useCallback(() => setPickerOpen(false), []);
   const canSend = input.trim().length > 0;
+  const readScope = session ? parseSessionConfig(session.config_json).readScope : undefined;
+  const scopeChapterId = readScope?.chapterId;
+  useEffect(() => {
+    let active = true;
+    setScopeChapterTitle('');
+    if (scopeChapterId && bookId) {
+      getDb().then(db => getChapter(db, scopeChapterId)).then(chapter => {
+        if (active && chapter?.book_id === bookId) setScopeChapterTitle(chapter.title);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [scopeChapterId, bookId]);
+  const scopeLabel = readScope?.mode === 'global' ? '全局编辑 · 完整计划'
+    : readScope?.mode === 'writing' ? `写作 · ${scopeChapterTitle || (scopeChapterId ? '当前章节' : '仅显式资料')}`
+    : `规划 · ${scopeChapterTitle || currentStage?.title || '按需选择'}`;
+  const lastUserMessage = [...messages].reverse().find(message => message.role === 'user');
+  const requestSources = parseTurnContext(lastUserMessage?.context_json).sources ?? [];
+  const layerLabels = { fact: '事实', reference: '未核实设定', plan: '计划', draft: '草稿', template: '模板' };
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
@@ -1204,6 +1230,40 @@ export function AiTabScreen() {
           <Text style={styles.addButtonText}>＋</Text>
         </Pressable>
       </View>
+      {!loading ? (
+        <Pressable
+          disabled={streaming}
+          onPress={() => setScopePicker(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`资料范围 ${scopeLabel}`}
+          style={styles.scopeButton}>
+          <Text style={styles.scopeText}>资料范围 · {scopeLabel} ▾</Text>
+        </Pressable>
+      ) : null}
+      <ActionSheet
+        visible={scopePicker}
+        onClose={() => setScopePicker(false)}
+        items={[
+          { label: '查看最近请求的资料来源', onPress: () => setScopeSourcesOpen(true) },
+          { label: '规划 · 新会话', onPress: () => {
+            selectView(0, { readScope: { mode: 'planning', chapterId: readScope?.chapterId } }).catch(() => {});
+          } },
+          { label: scopeChapterId ? '写作 · 当前章节' : '写作 · 仅显式选择的资料', onPress: () => {
+            selectView(0, { readScope: { mode: 'writing', chapterId: readScope?.chapterId } }).catch(() => {});
+          } },
+          { label: '全局编辑 · 允许读取完整计划', onPress: () => {
+            selectView(0, { readScope: { mode: 'global' } }).catch(() => {});
+          } },
+        ]}
+      />
+      <ActionSheet
+        visible={scopeSourcesOpen}
+        onClose={() => setScopeSourcesOpen(false)}
+        items={requestSources.length ? requestSources.map((item, index) => ({
+          label: `${index + 1}. ${layerLabels[item.source.layer]} · ${item.label}`,
+          disabled: true, onPress: () => {},
+        })) : [{ label: '暂无附加资料来源', disabled: true, onPress: () => {} }]}
+      />
 
       <KeyboardAvoidingView style={styles.content} behavior="padding">
         {loading ? (
@@ -1429,6 +1489,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
   },
+  scopeButton: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  scopeText: { color: colors.textMuted, fontSize: fontSize.sm },
   content: {
     flex: 1,
   },

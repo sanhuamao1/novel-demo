@@ -4,11 +4,14 @@ import { streamChat } from '../../core/transport/sse';
 import { applyCapabilityOverride, getCapability } from '../../prompts/capabilities';
 import { resolveProvider } from '../../core/providers/resolveProvider';
 import { buildSystem } from '../../context/related/renderer';
+import { createReadScope } from '../../context/scope/readScope';
 import { buildSummaryMessages, SUMMARY_SYSTEM_PROMPT } from './messages';
 
 export { SUMMARY_SYSTEM_PROMPT, buildSummaryMessages } from './messages';
 
 export type StreamSummaryArgs = {
+  bookId: string | null;
+  chapterId: string;
   chapterTitle: string;
   content: string;
   onDelta: (delta: string) => void;
@@ -52,7 +55,8 @@ export function streamSummary(args: StreamSummaryArgs): () => void {
 
       const system = capability
         ? await buildSystem(db, {
-            bookId: null,
+            bookId: args.bookId,
+            scope: createReadScope({ mode: 'writing', bookId: args.bookId, chapterId: args.chapterId }),
             prompt: capability.prompt,
             refs: [{ kind: 'chapter', id: 'current' }],
             runtime: {
