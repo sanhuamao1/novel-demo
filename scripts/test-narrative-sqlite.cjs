@@ -20,6 +20,7 @@ const progress = require('../src/db/repos/eventDetails.ts');
 const chapters = require('../src/db/repos/chapters.ts');
 const links = require('../src/db/repos/eventChapters.ts');
 const { readNarrativeState } = require('../src/db/repos/narrativeProjection.ts');
+const catalog = require('../src/db/repos/narrativeCatalog.ts');
 
 function database() {
   const sqlite = new DatabaseSync(':memory:');
@@ -101,10 +102,19 @@ async function projectionChecks() {
   for (const [eventId, chapterId] of [['ae', 'ac1'], ['ae', 'ac2'], ['ae2', 'ac3']]) {
     await links.addEventChapter(db, { eventId, chapterId });
   }
+  const options = await catalog.listChapterEventOptions(db, 'a', 'ac2');
+  assert.deepEqual((await catalog.listChapterNarrativeLines(db, 'a', 'ac2')).map(l => l.id), ['al']);
+  assert.equal((await catalog.listChapterNarrativeLines(db, 'b', 'ac2')).length, 0);
+  assert.equal(options.find(e => e.id === 'ae').chapter_count, 2);
+  assert.equal(options.find(e => e.id === 'ae').status, 'not_started');
+  assert.equal(options.some(e => e.id === 'be'), false);
+  assert.equal((await catalog.listNarrativeCardOptions(db, 'a')).some(c => c.id === 'bp'), false);
+  assert.equal((await catalog.listCompletedLineEvents(db, 'a', 'al', 'ac2')).length, 0);
   assert.equal((await read()).effectiveState, '初');
   await progress.confirmEventStarted(db, 'ae', 'ac1');
   assert.equal((await read()).effectiveState, '初');
   await progress.confirmEventCompleted(db, 'ae', 'ac2', [{ beatId: first.id, stateAfter: '实际' }]);
+  assert.deepEqual((await catalog.listCompletedLineEvents(db, 'a', 'al', 'ac2')).map(e => e.id), ['ae']);
   await progress.confirmEventStarted(db, 'ae2', 'ac3');
   await progress.confirmEventCompleted(db, 'ae2', 'ac3');
   assert.equal((await read()).effectiveState, '实际');

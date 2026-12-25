@@ -11,6 +11,8 @@ export type ReadScope = {
   stageKey?: string;
   targetLineId?: string;
   completedEventIds?: string[];
+  planEventIds?: string[];
+  excludedEventIds?: string[];
   viewpoint?: string;
   selectedCardIds: string[];
   selectedChapterIds: string[];
@@ -31,6 +33,8 @@ export function createReadScope(input: {
   stageKey?: string | null;
   targetLineId?: string;
   completedEventIds?: string[];
+  planEventIds?: string[];
+  excludedEventIds?: string[];
   viewpoint?: string;
 }, refs: ContentRef[] = []): ReadScope {
   const ids = (kind: 'card' | 'chapter') => [...new Set(refs
@@ -43,6 +47,8 @@ export function createReadScope(input: {
     ...(input.stageKey ? { stageKey: input.stageKey } : {}),
     ...(input.targetLineId ? { targetLineId: input.targetLineId } : {}),
     ...(input.completedEventIds ? { completedEventIds: [...input.completedEventIds] } : {}),
+    ...(input.planEventIds ? { planEventIds: [...input.planEventIds] } : {}),
+    ...(input.excludedEventIds ? { excludedEventIds: [...input.excludedEventIds] } : {}),
     ...(input.viewpoint ? { viewpoint: input.viewpoint } : {}),
     selectedCardIds: ids('card'),
     selectedChapterIds: ids('chapter'),

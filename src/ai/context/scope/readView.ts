@@ -56,6 +56,7 @@ export function projectReadView(
     view.warning = '缺少有效章节边界，仅使用作者显式选择的资料。';
   }
   for (const card of cards) {
+    if (scope.mode !== 'global' && card.category_key === 'event' && scope.excludedEventIds?.includes(card.id)) continue;
     const selected = scope.selectedCardIds.includes(card.id) ||
       (scope.mode === 'planning' && card.placement === 'narrative' && card.id === scope.targetLineId);
     const stageKeys = scope.stageKey ? STAGE_CATEGORIES[scope.stageKey] ?? [] : [];
@@ -64,7 +65,7 @@ export function projectReadView(
     const loreAllowed = scope.mode === 'planning' && !scope.stageKey && !scope.chapterId &&
       !!card.category_key && LORE_KEYS.has(card.category_key);
     const chapterPlan = scope.mode !== 'global' && index >= 0 && card.category_key === 'event' &&
-      card.in_chapter === 1 && card.chapter_count === 1;
+      card.in_chapter === 1 && (card.chapter_count === 1 || !!scope.planEventIds?.includes(card.id));
     if (scope.mode !== 'global' && !selected && !stageAllowed && !loreAllowed && !chapterPlan) continue;
     const layer = (loreAllowed || (stageAllowed && !!card.category_key && LORE_KEYS.has(card.category_key)))
       ? 'reference' : 'plan';

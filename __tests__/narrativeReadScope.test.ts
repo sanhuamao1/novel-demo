@@ -122,6 +122,19 @@ test('scope configuration round trips and rejects invalid modes', () => {
   expect(parseSessionConfig('{"readScope":{"mode":"unrestricted"}}').readScope).toBeUndefined();
 });
 
+test('chapter plan choices are preserved and enforced on every projected card', () => {
+  const readScope = { mode: 'writing' as const, chapterId: 'ch9', planEventIds: ['cross'], excludedEventIds: ['event9'] };
+  const scope = createReadScope({ bookId: 'book', ...readScope }, [{ kind: 'card', id: 'event9' }]);
+  const view = projectReadView(scope, cards, chapters);
+  expect(view.cards.map(c => c.id)).toContain('cross');
+  expect(view.cards.map(c => c.id)).not.toContain('event9');
+  expect(view.context.some(c => c.source.id === 'cross' && c.source.kind === 'event_plan')).toBe(true);
+  expect(parseSessionConfig(serializeSessionConfig({ attachments: [], instruction: '', readScope })).readScope).toEqual(readScope);
+  const outside = projectReadView(createReadScope({ bookId: 'book', ...readScope, chapterId: 'ch8', planEventIds: ['cross'] }),
+    cards.map(c => ({ ...c, in_chapter: 0 })), chapters);
+  expect(outside.cards.some(c => c.id === 'cross')).toBe(false);
+});
+
 test('continuity reads only the previous chapter tail unless explicitly selected', () => {
   const input = chapters.map(chapter => chapter.id === 'ch8'
     ? { ...chapter, content: 'PRIVATE_PREFIX' + '尾'.repeat(2400) } : chapter);

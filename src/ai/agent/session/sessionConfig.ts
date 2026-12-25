@@ -8,6 +8,8 @@ export type SessionReadScope = {
   chapterId?: string;
   targetLineId?: string;
   completedEventIds?: string[];
+  planEventIds?: string[];
+  excludedEventIds?: string[];
   viewpoint?: string;
 };
 
@@ -58,6 +60,10 @@ export function parseSessionConfig(raw: string | null | undefined): SessionConfi
       ...(typeof scope.targetLineId === 'string' && scope.targetLineId ? { targetLineId: scope.targetLineId } : {}),
       ...(Array.isArray(scope.completedEventIds) && scope.completedEventIds.every(id => typeof id === 'string')
         ? { completedEventIds: scope.completedEventIds } : {}),
+      ...(Array.isArray(scope.planEventIds) && scope.planEventIds.every(id => typeof id === 'string')
+        ? { planEventIds: scope.planEventIds } : {}),
+      ...(Array.isArray(scope.excludedEventIds) && scope.excludedEventIds.every(id => typeof id === 'string')
+        ? { excludedEventIds: scope.excludedEventIds } : {}),
       ...(typeof scope.viewpoint === 'string' && scope.viewpoint ? { viewpoint: scope.viewpoint } : {}),
     };
   }

@@ -7,6 +7,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type TextInputInstance,
   type TextInputSelectionChangeEvent,
 } from 'react-native';
@@ -18,6 +19,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { streamSummary } from '../../ai';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
 import { BackButton } from '../../components/BackButton';
+import { ChapterEventDrawer } from '../../components/ChapterEventDrawer';
+import { ChapterScopeSheet } from '../../components/ChapterScopeSheet';
+import type { BoundarySelection } from '../../components/NarrativeBoundaryPanel';
+import { useNarrativeLoad } from '../../components/NarrativeUI';
 import { MentionDrawer } from '../../components/MentionDrawer';
 import { MenuIcon } from '../../components/MenuIcon';
 import { OutlineToggleIcon } from '../../components/EditorModeIcon';
@@ -26,6 +31,11 @@ import { TextSkeleton } from '../../components/Skeleton';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { touchBook } from '../../db/repos/books';
+import { listChapterEventOptions } from '../../db/repos/narrativeCatalog';
+import { listCategories } from '../../db/repos/categories';
+import { createItem } from '../../db/repos/items';
+import { addEventChapter } from '../../db/repos/eventChapters';
+import { CATEGORY } from '../../lib/keys';
 import {
   getChapter,
   updateChapterContent,
@@ -64,6 +74,7 @@ export function ChapterEditorScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { bookId } = useCurrentBook();
   const toast = useToast();
   const { chapterId } = route.params;
@@ -80,6 +91,21 @@ export function ChapterEditorScreen() {
   const [summaryAt, setSummaryAt] = useState<number | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryGenerating, setSummaryGenerating] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [boundary, setBoundary] = useState<BoundarySelection>({});
+  const creatingEvent = useRef(false);
+  useEffect(() => {
+    setBoundary({});
+    setEventsOpen(false);
+    setScopeOpen(false);
+  }, [chapterId]);
+  const loadEvents = useCallback(async () => bookId
+    ? listChapterEventOptions(await getDb(), bookId, chapterId) : [], [bookId, chapterId]);
+  const chapterEvents = useNarrativeLoad(loadEvents);
+  const reloadChapterEvents = chapterEvents.reload;
+  useFocusEffect(useCallback(() => { reloadChapterEvents(); }, [reloadChapterEvents]));
+  const eventCount = (chapterEvents.data ?? []).filter(e => e.linked).length;
   const [menuCapabilities] = useState<Capability[]>(() => listMenuCapabilities());
   const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -464,6 +490,32 @@ export function ChapterEditorScreen() {
     }
   }, [chapterId]);
 
+  const createChapterEvent = async () => {
+    if (!bookId || creatingEvent.current) return;
+    creatingEvent.current = true;
+    try {
+      const db = await getDb();
+      const category = (await listCategories(db, bookId)).find(c => c.key === CATEGORY.event);
+      if (!category) throw new Error('事件分类不存在。');
+      const item = await createItem(db, { bookId, categoryId: category.id, content: '' });
+      try { await addEventChapter(db, { eventId: item.id, chapterId }); }
+      catch { toast.error('事件已创建，章节关联失败，请稍后重新关联。'); }
+      setEventsOpen(false);
+      chapterEvents.reload();
+      navigation.navigate('ItemEdit', { itemId: item.id, categoryId: category.id, isNew: true });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '创建事件失败。');
+    } finally { creatingEvent.current = false; }
+  };
+
+  const openScopedAi = async (mode: 'writing' | 'planning') => {
+    await autosave.flush();
+    setScopeOpen(false);
+    navigation.getParent<BottomTabNavigationProp<TabParamList>>()?.navigate('Ai', {
+      readScope: { mode, chapterId, ...boundary },
+    });
+  };
+
   const handleStatus = useCallback(
     async (next: ChapterStatus) => {
       setStatus(next);
@@ -486,8 +538,7 @@ export function ChapterEditorScreen() {
     ...(['planning', 'writing'] as const).map(mode => ({
       label: mode === 'planning' ? 'AI 规划本章' : 'AI 写作本章',
       onPress: () => {
-        autosave.flush().then(() => navigation.getParent<BottomTabNavigationProp<TabParamList>>()
-          ?.navigate('Ai', { readScope: { mode, chapterId } }))
+        openScopedAi(mode)
           .catch(() => toast.error('保存章节失败，请稍后重试。'));
       },
     })),
@@ -540,7 +591,7 @@ export function ChapterEditorScreen() {
           numberOfLines={1}
           autoCorrect={false}
         />
-        {view === 'body' ? (
+        {view === 'body' && width >= 420 ? (
           <Text style={styles.wordCount}>{formatWordCount(wordCount)} 字</Text>
         ) : null}
         <Pressable
@@ -604,6 +655,16 @@ export function ChapterEditorScreen() {
         />
       ) : null}
 
+      <View style={styles.chapterTools}>
+        <Pressable accessibilityRole="button" onPress={() => setSummaryOpen(v => !v)} style={styles.refButton}>
+          <Text style={styles.refText}>摘要 {summaryOpen ? '▴' : '▾'}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="本章关联事件"
+          onPress={() => setEventsOpen(true)} style={styles.refButton}>
+          <Text style={styles.refText}>关联事件 {chapterEvents.error ? '· 失败' : eventCount} ▾</Text>
+        </Pressable>
+      </View>
+
       {summaryOpen ? (
         <View style={styles.summaryPanel}>
           <View style={styles.summaryHeaderRow}>
@@ -657,6 +718,16 @@ export function ChapterEditorScreen() {
         submitBehavior="newline"
         scrollEnabled
       />
+      <Pressable accessibilityRole="button" onPress={() => setScopeOpen(true)} style={styles.scopeButton}>
+        <Text style={styles.refText}>写作 · {boundary.completedEventIds?.length ? '章内边界' : '章开始前'} ▾</Text>
+      </Pressable>
+      {eventsOpen && bookId ? <ChapterEventDrawer bookId={bookId} chapterId={chapterId}
+        onClose={() => { setEventsOpen(false); chapterEvents.reload(); }}
+        onOpen={itemId => { setEventsOpen(false); navigation.navigate('ItemPreview', { itemId }); }}
+        onNew={() => { createChapterEvent(); }} /> : null}
+      {scopeOpen && bookId ? <ChapterScopeSheet bookId={bookId} chapterId={chapterId} selection={boundary}
+        onChange={setBoundary} onClose={() => setScopeOpen(false)}
+        onAi={() => { openScopedAi('writing').catch(() => toast.error('保存章节失败。')); }} /> : null}
 
       <PolishPopover
         visible={polish !== null}
@@ -711,8 +782,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
+  chapterTools: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs },
+  scopeButton: { alignSelf: 'flex-start', marginHorizontal: spacing.lg, marginBottom: spacing.sm, padding: spacing.sm },
   titleInput: {
     flex: 1,
+    minWidth: 70,
     color: colors.text,
     fontSize: fontSize.lg,
     fontWeight: '700',

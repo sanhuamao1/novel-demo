@@ -138,6 +138,7 @@ export type NarrativeBeatView = NarrativeBeatRow & {
   event_title: string;
   event_category_id: string;
   event_category_name: string;
+  story_status?: StoryStatus;
 };
 
 export type NarrativeBeatRevision = {

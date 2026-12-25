@@ -29,7 +29,7 @@ export type TabParamList = {
   Lore: undefined;
   Ai: {
     /** 从章节或范围入口打开独立会话。 */
-    readScope?: { mode: 'planning' | 'writing' | 'global'; chapterId?: string };
+    readScope?: import('../ai/agent/session/sessionConfig').SessionReadScope;
     /** Pre-filled input text (e.g. a category card-generation prompt). */
     prefill?: string;
     /** Card to @-associate on open (card-list edit → AI). */

@@ -16,10 +16,11 @@ export async function listNarrativeBeats(
     db,
     `SELECT b.*,
             i.title AS event_title, i.category_id AS event_category_id,
-            c.name AS event_category_name
+            c.name AS event_category_name, d.story_status
        FROM narrative_beats b
        JOIN lore_items i ON i.id = b.event_id
        JOIN lore_categories c ON c.id = i.category_id
+       LEFT JOIN event_details d ON d.event_id = b.event_id
       WHERE b.line_id = ?
       ORDER BY b.sort ASC, b.created_at ASC`,
     [lineId],

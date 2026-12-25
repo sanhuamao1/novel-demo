@@ -16,7 +16,9 @@ import { BackButton } from '../../components/BackButton';
 import { CardRail, type RailItem } from '../../components/CardRail';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EditIcon } from '../../components/EditorModeIcon';
-import { MarkdownView } from '../../components/MarkdownView';
+import { MarkdownBlock, MarkdownView } from '../../components/MarkdownView';
+import { ScrollView } from 'react-native';
+import { NarrativeLineContent, EventCardContent } from '../outline/NarrativeCardContent';
 import { RefPopover } from '../../components/RefPopover';
 import { RelationEditor } from '../../components/RelationEditor';
 import { RelationList } from '../../components/RelationList';
@@ -90,6 +92,8 @@ export function ItemPreviewScreen() {
   const [mentionRows, setMentionRows] = useState<ContentMentionRow[]>([]);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const requestRef = useRef(0);
   /** False until the very first load resolves — gates the full-screen spinner. */
   const [firstLoadDone, setFirstLoadDone] = useState(false);
 
@@ -111,9 +115,12 @@ export function ItemPreviewScreen() {
     // Only the first load blanks the whole screen; subsequent switches keep the
     // header + rail mounted and swap just the content column.
     setLoading(true);
+    setLoadError(null);
+    const request = ++requestRef.current;
     try {
       const db = await getDb();
       const target = await getItem(db, targetId);
+      if (request !== requestRef.current) return;
       if (!target) {
         metaRef.current = null;
         setItem(null);
@@ -124,6 +131,7 @@ export function ItemPreviewScreen() {
         return;
       }
       const cat = await getCategory(db, target.category_id);
+      if (request !== requestRef.current) return;
       if (!cat) {
         metaRef.current = null;
         setItem(null);
@@ -146,6 +154,7 @@ export function ItemPreviewScreen() {
         needsSiblings ? listByCategory(db, cat.id) : Promise.resolve(null),
         listRelationsByItem(db, target.id),
       ]);
+      if (request !== requestRef.current) return;
       setMentionRows(mentions);
       setRelations(relationRows);
 
@@ -164,9 +173,15 @@ export function ItemPreviewScreen() {
         categoryId: cat.id,
         siblings: nextSiblings,
       };
+    } catch (error) {
+      if (request === requestRef.current) {
+        setLoadError(error instanceof Error ? error.message : '卡片加载失败。');
+      }
     } finally {
-      setLoading(false);
-      setFirstLoadDone(true);
+      if (request === requestRef.current) {
+        setLoading(false);
+        setFirstLoadDone(true);
+      }
     }
   }, []);
 
@@ -307,6 +322,23 @@ export function ItemPreviewScreen() {
   );
 
   const isCardList = category?.view === 'card';
+  const isNarrative = category?.placement === 'narrative';
+  const isEvent = category?.key === CATEGORY.event;
+  const isVolume = category?.key === CATEGORY.outline_volume;
+  const structured = isNarrative || isEvent || isVolume;
+  const openChapter = (chapterId: string) => {
+    navigation.getParent<BottomTabNavigationProp<Omit<TabParamList, 'Chapters'> & {
+      Chapters: { screen: 'ChapterEditor'; params: { chapterId: string } };
+    }>>()?.navigate('Chapters', { screen: 'ChapterEditor', params: { chapterId } });
+  };
+  const openCard = (itemId: string) => navigation.push('ItemPreview', { itemId });
+  const planning = <>
+    <RelationList relations={relations} onOpenItem={handleOpenRelation}
+      onAdd={() => { setEditingRelation(null); setEditorOpen(true); }}
+      onEdit={relation => { setEditingRelation(relation); setEditorOpen(true); }}
+      onDelete={setDeletingRelation} />
+    <MarkdownBlock value={content} mentions={previewMentions} onRefPress={handleRefPress} />
+  </>;
   const deletingOtherTitle = deletingRelation
     ? deletingRelation.position === 'source'
       ? deletingRelation.target_title
@@ -321,6 +353,15 @@ export function ItemPreviewScreen() {
     );
   }
 
+  if (loadError) {
+    return <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
+      <Text style={styles.missing}>{loadError}</Text>
+      <Pressable onPress={() => { loadCard(activeId, true); }} accessibilityRole="button">
+        <Text style={styles.headerAction}>重试</Text>
+      </Pressable>
+      <Pressable onPress={() => navigation.goBack()}><Text style={styles.headerAction}>返回</Text></Pressable>
+    </View>;
+  }
   if (!item) {
     return (
       <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
@@ -336,7 +377,7 @@ export function ItemPreviewScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
-        {isCardList ? (
+        {isCardList && !structured ? (
           <View style={styles.headerSpacer} />
         ) : (
           <Text style={styles.headerTitle} numberOfLines={1}>
@@ -374,7 +415,7 @@ export function ItemPreviewScreen() {
       </View>
 
       <View style={styles.body}>
-        {isCardList ? (
+        {isCardList && !structured ? (
           <CardRail
             items={siblings}
             activeId={activeId}
@@ -389,6 +430,16 @@ export function ItemPreviewScreen() {
             <View style={styles.center}>
               <ActivityIndicator size="large" color={colors.accent} />
             </View>
+          ) : isNarrative ? (
+            <NarrativeLineContent key={item.id} id={item.id} bookId={item.book_id} categoryName={category?.name ?? '叙事线'}
+              planning={planning} onOpen={openCard} />
+          ) : isEvent ? (
+            <EventCardContent key={item.id} id={item.id} body={planning} onOpen={openCard} onChapter={openChapter} />
+          ) : isVolume ? (
+            <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xl }}>
+              {planning}
+              <VolumeEvents key={item.id} volumeId={item.id} onOpenEvent={openCard} onOpenChapter={openChapter} />
+            </ScrollView>
           ) : (
             <>
               <RelationList
@@ -410,9 +461,6 @@ export function ItemPreviewScreen() {
                 onRefPress={handleRefPress}
                 style={styles.preview}
               />
-              {category?.key === CATEGORY.outline_volume ? (
-                <VolumeEvents key={item.id} volumeId={item.id} onOpenEvent={handleOpenRelation} />
-              ) : null}
             </>
           )}
         </View>

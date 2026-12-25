@@ -20,6 +20,7 @@ import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
 import { SearchInput } from '../../components/SearchInput';
 import { getDb } from '../../db/db';
 import { listCategories } from '../../db/repos/categories';
+import { listNarrativeBeatCounts } from '../../db/repos/narrativeCatalog';
 import {
   createItem,
   ensureDocumentItem,
@@ -161,7 +162,10 @@ export function OutlineHomeScreen() {
           out.push(cell);
         }
       }
+      const counts = await listNarrativeBeatCounts(db, bookId);
+      const byLine = new Map(counts.map(row => [row.line_id, row.count]));
       for (const groupCells of cardCells) {
+        for (const cell of groupCells) cell.chip += ' · ' + (byLine.get(cell.item.id) ?? 0) + ' 个事件';
         out.push(...groupCells);
       }
     } else {
@@ -336,11 +340,12 @@ export function OutlineHomeScreen() {
                 style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
                 accessibilityRole="button"
                 accessibilityLabel="大纲">
-                <OutlineIcon
+                {width >= 420 ? <OutlineIcon
                   color={zone === 'outline' ? colors.accent : colors.textMuted}
                   size={20}
                   focused={zone === 'outline'}
-                />
+                /> : null}
+                <Text style={[styles.zoneLabel, zone === 'outline' && styles.zoneActive]}>大纲</Text>
               </Pressable>
               <Pressable
                 onPress={() => switchZone('narrative')}
@@ -348,11 +353,12 @@ export function OutlineHomeScreen() {
                 style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
                 accessibilityRole="button"
                 accessibilityLabel="叙事线">
-                <NarrativeIcon
+                {width >= 420 ? <NarrativeIcon
                   color={zone === 'narrative' ? colors.accent : colors.textMuted}
                   size={20}
                   focused={zone === 'narrative'}
-                />
+                /> : null}
+                <Text style={[styles.zoneLabel, zone === 'narrative' && styles.zoneActive]}>叙事</Text>
               </Pressable>
               <Pressable
                 onPress={() => switchZone('event')}
@@ -360,11 +366,12 @@ export function OutlineHomeScreen() {
                 style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
                 accessibilityRole="button"
                 accessibilityLabel="事件">
-                <EventIcon
+                {width >= 420 ? <EventIcon
                   color={zone === 'event' ? colors.accent : colors.textMuted}
                   size={20}
                   focused={zone === 'event'}
-                />
+                /> : null}
+                <Text style={[styles.zoneLabel, zone === 'event' && styles.zoneActive]}>事件</Text>
               </Pressable>
             </View>
             <View style={styles.actionsRight}>
@@ -409,8 +416,9 @@ export function OutlineHomeScreen() {
           data={visible}
           keyExtractor={keyExtractor}
           renderItem={renderCell}
-          numColumns={2}
-          columnWrapperStyle={styles.row}
+          key={width < 380 ? 'one' : 'two'}
+          numColumns={width < 380 ? 1 : 2}
+          columnWrapperStyle={width < 380 ? undefined : styles.row}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + spacing.xl },
@@ -488,10 +496,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   zoneButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     paddingHorizontal: 6,
     paddingVertical: 4,
     borderRadius: radius.sm,
   },
+  zoneLabel: { color: colors.textMuted, fontSize: fontSize.xs },
+  zoneActive: { color: colors.accent, fontWeight: '700' },
   zoneTogglePressed: {
     opacity: 0.7,
   },
