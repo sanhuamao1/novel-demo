@@ -10,6 +10,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 工程如何组织，页面、状态和业务层如何连接 |
 | [DATA_MODEL.md](DATA_MODEL.md) | SQLite 中保存什么数据，实体如何关联 |
 | [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、记忆、Agent 和评估如何工作 |
+| [AI_IMPLEMENTATION.md](AI_IMPLEMENTATION.md) | AI 业务契约、卡片格式和实现边界 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查、评估和维护项目 |
 
 ## 文档边界
@@ -18,6 +19,7 @@
 - 功能行为与规则只在 `FEATURES.md` 详细说明；操作步骤放在 `USER_GUIDE.md`。
 - 工程结构放在 `ARCHITECTURE.md`；数据库字段和关系放在 `DATA_MODEL.md`。
 - AI 专属运行机制放在 `AI_SYSTEM.md`。
+- AI 改码时必须遵守的工具、模板和卡片契约放在 `AI_IMPLEMENTATION.md`。
 - 开发命令、测试与迁移规范放在 `DEVELOPMENT.md`。
 
 ## 维护原则

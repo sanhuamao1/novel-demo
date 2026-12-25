@@ -1,0 +1,68 @@
+# AI 实现约束
+
+本文档面向后续开发和 AI 改码。实现以 `src/` 为准，修改前先确认下列业务契约。不得在契约之外自行发明数据结构或输出格式。
+
+## 卡片业务
+
+卡片是作品范围内的资料单元。人物、地点、组织、事件和叙事线共用 `lore_items`，通过分类区分用途。AI 只提交卡片草稿，用户采纳后才写入正式卡片。
+
+### 卡片输出契约
+
+`emit_cards` 的参数必须是：
+
+```json
+{"items":[{"categoryName":"人物","title":"角色名","contentMd":"完整正文"}]}
+```
+
+- 新建卡片不带 `id`。
+- 更新卡片必须带检索结果中的真实 `id`，并提交完整正文。
+- 人物姓名只放在 `title`，正文不设姓名字段。
+- `categoryName` 使用分类名称，不使用分类 key 或数据库 id。
+- `contentMd` 只能包含模板正文，不能包含 ` ```guide ` 及其内容。
+
+### 正文格式
+
+- 正文必须保留模板的小节和顺序。
+- 字段使用单独一行的 `- 字段：值` 格式。
+- 不使用嵌套无序列表，不把机器需要读取的字段改成 Markdown 表格。
+- 模板中的括号是填写提示，输出时删除。
+- 空字段整行删除。
+- 单选只写选中项，多选使用顿号连接。
+
+`src/lib/cardModule.ts` 将模板按 ` ```guide ` 分为正文和指引。`src/lib/cards.ts` 会清理泄漏的 guide、占位符和空标题。`src/lib/cardAttributes.ts` 只从 `字段：值` 行提取索引属性，因此表格字段不会进入搜索、列表和卡片预览的属性索引。
+
+### 模板来源
+
+- 内置模板位于 `src/db/skeletons/*.md`。
+- `src/db/prompts.ts` 组装模板和 guide。
+- `src/db/presets.ts` 负责预设分类、模板播种和 `PRESET_VERSION`。
+- 修改内置模板需要提升 `PRESET_VERSION`。当前项目策略会清除作品业务数据并重新播种，AI 配置保留。修改前必须明确这一影响。
+
+## AI 运行链路
+
+1. `src/ai/index.ts` 创建或恢复会话。
+2. `src/ai/context/` 组装作品目录、关联资料、历史和预算。
+3. `src/ai/agent/runtime/agentRuntime.ts` 执行模型和工具循环。
+4. `src/ai/agent/tools/definitions/` 定义工具契约，`executors/` 执行工具。
+5. `emit_cards` 和 `ask_question` 是终结工具，不能与读取工具混在同一批调用中。
+6. 卡片草稿保存在消息元数据中，用户采纳逻辑位于 `src/lib/adoptCards.ts`。
+
+模板读取使用 `read_template`。工作阶段的 work 模板会预加载到会话系统上下文，同一会话不要重复读取。
+
+## 任务状态
+
+`update_task_state` 只接受完整快照：
+
+```text
+version / goal / status / decisions / questions
+```
+
+`status` 只能是 `active`、`waiting_user` 或 `completed`。任务状态用于协作，不写入作品卡片。解析和校验位于 `src/ai/agent/task/taskState.ts`。
+
+## 修改边界
+
+- 先查找现有工具定义、解析器、Repository 和测试，再修改业务逻辑。
+- 新字段必须同步模板、解析器、索引字段、工具说明和测试。
+- 不要用新的 Markdown 结构替代已有结构，除非同时更新所有消费方。
+- 不确定格式时，以工具定义和解析代码为准，不以单个模板文件的展示效果推断契约。
+- 完成后至少运行 `npm test -- --runInBand` 和 `npm run typecheck`。
