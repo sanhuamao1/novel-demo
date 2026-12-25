@@ -454,7 +454,20 @@ export function runAgent(args: AgentRunArgs): () => void {
               args.onTaskState(state);
               toolResult = JSON.stringify({ saved: true });
             } else {
-              toolResult = JSON.stringify({ error: '任务状态格式无效', retryable: false });
+              let receivedKeys: string[] = [];
+              try {
+                const parsed = JSON.parse(call.function.arguments);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  receivedKeys = Object.keys(parsed as Record<string, unknown>).slice(0, 20);
+                }
+              } catch { /* Keep the diagnostic limited to the argument shape. */ }
+              toolResult = JSON.stringify({
+                error: '任务状态格式无效。请按 update_task_state 的参数结构重新提交完整状态。',
+                errorCode: 'invalid_task_state',
+                expected: ['version', 'goal', 'status', 'decisions', 'questions'],
+                receivedKeys,
+                retryable: true,
+              });
             }
           } else {
             const cacheKey = `${call.function.name}\n${call.function.arguments}`;

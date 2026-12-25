@@ -158,7 +158,7 @@ const WORK_INSTRUCTION = `
 
 【八、模板与产出】
 
-先使用 read_template 读取 key 为「work」的骨架及 guide。
+直接使用系统上下文中预加载的 work 模板（结构及 guide），不要重复调用 read_template。
 
 严格遵循模板结构。
 

@@ -193,7 +193,7 @@ function looksLikeToolMarkup(text: string): boolean {
 }
 
 /** Bump when system prompt/workspace rules change so old snapshots rebuild. */
-const PROMPT_VERSION = '3';
+const PROMPT_VERSION = '4';
 
 function buildSnapshotTag(
   bookId: string | null,
@@ -590,7 +590,7 @@ async function sendLocked(
   const bookMemory = await loadBookMemory(db, current.book_id).catch(() => '');
   const liveSystem = [system, bookMemory, supportsTools ? TASK_RULES : '',
     supportsTools ? COLLABORATION_RULES : '', supportsTools ? RETRIEVAL_POLICY : '',
-    taskState ? JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n');
+    taskState ? '## 当前任务状态\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n');
   const limits = contextBudget(requestConfig.model, requestConfig.max_tokens, 120_000);
   const reserved = estimateMessages([{ role: 'system', content: liveSystem }],
     supportsTools ? [...allowedTools, TASK_STATE_TOOL] : []) + 1024;
@@ -779,7 +779,10 @@ async function sendLocked(
     const abortRun = runAgent({
       config: requestConfig,
       tools: [...allowedTools, TASK_STATE_TOOL],
-      system: [liveSystem, taskState ? '上一轮任务状态（仅供参考，当前用户指令优先）\n' + JSON.stringify(taskState) : ''].filter(Boolean).join('\n\n'),
+      // Task state is already included once in liveSystem above. Do not append
+      // a second copy: duplicated snapshots waste tokens and can appear to
+      // contradict one another after state updates.
+      system: liveSystem,
       taskUserText: text,
       taskState,
       onTaskState: state => { taskState = state; },

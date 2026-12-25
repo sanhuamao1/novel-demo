@@ -1,6 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { listCategories } from '../../../db/repos/categories';
-import { queryAll } from '../../../db/sql';
+import { queryAll, queryOne } from '../../../db/sql';
+import { splitCardModule } from '../../../lib/cardModule';
 
 /**
  * Build the agent's frozen system prompt: a machine-readable workspace
@@ -54,6 +55,44 @@ async function readDirectory(
     })),
     templates: templateList,
   };
+}
+
+/**
+ * Templates used deterministically by the current stage are loaded once while
+ * the session system snapshot is built. The model receives the complete
+ * template (skeleton + guide) in its fixed context and should not call
+ * read_template again for that stage template.
+ *
+ * Keep this mapping intentionally explicit: an unknown stage must not cause
+ * every template in the library to be loaded into the prompt.
+ */
+const STAGE_TEMPLATE_KEYS: Record<string, string[]> = {
+  work: ['work'],
+};
+
+async function readStageTemplates(db: DB, stageKey: string | null): Promise<string> {
+  const keys = stageKey ? STAGE_TEMPLATE_KEYS[stageKey] ?? [] : [];
+  if (!keys.length) return '';
+  const sections: string[] = [];
+  for (const key of keys) {
+    const row = await queryOne<{ name: string; content: string }>(
+      db,
+      'SELECT name, content FROM md_templates WHERE key = ? LIMIT 1',
+      [key],
+    );
+    if (!row) {
+      sections.push(`### ${key}（模板未找到）\n当前模板库中不存在该模板。不得自行伪造模板字段；可按阶段规则处理并明确缺失。`);
+      continue;
+    }
+    const parts = splitCardModule(row.content);
+    sections.push([
+      `### ${row.name}（key: ${key}）`,
+      '#### 模板结构',
+      parts.template,
+      parts.guide ? `#### 生成指南\n${parts.guide}` : '',
+    ].filter(Boolean).join('\n\n'));
+  }
+  return sections.length ? `## 当前阶段预加载模板\n以下模板已由程序加载并固定在本会话上下文中。直接使用，不要再次调用 read_template 读取这些模板。\n\n${sections.join('\n\n---\n\n')}` : '';
 }
 
 const RULES_TOOLS = [
@@ -152,5 +191,6 @@ export async function buildWorkspaceSystem(
 ): Promise<string> {
   const directory = await readDirectory(db, input.bookId);
   const rules = workspaceRules(input);
-  return `${rules}\n\n${renderDirectory(input, directory)}`;
+  const stageTemplates = await readStageTemplates(db, input.stageKey);
+  return [rules, renderDirectory(input, directory), stageTemplates].filter(Boolean).join('\n\n');
 }
