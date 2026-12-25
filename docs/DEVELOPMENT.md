@@ -1,5 +1,7 @@
 # 开发维护
 
+每个开发阶段均需遵守 [工程开发规范](ENGINEERING_STANDARDS.md)，包括职责划分、封装、健壮性、测试和交付检查。
+
 ## 环境与运行
 
 使用 Node.js 22.11 以上、项目对应的 Android SDK 和 JDK。iOS 构建需要 macOS、Xcode 和 CocoaPods。依赖版本以 `package.json` 和锁文件为准。
@@ -53,3 +55,5 @@ npm run eval:compare -- eval-results/第一份.json eval-results/第二份.json
 - AI 编排放在 `src/ai/`。修改工具、提示词或上下文时更新相关测试。
 - 导航变更同步更新路由类型和用户指南。
 - 提升 `PRESET_VERSION` 前检查启动清理行为并备份作品。
+
+- 更新骨架时在 `src/db/seed.ts` 登记旧默认内容指纹，验证自定义模板保留，避免提升清库版本。

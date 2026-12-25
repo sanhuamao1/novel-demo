@@ -12,6 +12,11 @@
 | [AI_SYSTEM.md](AI_SYSTEM.md) | AI 配置、上下文、记忆、Agent 和评估如何工作 |
 | [AI_IMPLEMENTATION.md](AI_IMPLEMENTATION.md) | AI 业务契约、卡片格式和实现边界 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 如何安装、运行、检查、评估和维护项目 |
+| [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) | 每阶段的结构、封装、健壮性与维护验收规范 |
+| [NARRATIVE_HANDOFF.md](NARRATIVE_HANDOFF.md) | 叙事系统交接、已完成变更与待开发事项 |
+| [NARRATIVE_DEVELOPMENT_PLAN.md](NARRATIVE_DEVELOPMENT_PLAN.md) | 叙事系统分阶段开发计划 |
+| [NARRATIVE_UI_DESIGN.md](NARRATIVE_UI_DESIGN.md) | 叙事系统界面草图与交互计划 |
+| [NARRATIVE_PLAN.md](NARRATIVE_PLAN.md) | 早期叙事方案讨论稿，仅供追溯 |
 
 ## 文档边界
 
@@ -21,6 +26,7 @@
 - AI 专属运行机制放在 `AI_SYSTEM.md`。
 - AI 改码时必须遵守的工具、模板和卡片契约放在 `AI_IMPLEMENTATION.md`。
 - 开发命令、测试与迁移规范放在 `DEVELOPMENT.md`。
+- 通用工程要求放在 `ENGINEERING_STANDARDS.md`，各阶段计划引用该规范。
 
 ## 维护原则
 
@@ -28,4 +34,4 @@
 2. 新增或删除功能时，同步更新 `FEATURES.md`；影响用户操作时更新 `USER_GUIDE.md`。
 3. 数据库变更以 `src/db/migrations.ts` 和 `src/db/types.ts` 为准。
 4. AI 行为变更以 `src/ai/`、`src/lib/`、`src/db/repos/` 的实现为准。
-5. 不记录未实现的计划、假设中的能力或已废弃设计。
+5. 当前功能文档以实现为准。开发计划与交接文档单独标注尚未实现的内容。
