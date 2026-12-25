@@ -2,6 +2,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import { queryAll, queryOne, run, type Executor } from '../sql';
 import type { EventChapterLink } from '../types';
 import { requireCard } from './relations';
+import { CATEGORY } from '../../lib/keys';
 
 type ChapterRef = { id: string; book_id: string; title: string };
 
@@ -51,6 +52,46 @@ export async function listEventsByChapter(
 }
 
 export const getEventsByChapter = listEventsByChapter;
+
+export type VolumeEvent = {
+  eventId: string;
+  title: string;
+  chapters: { id: string; title: string }[];
+};
+
+/** Read-only projection of events linked to chapters belonging to a volume. */
+export async function listEventsByVolume(
+  db: Executor,
+  volumeId: string,
+): Promise<VolumeEvent[]> {
+  const rows = await queryAll<{
+    eventId: string; title: string; chapterId: string; chapterTitle: string;
+  }>(
+    db,
+    `SELECT DISTINCT e.id AS eventId, e.title AS title,
+            ch.id AS chapterId, ch.title AS chapterTitle, ch.sort AS chapterSort,
+            ch.created_at AS chapterCreated
+       FROM chapters ch
+       JOIN lore_items v ON v.id = ch.volume_id AND v.book_id = ch.book_id
+       JOIN lore_categories vc ON vc.id = v.category_id
+       JOIN event_chapters ec ON ec.chapter_id = ch.id
+       JOIN lore_items e ON e.id = ec.event_id AND e.book_id = ch.book_id
+       JOIN lore_categories c ON c.id = e.category_id
+      WHERE ch.volume_id = ? AND vc.key = ? AND c.key = ?
+      ORDER BY chapterSort ASC, chapterCreated ASC, chapterId ASC, eventId ASC`,
+    [volumeId, CATEGORY.outline_volume, CATEGORY.event],
+  );
+  const events = new Map<string, VolumeEvent>();
+  for (const row of rows) {
+    let event = events.get(row.eventId);
+    if (!event) {
+      event = { eventId: row.eventId, title: row.title, chapters: [] };
+      events.set(row.eventId, event);
+    }
+    event.chapters.push({ id: row.chapterId, title: row.chapterTitle });
+  }
+  return [...events.values()];
+}
 
 export async function addEventChapter(
   db: DB,

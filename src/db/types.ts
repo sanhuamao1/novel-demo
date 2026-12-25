@@ -107,14 +107,6 @@ export type EventChapterLink = {
   chapter_title: string;
 };
 
-export type EventVolumeLink = {
-  event_id: string;
-  volume_id: string;
-  volume_title: string;
-  category_id: string;
-  category_name: string;
-};
-
 export type NarrativeBeatRow = {
   id: string;
   line_id: string;

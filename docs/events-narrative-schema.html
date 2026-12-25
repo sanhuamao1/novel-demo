@@ -256,7 +256,7 @@
         <li><strong>书籍 / 章节</strong>：<code>books</code>、<code>chapters</code>、<code>chapter_snapshots</code>。</li>
         <li><strong>卡片域</strong>：<code>lore_categories</code>、<code>lore_items</code>、<code>md_templates</code>。</li>
         <li><strong>AI 域</strong>：<code>ai_configs</code>、<code>presets</code>、<code>ai_sessions</code>、<code>ai_messages</code>、<code>ai_traces</code>。</li>
-        <li><strong>事件 / 叙事线新增域</strong>：<code>event_details</code>、<code>event_places</code>、<code>event_chapters</code>、<code>event_volumes</code>、<code>narrative_beats</code>。</li>
+        <li><strong>事件 / 叙事线</strong>：<code>event_places</code>、<code>event_participants</code>、<code>event_chapters</code>、<code>narrative_beats</code>。事件专属详情表属于后续设计。</li>
         <li><strong>设置</strong>：<code>app_settings</code>（键值表，无 FK）。</li>
       </ul>
     </div>
@@ -265,7 +265,7 @@
       <ul>
         <li><code>event_details</code>：事件卡 1:1 扩展（状态 / 类型 / 时空 / 结果）。地点用 <code>place_text</code> 自由文本，不必建地点卡。</li>
         <li><code>event_places</code>：事件与地点卡可选多对多；<code>place_id</code> 应指向 place 分类卡。</li>
-        <li><code>event_chapters</code> / <code>event_volumes</code>：事件 ↔ 章节 / 篇纲多对多，<code>sort</code> 为章 / 篇内顺序。</li>
+        <li><code>event_chapters</code>：事件 ↔ 章节多对多。篇纲事件通过章节的 <code>volume_id</code> 汇总，按事件去重。</li>
         <li><code>narrative_beats</code>：叙事线 × 事件 = 一行事件元素（顺序 / 变化类型 / 变化描述 / 影响）；<code>UNIQUE(line_id, event_id)</code>。</li>
         <li>叙事线不另建状态表：一条线就是按 <code>sort</code> 串起来的事件行。</li>
       </ul>
@@ -287,7 +287,7 @@
       <h3>删除行为与排序</h3>
       <ul>
         <li>FK 标注了行为：<code>CASCADE</code>（随父删除）、<code>SET NULL</code>（删父置空）。新增关联表全部随卡片 / 章节级联删除。</li>
-        <li>排序：<code>narrative_beats.sort</code> 叙事线内顺序；<code>event_chapters.sort</code> / <code>event_volumes.sort</code> 章 / 篇内顺序；<code>lore_items.sort</code> 卡片顺序。</li>
+        <li>排序：<code>narrative_beats.sort</code> 叙事线内顺序；<code>chapters.sort</code> 章节顺序；<code>lore_items.sort</code> 卡片顺序。</li>
         <li><code>ai_traces.message_id</code> 无 FK 约束（软引用）；<code>ai_sessions.book_id</code> 可空 = 全局起书会话。</li>
         <li>第一版不涉及 AI 写结构化关联：AI 仍只产出 Markdown 卡片，关联由界面手工建立。</li>
       </ul>
@@ -435,15 +435,6 @@
       ],
     },
     {
-      id: 'event_volumes', title: 'event_volumes', tag: '新增 · 多对多', isNew: true, x: 800, y: 1200, w: 310,
-      note: '规划期先挂篇纲，写到时再落到章节；<code>sort</code> 为篇内顺序。',
-      fields: [
-        ['pkfk', 'event_id', '→ lore_items.id（事件卡）'],
-        ['pkfk', 'volume_id', '→ lore_items.id（篇纲卡）'],
-        ['', 'sort', '事件在本篇内顺序'],
-      ],
-    },
-    {
       id: 'narrative_beats', title: 'narrative_beats', tag: '新增 · 核心', isNew: true, x: 1150, y: 1200, w: 330,
       note: '叙事线 × 事件 = 一行事件元素；同一事件可出现在多条线，各自记录顺序、变化与影响。',
       fields: [
@@ -552,7 +543,6 @@
     // ---- 新增 FK ----
     { from: ['lore_items', 'bottom', 0.05], to: ['event_details', 'top', 0.85], kind: 'fk', label: '1:1 · item_id' },
     { from: ['lore_items', 'bottom', 0.22], to: ['event_places', 'top', 0.5], kind: 'fk', label: 'event_id / place_id' },
-    { from: ['lore_items', 'bottom', 0.55], to: ['event_volumes', 'top', 0.5], kind: 'fk', label: 'event_id / volume_id' },
     { from: ['lore_items', 'bottom', 0.9], to: ['narrative_beats', 'top', 0.35], kind: 'fk', label: 'line_id / event_id' },
     { from: ['lore_items', 'bottom', 0.02], to: ['event_chapters', 'right', 0.35], kind: 'fk', label: '1:N · event_id' },
     {

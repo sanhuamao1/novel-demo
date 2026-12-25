@@ -52,7 +52,7 @@ export async function getItemCard(db: Executor, id: string): Promise<ItemCardRow
 
 export function cardMatchesKind(
   card: Pick<ItemCardRow, 'category_key' | 'category_placement'>,
-  kind: 'event' | 'character' | 'place' | 'volume' | 'narrative_line',
+  kind: 'event' | 'character' | 'place' | 'narrative_line',
 ): boolean {
   switch (kind) {
     case 'event':
@@ -61,8 +61,6 @@ export function cardMatchesKind(
       return card.category_key === CATEGORY.character;
     case 'place':
       return card.category_key === CATEGORY.place;
-    case 'volume':
-      return card.category_key === CATEGORY.outline_volume;
     case 'narrative_line':
       return card.category_placement === 'narrative';
   }
@@ -71,7 +69,7 @@ export function cardMatchesKind(
 export async function requireCard(
   db: Executor,
   id: string,
-  kind?: 'event' | 'character' | 'place' | 'volume' | 'narrative_line',
+  kind?: 'event' | 'character' | 'place' | 'narrative_line',
 ): Promise<ItemCardRow> {
   const card = await getItemCard(db, id);
   if (!card) {

@@ -20,6 +20,7 @@ import { MarkdownView } from '../../components/MarkdownView';
 import { RefPopover } from '../../components/RefPopover';
 import { RelationEditor } from '../../components/RelationEditor';
 import { RelationList } from '../../components/RelationList';
+import { VolumeEvents } from '../../components/VolumeEvents';
 import { useToast } from '../../components/Toast';
 import { getDb } from '../../db/db';
 import { getCategory } from '../../db/repos/categories';
@@ -40,6 +41,7 @@ import type {
   LoreRelationWithPosition,
 } from '../../db/types';
 import { activeMentions, type MentionSelection } from '../../lib/mentions';
+import { CATEGORY } from '../../lib/keys';
 import { buildCategoryGeneratePrefill } from '../../ai';
 import type { ItemEditParams, ItemPreviewParams, TabParamList } from '../../nav/types';
 import { SettingsIcon } from '../../nav/TabIcons';
@@ -408,6 +410,9 @@ export function ItemPreviewScreen() {
                 onRefPress={handleRefPress}
                 style={styles.preview}
               />
+              {category?.key === CATEGORY.outline_volume ? (
+                <VolumeEvents key={item.id} volumeId={item.id} onOpenEvent={handleOpenRelation} />
+              ) : null}
             </>
           )}
         </View>

@@ -578,13 +578,6 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
         );
         CREATE INDEX idx_event_chapters_chapter ON event_chapters(chapter_id);
 
-        CREATE TABLE event_volumes (
-          event_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
-          volume_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
-          PRIMARY KEY (event_id, volume_id)
-        );
-        CREATE INDEX idx_event_volumes_volume ON event_volumes(volume_id);
-
         CREATE TABLE narrative_beats (
           id TEXT PRIMARY KEY,
           line_id TEXT NOT NULL REFERENCES lore_items(id) ON DELETE CASCADE,
@@ -648,6 +641,10 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
           [next, Date.now(), row.id]);
       }
     }
+  },
+  // Volume events are derived through chapters.volume_id and event_chapters.
+  async (db: DB) => {
+    await db.execute('DROP TABLE IF EXISTS event_volumes');
   },
 ];
 

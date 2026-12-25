@@ -66,7 +66,6 @@ async function syncPresetData(instance: DB): Promise<void> {
         'content_mentions',
         'chapter_characters',
         'narrative_beats',
-        'event_volumes',
         'event_chapters',
         'event_participants',
         'event_places',
