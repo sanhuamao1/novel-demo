@@ -26,6 +26,7 @@ export type AdoptItem = {
   categoryId: string;
   title: string;
   contentMd: string;
+  initialState?: string;
   /** Only consulted when the target category already has a card with this title. */
   policy?: ConflictPolicy;
   /**
@@ -230,6 +231,7 @@ export async function adoptCards(
           categoryId: category.id,
           title: finalTitle,
           content: contentMd,
+          initialState: category.placement === 'narrative' ? item.initialState : undefined,
           id: createId,
         });
         result.created += 1;
@@ -263,6 +265,7 @@ export async function adoptCards(
         categoryId: category.id,
         title: finalTitle,
         content: contentMd,
+        initialState: category.placement === 'narrative' ? item.initialState : undefined,
         id: createId,
       });
       result.created += 1;

@@ -1,3 +1,4 @@
+import { parseConnectionPlan, type ConnectionPlan } from '../../../domain/narrative/connectionPlan';
 import type { ParsedCard } from '../../../lib/cards';
 import { toParsedCards } from '../../../lib/cards';
 import { normalizeQuestion, type ReplyQuestion } from '../../../lib/question';
@@ -12,6 +13,7 @@ import { isTerminalTool } from '../tools';
 export type AgentResult =
   | { kind: 'text'; text: string }
   | { kind: 'cards'; items: ParsedCard[]; preamble?: string }
+  | { kind: 'connections'; items: ParsedCard[]; plan: ConnectionPlan; preamble?: string }
   | { kind: 'question'; question: ReplyQuestion; preamble?: string };
 
 function parseArgs(rawArgs: string): Record<string, unknown> {
@@ -43,6 +45,10 @@ export function agentResultFromTerminal(
   if (name === 'emit_cards') {
     const items = toParsedCards(args.items);
     return items.length > 0 ? { kind: 'cards', items } : null;
+  }
+  if (name === 'emit_connections') {
+    const plan = parseConnectionPlan(args);
+    return plan ? { kind: 'connections', items: [], plan } : null;
   }
   // ask_question
   if (!Array.isArray(args.options) || args.options.length === 0) {

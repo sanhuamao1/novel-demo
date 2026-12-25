@@ -11,7 +11,7 @@ jest.mock('../../../src/ai/core/transport/sse', () => ({
 }));
 jest.mock('../../../src/ai/agent/tools', () => ({
   executeTool: jest.fn(),
-  isTerminalTool: (name: string) => name === 'emit_cards' || name === 'ask_question',
+  isTerminalTool: (name: string) => name === 'emit_cards' || name === 'emit_connections' || name === 'ask_question',
 }));
 
 const config = {
@@ -47,6 +47,29 @@ beforeEach(() => {
 });
 
 describe('runAgent tool loop', () => {
+  it('accepts paired card drafts and independent connection suggestions', async () => {
+    const plan = { suggestions: [{ key: 's', line: { kind: 'card', id: 'line' },
+      event: { kind: 'draft', key: 'd' }, stateBefore: '陌生', stateAfter: '合作' }] };
+    const db = { execute: async (sql: string) => ({ rows: sql.includes('FROM lore_items i JOIN lore_categories')
+      ? [{ id: 'line', title: '关系', category_key: 'narrative_relation', category_name: '关系线',
+        placement: 'narrative', content_md: '', chapter_count: 0, in_chapter: 0 }] : [] }) };
+    queueResponses([{ content: '建议补充相遇。', reasoning: '', finishReason: 'tool_calls', toolCalls: [
+      toolCall('cards', 'emit_cards', { items: [{ draftKey: 'd', categoryName: '事件', title: '相遇', contentMd: '经过：见面' }] }),
+      toolCall('plan', 'emit_connections', plan),
+    ] }]);
+    const onFinal = jest.fn();
+    const onError = jest.fn();
+    runAgent({ config, tools: AGENT_TOOLS, system: 'system', history: [],
+      toolContext: { db: db as never, bookId: 'book', scope: {
+        mode: 'planning', bookId: 'book', selectedCardIds: ['line'], selectedChapterIds: [],
+      } }, onFinal, onError });
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onFinal).toHaveBeenCalledWith(expect.objectContaining({ kind: 'connections',
+      items: [expect.objectContaining({ draftKey: 'd' })], preamble: '建议补充相遇。',
+      plan: { suggestions: [expect.objectContaining({ key: 's', stateAfter: '合作' })] } }));
+  });
+
   it('retries an empty response after retrieval', async () => {
     queueResponses([
       { content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [toolCall('read-1', 'search_cards', { query: '锦衣卫' })] },
@@ -165,7 +188,7 @@ describe('runAgent tool loop', () => {
     await flushAsyncWork();
 
     expect(streamChat).toHaveBeenCalledTimes(1);
-    expect((streamChat as unknown as jest.Mock).mock.calls[0][0].tools.map((item: { function: { name: string } }) => item.function.name)).toEqual(['emit_cards', 'ask_question']);
+    expect((streamChat as unknown as jest.Mock).mock.calls[0][0].tools.map((item: { function: { name: string } }) => item.function.name)).toEqual(['emit_cards', 'emit_connections', 'ask_question']);
     expect(onFinal).toHaveBeenCalledWith(expect.objectContaining({ kind: 'cards' }));
     expect(onError).not.toHaveBeenCalled();
   });

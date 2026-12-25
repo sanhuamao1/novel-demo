@@ -1,3 +1,4 @@
+import { ConnectionReviewScreen } from '../features/ai/ConnectionReviewScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { AiConfigEditScreen } from '../features/settings/AiConfigEditScreen';
@@ -39,6 +40,7 @@ export function RootNavigator() {
       <Stack.Screen name="Main" component={MainTabs} />
       <Stack.Screen name="BookForm" component={BookFormScreen} />
       <Stack.Screen name="BookIdea" component={BookIdeaScreen} />
+      <Stack.Screen name="ConnectionReview" component={ConnectionReviewScreen} />
       <Stack.Screen name="CardDraftDetail" component={CardDraftDetailScreen} />
       <Stack.Screen name="AiConfigList" component={AiConfigListScreen} />
       <Stack.Screen name="AiConfigEdit" component={AiConfigEditScreen} />

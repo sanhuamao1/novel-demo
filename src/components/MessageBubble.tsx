@@ -36,6 +36,7 @@ type Props = {
   onReroll?: (question: ReplyQuestion) => void;
   /** Adopt a single card of this reply. */
   onAdoptCard?: (card: ParsedCard, index: number) => void;
+  onReviewConnections?: () => void;
   /** Open a card's detail page. */
   onOpenCard?: (index: number, isUpdate: boolean) => void;
   /** A newer cards reply superseded this one: dim it and disable interaction. */
@@ -67,6 +68,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   onReroll,
   onAdoptCard,
   onOpenCard,
+  onReviewConnections,
   dimmed,
   nextStage,
   onCreate,
@@ -82,6 +84,7 @@ export const MessageBubble = memo(function MessageBubbleView({
   // Structured payloads live in meta; text lives in content. Build a single view
   // the render branches below can switch on.
   const view = useMemo(() => {
+    if (meta.type === 'connections') return { type: 'connections' as const };
     if (meta.type === 'cards' && meta.items.length > 0) {
       return { type: 'cards' as const, items: meta.items };
     }
@@ -127,7 +130,7 @@ export const MessageBubble = memo(function MessageBubbleView({
     );
   }
 
-  const wideFinal = view?.type === 'cards' || view?.type === 'question';
+  const wideFinal = view?.type === 'cards' || view?.type === 'question' || view?.type === 'connections';
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
@@ -144,7 +147,14 @@ export const MessageBubble = memo(function MessageBubbleView({
             {traces && traces.length > 0 ? <TraceBlock traces={traces} /> : null}
             {thinking ? <ThinkingBlock text={thinking} /> : null}
             {preamble ? <PreambleBlock text={preamble} /> : null}
-            {view && view.type === 'question' && onAnswerQuestion ? (
+            {view?.type === 'connections' ? (
+          <View style={styles.cardList}>
+            {meta.items.length > 0 && <CardList cards={meta.items} categories={categories ?? []}
+              adoptedIndices={[]} cardCategoryIdById={cardCategoryIdById} onOpenCard={onReviewConnections} />}
+            <Pressable accessibilityRole="button" disabled={!onReviewConnections} onPress={onReviewConnections}
+              style={styles.nextStageButton}><Text style={styles.nextStageText}>整理关联 ›</Text></Pressable>
+          </View>
+        ) : view && view.type === 'question' && onAnswerQuestion ? (
           <QuestionCard
             question={view.question}
             answered={questionAnswered}
@@ -362,7 +372,7 @@ function CardList({
                 {card.title}
               </Text>
             </Pressable>
-            <Pressable
+            {onAdoptCard && <Pressable
               onPress={() => onAdoptCard?.(card, index)}
               disabled={adopted || dimmed || !onAdoptCard}
               hitSlop={6}
@@ -375,7 +385,7 @@ function CardList({
                 pressed && styles.cardPressed,
               ]}>
               <CheckIcon color={adopted ? colors.accent : colors.onAccent} size={16} />
-            </Pressable>
+            </Pressable>}
           </View>
         );
       })}

@@ -108,6 +108,7 @@ const keyExtractor = (item: AiMessageRow) => item.id;
 type QuestionContext = { answered: boolean; answerText?: string };
 
 type MessageRowProps = {
+  onReviewConnections?: (messageId: string) => void;
   item: AiMessageRow;
   categories: CategoryRow[];
   cardCategoryIdById: Map<string, string>;
@@ -129,6 +130,7 @@ type MessageRowProps = {
 
 const MessageRowView = memo(function MessageRow({
   item,
+  onReviewConnections,
   categories,
   cardCategoryIdById,
   turnTags,
@@ -169,6 +171,7 @@ const MessageRowView = memo(function MessageRow({
       live={live}
       onAdoptCard={handleAdoptCard}
       onOpenCard={handleOpenCard}
+      onReviewConnections={onReviewConnections ? () => onReviewConnections(messageId) : undefined}
       dimmed={dimmed}
       nextStage={nextStage}
       questionAnswered={questionAnswered}
@@ -1102,12 +1105,18 @@ export function AiTabScreen() {
     return () => clearTimeout(timer);
   }, [mode, loading, sessionId, messages.length]);
 
+  const openConnectionReview = useCallback((messageId: string) => {
+    if (bookId) navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate(
+      'ConnectionReview', { messageId, bookId });
+  }, [bookId, navigation]);
+
   const renderMessage = useCallback(
     ({ item, index }: { item: AiMessageRow; index: number }) => {
       const questionContext = questionContextByIndex[index];
       return (
         <MessageRowView
           item={item}
+          onReviewConnections={openConnectionReview}
           categories={categories}
           cardCategoryIdById={cardCategoryIdById}
           turnTags={turnTagsByIndex[index]}
@@ -1125,6 +1134,7 @@ export function AiTabScreen() {
       );
     },
     [
+      openConnectionReview,
       categories,
       cardCategoryIdById,
       turnTagsByIndex,

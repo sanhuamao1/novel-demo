@@ -19,7 +19,7 @@ export type ScopeCard = {
 
 export type ScopeChapter = {
   id: string; book_id: string; title: string; content: string; outline: string;
-  sort: number; created_at: number;
+  sort: number; created_at: number; volume_id?: string | null;
 };
 export type VisibleCard = ScopeCard & { source: SourceInfo };
 export type VisibleChapter = ScopeChapter & { source: SourceInfo };
@@ -37,9 +37,10 @@ const STAGE_CATEGORIES: Record<string, string[]> = {
   world: ['work', 'character', 'world', 'place', 'org', 'item'],
   overall: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall'],
   narrative: ['work', 'character', 'world', 'place', 'org', 'item', 'outline_overall',
-    'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
+    'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme', 'event', 'outline_volume'],
   volume: ['work', 'outline_overall', 'outline_volume'],
-  event: ['work', 'character', 'world', 'event'],
+  event: ['work', 'character', 'world', 'outline_overall', 'outline_volume', 'event',
+    'narrative_goal', 'narrative_relation', 'narrative_growth', 'narrative_suspense', 'narrative_world', 'narrative_theme'],
 };
 const LORE_KEYS = new Set(['character', 'place', 'org', 'item', 'world']);
 
@@ -59,14 +60,20 @@ export function projectReadView(
     if (scope.mode !== 'global' && card.category_key === 'event' && scope.excludedEventIds?.includes(card.id)) continue;
     const selected = scope.selectedCardIds.includes(card.id) ||
       (scope.mode === 'planning' && card.placement === 'narrative' && card.id === scope.targetLineId);
+    const chapterVolume = scope.mode === 'planning' && index >= 0 &&
+      card.category_key === 'outline_volume' && ordered[index].volume_id === card.id;
     const stageKeys = scope.stageKey ? STAGE_CATEGORIES[scope.stageKey] ?? [] : [];
     const stageAllowed = scope.mode === 'planning' && !scope.chapterId && !!card.category_key && stageKeys.includes(card.category_key) &&
       (!scope.targetLineId || card.placement !== 'narrative' || card.id === scope.targetLineId);
+    const openPlanning = scope.mode === 'planning' && !scope.chapterId &&
+      ((!scope.stageKey && !!card.category_key && (card.placement === 'narrative' ||
+        ['event', 'outline_overall', 'outline_volume'].includes(card.category_key))) ||
+       (!!scope.targetLineId && card.category_key === 'event'));
     const loreAllowed = scope.mode === 'planning' && !scope.stageKey && !scope.chapterId &&
       !!card.category_key && LORE_KEYS.has(card.category_key);
     const chapterPlan = scope.mode !== 'global' && index >= 0 && card.category_key === 'event' &&
       card.in_chapter === 1 && (card.chapter_count === 1 || !!scope.planEventIds?.includes(card.id));
-    if (scope.mode !== 'global' && !selected && !stageAllowed && !loreAllowed && !chapterPlan) continue;
+    if (scope.mode !== 'global' && !selected && !stageAllowed && !loreAllowed && !openPlanning && !chapterPlan && !chapterVolume) continue;
     const layer = (loreAllowed || (stageAllowed && !!card.category_key && LORE_KEYS.has(card.category_key)))
       ? 'reference' : 'plan';
     const source: SourceInfo = { kind: chapterPlan ? 'event_plan' : 'card', id: card.id, layer,
@@ -119,7 +126,7 @@ export async function loadReadView(
       (SELECT COUNT(*) FROM event_chapters ec WHERE ec.event_id = i.id AND ec.chapter_id = ?) AS in_chapter
       FROM lore_items i JOIN lore_categories c ON c.id = i.category_id
       WHERE i.book_id = ? AND c.book_id = ?`, [scope.chapterId ?? null, scope.bookId, scope.bookId]),
-    queryAll<ScopeChapter>(db, `SELECT id, book_id, title, content, outline, sort, created_at
+    queryAll<ScopeChapter>(db, `SELECT id, book_id, title, content, outline, sort, created_at, volume_id
       FROM chapters WHERE book_id = ? ORDER BY sort, created_at, id`, [scope.bookId]),
   ]);
   const view = projectReadView(scope, cards, chapters);

@@ -649,6 +649,20 @@ export const migrations: ((db: DB) => Promise<void>)[] = [
   },
   // Structured narrative state and explicitly confirmed event progress.
   migrateNarrative,
+  async (db: DB) => {
+    await db.execute(`CREATE TABLE ai_connection_receipts (
+      message_id TEXT NOT NULL REFERENCES ai_messages(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('draft', 'beat')),
+      local_key TEXT NOT NULL,
+      item_id TEXT REFERENCES lore_items(id) ON DELETE SET NULL,
+      beat_id TEXT REFERENCES narrative_beats(id) ON DELETE SET NULL,
+      PRIMARY KEY (message_id, kind, local_key)
+    )`);
+    await db.execute(`CREATE TABLE ai_connection_reviews (
+      message_id TEXT PRIMARY KEY REFERENCES ai_messages(id) ON DELETE CASCADE,
+      state_json TEXT NOT NULL
+    )`);
+  },
 ];
 
 export type LegacyRelationLine = {

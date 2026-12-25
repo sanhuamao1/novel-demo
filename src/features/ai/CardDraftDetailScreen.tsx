@@ -260,6 +260,15 @@ export function CardDraftDetailScreen() {
         </>
       ) : null}
 
+      {card?.initialState !== undefined ? (
+        <View style={styles.initialState}>
+          <Text style={styles.emptyText}>叙事初态</Text>
+          {mode === 'edit' ? <TextInput value={card.initialState} style={styles.initialInput}
+            accessibilityLabel="叙事初态" multiline
+            onChangeText={initialState => setCard(current => current && ({ ...current, initialState }))} />
+            : <Text style={styles.initialInput}>{card.initialState}</Text>}
+        </View>
+      ) : null}
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.accent} />
@@ -311,6 +320,8 @@ export function CardDraftDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  initialState: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.xs },
+  initialInput: { color: colors.text, borderColor: colors.border, borderWidth: 1, borderRadius: radius.sm, padding: spacing.sm },
   container: {
     flex: 1,
     backgroundColor: colors.bg,

@@ -48,8 +48,8 @@ export async function listNarrativeBeatsByEvent(
   );
 }
 
-export async function createNarrativeBeat(
-  db: DB,
+export async function createNarrativeBeatIn(
+  db: Executor,
   input: {
     lineId: string;
     eventId: string;
@@ -62,7 +62,8 @@ export async function createNarrativeBeat(
   },
 ): Promise<NarrativeBeatRow> {
   let created: NarrativeBeatRow | null = null;
-  await db.transaction(async tx => {
+  {
+    const tx = db;
     const line = await requireCard(tx, input.lineId, 'narrative_line');
     const event = await requireCard(tx, input.eventId, 'event');
     assertSameBook(line, event);
@@ -111,12 +112,20 @@ export async function createNarrativeBeat(
       created_at: ts,
       updated_at: ts,
     };
-  });
+  }
   if (!created) {
     throw new Error('创建叙事元素失败。');
   }
   return created;
 }
+
+export async function createNarrativeBeat(db: DB, input: Parameters<typeof createNarrativeBeatIn>[1]): Promise<NarrativeBeatRow> {
+  let result: NarrativeBeatRow | undefined;
+  await db.transaction(async tx => { result = await createNarrativeBeatIn(tx, input); });
+  if (!result) throw new Error('创建叙事元素失败。');
+  return result;
+}
+
 
 export async function updateNarrativeBeat(
   db: DB,

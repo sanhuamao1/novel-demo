@@ -1,3 +1,4 @@
+import { readConnections } from '../../../context/scope/readConnections';
 import type { DB } from '@op-engineering/op-sqlite';
 import { cardPreview, extractAttributes, readSections, sectionTitles } from '../../../../lib/cardAttributes';
 import { parseAliases } from '../../../../lib/aliases';
@@ -143,6 +144,7 @@ const EXECUTORS: Record<
   read_card: readCard,
   read_template: readTemplate,
   read_chapter: readChapter,
+  read_connections: (ctx, args) => readConnections(ctx.db, scopeFor(ctx), asString(args.id).trim() || undefined),
 };
 
 /**

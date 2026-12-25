@@ -78,6 +78,9 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
       required: ['id'],
     },
   ),
+  tool('read_connections', '读取当前范围内卡片之间的稳定关系、追踪对象和叙事节点。参数只能筛选已授权资料。写作范围仅返回稳定关系，叙事状态通过章节投影读取。', {
+    type: 'object', properties: { id: { type: 'string', description: '可选的已读取卡片 ID' } }, required: [],
+  }),
   tool(
     'read_template',
     '读取全局模板及其内部生成指引。\n\n' +
@@ -108,11 +111,11 @@ export const RETRIEVAL_TOOLS: ChatTool[] = [
 ];
 
 /** Terminal tool names (carry the final result, handled by agentRuntime). */
-export const TERMINAL_TOOL_NAMES = ['emit_cards', 'ask_question'] as const;
+export const TERMINAL_TOOL_NAMES = ['emit_cards', 'emit_connections', 'ask_question'] as const;
 export type TerminalToolName = (typeof TERMINAL_TOOL_NAMES)[number];
 
 export function isTerminalTool(name: string): name is TerminalToolName {
-  return name === 'emit_cards' || name === 'ask_question';
+  return name === 'emit_cards' || name === 'emit_connections' || name === 'ask_question';
 }
 
 /** Terminal tools. Their arguments ARE the structured result. */
@@ -120,7 +123,7 @@ export const TERMINAL_TOOLS: ChatTool[] = [
   tool(
     'emit_cards',
     '产出卡片时调用：把要新建或修改的卡片作为参数提交。\n' +
-      '终结工具必须单独调用；不要与检索工具或其他终结工具放在同一批调用中。\n' +
+      '终结工具与检索工具分批调用。需要关联同轮新草稿时，允许 emit_cards 与 emit_connections 配对提交。\n' +
       '【卡片格式】\n' +
       '- 一张卡片只对应一个实体。\n' +
       '- categoryName 用分类名称本身，title 承担卡片名称，正文不另写名称或类型字段。\n' +
@@ -154,6 +157,8 @@ export const TERMINAL_TOOLS: ChatTool[] = [
           items: {
             type: 'object',
             properties: {
+              initialState: { type: 'string', description: '新叙事线的初态，单独存储；其他卡片省略' },
+              draftKey: { type: 'string', description: '需要关联新卡时填写本轮唯一临时键；新卡省略 id' },
               id: { type: 'string', description: '更新已有卡时填其真实 id；新建卡省略' },
               categoryName: { type: 'string', description: '分类名称，如「人物」「作品」' },
                 title: { type: 'string', description: '卡片标题。改名时填写新名称，人物姓名以此为准' },
@@ -166,6 +171,19 @@ export const TERMINAL_TOOLS: ChatTool[] = [
       required: ['items'],
     },
   ),
+  tool('emit_connections', '提交独立叙事节点建议供作者确认。已有线和事件用真实卡片 ID，新增卡片用同轮 emit_cards 的 draftKey。可与 emit_cards 同批单独配对调用。数组顺序为线内建议顺序，不确认剧情发生。', {
+    type: 'object', properties: { suggestions: { type: 'array', items: {
+      type: 'object', properties: {
+        key: { type: 'string' },
+        line: { $ref: '#/$defs/ref' }, event: { $ref: '#/$defs/ref' },
+        changeType: { type: 'string' }, changeDescription: { type: 'string' },
+        stateBefore: { type: 'string' }, stateAfter: { type: 'string' }, impact: { type: 'string' },
+      }, required: ['key', 'line', 'event'],
+    } } }, required: ['suggestions'],
+    $defs: { ref: { type: 'object', properties: {
+      kind: { type: 'string', enum: ['card', 'draft'] }, id: { type: 'string' }, key: { type: 'string' },
+    }, required: ['kind'] } },
+  }),
   tool(
     'ask_question',
     `向作者确认重要创作决策的工具。

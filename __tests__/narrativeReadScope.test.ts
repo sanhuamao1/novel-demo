@@ -29,6 +29,10 @@ function database(): DB {
     let rows: unknown[] = [];
     if (sql.includes('FROM lore_items i JOIN lore_categories')) rows = args[1] === 'book' ? cards : [];
     else if (sql.includes('FROM chapters WHERE book_id')) rows = args[0] === 'book' ? chapters : [];
+    else if (sql.includes('FROM lore_relations r')) rows = [
+      { source_item_id: 'person', target_item_id: 'relation', direction: 'both',
+        description: 'FUTURE_RELATION_SECRET', note: null },
+    ];
     else if (sql.includes('FROM books WHERE')) rows = [{ title: '测试作品' }];
     else if (sql.includes('FROM lore_categories WHERE')) rows = [...new Set(cards.map(c => c.category_key))]
       .map(key => ({ id: key, key, name: key, view: 'card' }));
@@ -49,6 +53,11 @@ test('writing request on the wire excludes unselected future material, including
   const search = JSON.parse(await executeTool('search_cards', JSON.stringify({ query: 'FUTURE', mode: 'global' }), ctx));
   const read = JSON.parse(await executeTool('read_card', '{"id":"relation","mode":"global"}', ctx));
   const chapter = JSON.parse(await executeTool('read_chapter', '{"id":"ch20"}', ctx));
+  const connections = JSON.parse(await executeTool('read_connections', '{"id":"relation","mode":"global"}', ctx));
+  expect(connections.error).toBeTruthy();
+  const visibleConnections = JSON.parse(await executeTool('read_connections', '{"mode":"global"}', ctx));
+  expect(visibleConnections.relations).toEqual([]);
+  expect(visibleConnections.beats).toEqual([]);
   const list = JSON.parse(await executeTool('list_cards', '{"category":"narrative_relation"}', ctx));
   expect(search.count).toBe(0);
   expect(read.error).toBeTruthy();
@@ -79,7 +88,7 @@ test('writing request on the wire excludes unselected future material, including
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: '续写本章\n' + related },
-        { role: 'tool', content: JSON.stringify({ search, read, chapter, list }), tool_call_id: 'test' },
+        { role: 'tool', content: JSON.stringify({ search, read, chapter, list, connections, visibleConnections }), tool_call_id: 'test' },
       ],
       onDelta: () => {}, onDone: () => {}, onError: () => {},
     });

@@ -1,3 +1,4 @@
+import { parseConnectionPlan, type ConnectionPlan } from '../domain/narrative/connectionPlan';
 /** Helpers for reading the `ai_messages.meta_json` envelope. */
 
 import { toParsedCards, type ParsedCard } from './cards';
@@ -5,7 +6,8 @@ import { normalizeQuestion, type ReplyQuestion } from './question';
 
 export type MessageMeta = {
   /** Reply kind recorded when the message finished streaming. */
-  type: 'text' | 'cards' | 'question';
+  type: 'text' | 'cards' | 'question' | 'connections';
+  plan: ConnectionPlan | null;
   capabilityKey: string | null;
   error: string | null;
   /** Cards from this reply have been adopted via the review page. */
@@ -22,6 +24,7 @@ export type MessageMeta = {
 
 const EMPTY: MessageMeta = {
   type: 'text',
+  plan: null,
   capabilityKey: null,
   error: null,
   adopted: false,
@@ -65,7 +68,7 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
   }
   const source = parsed as Record<string, unknown>;
   const type =
-    source.type === 'cards' || source.type === 'question' ? source.type : 'text';
+    source.type === 'cards' || source.type === 'question' || source.type === 'connections' ? source.type : 'text';
   const items = toParsedCards(source.items);
   const question =
     source.question && typeof source.question === 'object'
@@ -73,6 +76,7 @@ export function readMessageMeta(raw: string | null | undefined): MessageMeta {
       : null;
   return {
     type,
+    plan: parseConnectionPlan(source.plan),
     capabilityKey: asField(source.capabilityKey),
     error: asField(source.error),
     adopted: source.adopted === true,

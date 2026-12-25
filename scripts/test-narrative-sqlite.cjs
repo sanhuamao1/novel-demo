@@ -133,8 +133,80 @@ async function projectionChecks() {
   db.close();
 }
 
+async function connectionChecks() {
+  const db = await schema(false);
+  await fixture(db);
+  const { createSession } = require('../src/db/repos/aiSessions.ts');
+  const { createMessage } = require('../src/db/repos/aiMessages.ts');
+  const { loadConnectionReview, saveConnectionReview } = require('../src/db/repos/connectionReviews.ts');
+  const { readConnections } = require('../src/ai/context/scope/readConnections.ts');
+  const { createReadScope } = require('../src/ai/context/scope/readScope.ts');
+  const session = await createSession(db, { bookId: 'a' });
+  const card = id => ({ kind: 'card', id });
+  const draft = key => ({ kind: 'draft', key });
+  const suggestion = (key, event, line = card('al')) => ({
+    key, line, event, changeType: '', changeDescription: '', stateBefore: '初', stateAfter: '后', impact: '',
+  });
+  const plan = { suggestions: [suggestion('one', card('ae')), suggestion('new', draft('d')),
+    suggestion('two', card('ae2')), suggestion('line', draft('d'), draft('l'))] };
+  const message = await createMessage(db, { sessionId: session.id, role: 'assistant',
+    metaJson: JSON.stringify({ type: 'connections', plan, items: [
+      { draftKey: 'd', categoryName: 'event', title: '新事件', contentMd: '经过：调查' },
+      { draftKey: 'l', categoryName: 'line', title: '新线', contentMd: '方向：合作', initialState: '互不认识' },
+    ] }) });
+  const load = () => loadConnectionReview(db, message.id, 'a');
+  const save = (state, confirmKey) => saveConnectionReview(db, { messageId: message.id, bookId: 'a', state, confirmKey });
+  let state = (await load()).state;
+  await save({ ...state, rejected: ['new'] });
+  state = (await load()).state;
+  await assert.rejects(save(state, 'new'));
+  await save(state, 'two');
+  // Replaying an old request must return the same receipt without a new node.
+  await save(state, 'two');
+  state = (await load()).state;
+  await save({ ...state, order: ['two', 'new', 'one', 'line'] }, 'one');
+  state = (await load()).state;
+  await save({ ...state, rejected: [] }, 'new');
+  state = (await load()).state;
+  await save(state, 'line');
+  const review = await load();
+  assert.equal(review.saved.filter(r => r.kind === 'draft').length, 2);
+  assert.equal(review.saved.filter(r => r.kind === 'beat').length, 4);
+  const lineId = review.saved.find(r => r.kind === 'draft' && r.local_key === 'l').item_id;
+  assert.equal((await subjects.getNarrativeDetails(db, lineId)).initial_state, '互不认识');
+  const eventId = review.saved.find(r => r.kind === 'draft' && r.local_key === 'd').item_id;
+  assert.deepEqual((await beats.listNarrativeBeats(db, 'al')).map(b => b.event_id), ['ae2', eventId, 'ae']);
+  assert.equal((await progress.getEventDetails(db, eventId)).story_status, 'not_started');
+  await db.execute('UPDATE lore_items SET title = ? WHERE id = ?', ['改名', eventId]);
+  assert.equal((await load()).titles[eventId], '改名');
+  await assert.rejects(loadConnectionReview(db, message.id, 'b'));
+  await db.execute('DELETE FROM lore_items WHERE id = ?', [eventId]);
+  assert.equal((await load()).saved.find(r => r.kind === 'draft' && r.local_key === 'd').item_id, null);
+  await assert.rejects(save((await load()).state, 'new'));
+  await assert.rejects(save((await load()).state, 'line')); // Existing receipt remains idempotent even if the event was removed.
+  const invalid = await createMessage(db, { sessionId: session.id, role: 'assistant',
+    metaJson: JSON.stringify({ type: 'connections', plan: { suggestions: [
+      suggestion('foreign', card('be')), suggestion('dup', card('ae')), suggestion('wrong', card('ap')),
+    ] } }) });
+  const invalidLoad = () => loadConnectionReview(db, invalid.id, 'a');
+  const invalidSave = async key => saveConnectionReview(db, { messageId: invalid.id, bookId: 'a',
+    state: (await invalidLoad()).state, confirmKey: key });
+  for (const key of ['foreign', 'dup', 'wrong']) await assert.rejects(invalidSave(key));
+  assert.equal((await invalidLoad()).saved.length, 0);
+  const writing = createReadScope({ bookId: 'a', mode: 'writing', chapterId: 'ac1' },
+    [{ kind: 'card', id: 'al' }, { kind: 'card', id: 'ae' }]);
+  const output = await readConnections(db, writing, 'al');
+  assert.deepEqual(output.beats, []);
+  assert.deepEqual(output.subjects, []);
+  assert.ok((await readConnections(db, writing, 'be')).error);
+  const global = await readConnections(db, createReadScope({ bookId: 'a', mode: 'global' }));
+  assert.ok(global.beats.length > 0);
+  db.close();
+}
+
 async function main() {
   await projectionChecks();
+  await connectionChecks();
   for (const upgrade of [false, true]) {
     const db = await schema(upgrade);
     await fixture(db);

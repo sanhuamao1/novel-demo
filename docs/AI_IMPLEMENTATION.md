@@ -51,6 +51,14 @@
 5. `emit_cards` 和 `ask_question` 是终结工具，不能与读取工具混在同一批调用中。
 6. 卡片草稿保存在消息元数据中，用户采纳逻辑位于 `src/lib/adoptCards.ts`。
 
+### 叙事编排
+
+- `emit_connections` 提交独立建议，`emit_cards` 继续提交卡片草稿。需要引用新卡时允许两者同批调用。新卡以本轮唯一 `draftKey` 引用，已有卡以真实 ID 引用。建议数组表示线内顺序，每项有独立 key、变化前后与影响。
+- 解析契约位于 `src/domain/narrative/connectionPlan.ts`。运行时检查引用是否属于当前范围及对应分类。写作和未绑定作品的会话不提供编排工具。
+- `read_connections` 仅筛选当前范围内两端均可见的关系。规划与全局范围可读取节点和追踪对象，写作范围只返回稳定关系，章节状态继续使用状态投影。工具参数不能改变范围。
+- 整理页通过 `src/db/repos/connectionReviews.ts` 在事务内验证并采纳。草稿和节点的持久化凭据绑定消息与临时键，删除后保留空引用以阻止重复创建。确认不改变事件章节或发生状态。
+- 新叙事线的 `initialState` 单独写入 `narrative_details`，其余正文沿用卡片模板。
+
 模板读取使用 `read_template`。工作阶段的 work 模板会预加载到会话系统上下文，同一会话不要重复读取。
 
 ## 任务状态

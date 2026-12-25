@@ -1,3 +1,5 @@
+import { validDraftReferences } from '../../../domain/narrative/connectionPlan';
+import { loadReadView } from '../../context/scope/readView';
 import {
   chatOnce,
   isConnectionError,
@@ -339,10 +341,18 @@ export function runAgent(args: AgentRunArgs): () => void {
         // the model response. Mixed batches are resolved below: execute every
         // read call, return an explicit deferred result for terminal calls, and
         // let the model submit its final result on the next step with the data.
+        const paired = terminalCalls.length === 2 && terminalCalls.some(c => c.function.name === 'emit_cards') &&
+          terminalCalls.some(c => c.function.name === 'emit_connections');
         const terminalCall = terminalCalls.length === 1 ? terminalCalls[0] : null;
         const proposedTerminal = terminalCall
           ? agentResultFromTerminal(terminalCall.function.name, terminalCall.function.arguments)
           : null;
+        const cardsCall = paired ? terminalCalls.find(c => c.function.name === 'emit_cards') : null;
+        const planCall = paired ? terminalCalls.find(c => c.function.name === 'emit_connections') : null;
+        const cardResult = cardsCall ? agentResultFromTerminal('emit_cards', cardsCall.function.arguments) : null;
+        const planResult = planCall ? agentResultFromTerminal('emit_connections', planCall.function.arguments) : null;
+        const pairedResult: AgentResult | null = cardResult?.kind === 'cards' && planResult?.kind === 'connections'
+          ? { ...planResult, items: cardResult.items } : null;
         const repeatedQuestion = proposedTerminal?.kind === 'question' &&
           resolvedQuestionTopic(taskState, proposedTerminal.question.topic);
         const isValidTerminalBatch =
@@ -351,18 +361,31 @@ export function runAgent(args: AgentRunArgs): () => void {
           readCalls.length === 0 &&
           !repeatedQuestion &&
           allowedToolNames.has(terminalCall.function.name);
-        if (isValidTerminalBatch && terminalCall) {
-          const terminal = terminalCall;
-          const agentResult = agentResultFromTerminal(
-            terminal.function.name,
-            terminal.function.arguments,
-          );
+        const validPair = !!pairedResult && readCalls.length === 0 &&
+          terminalCalls.every(c => allowedToolNames.has(c.function.name));
+        if ((isValidTerminalBatch && terminalCall) || validPair) {
+          const agentResult = validPair ? pairedResult : proposedTerminal;
+          if (agentResult?.kind === 'connections') {
+            const scope = args.toolContext.scope;
+            const view = scope ? await loadReadView(args.toolContext.db, scope) : null;
+            const validRefs = view && agentResult.plan.suggestions.every(s =>
+              (s.line.kind === 'draft' || view.cards.some(c => c.id === (s.line.kind === 'card' ? s.line.id : '') && c.placement === 'narrative')) &&
+              (s.event.kind === 'draft' || view.cards.some(c => c.id === (s.event.kind === 'card' ? s.event.id : '') && c.category_key === 'event')));
+            if (!validDraftReferences(agentResult.plan, agentResult.items) || !validRefs) {
+              if (forcedFinal) throw new Error('关联建议包含不可用的引用，请重新生成。');
+              working.push({ role: 'user', content: '关联建议包含不可用的卡片引用。请使用当前范围内真实 ID 或同轮草稿键重新提交。' });
+              continue;
+            }
+            if (cancelled) return;
+          }
           const preamble = stripToolCallMarkup(result.content ?? '').trim();
           let finalResult: AgentResult;
           if (!agentResult) {
             finalResult = { kind: 'text', text: stripToolCallMarkup(result.content) };
           } else if (!preamble || agentResult.kind === 'text') {
             finalResult = agentResult;
+          } else if (agentResult.kind === 'connections') {
+            finalResult = { ...agentResult, preamble };
           } else if (agentResult.kind === 'cards') {
             finalResult = { kind: 'cards', items: agentResult.items, preamble };
           } else {

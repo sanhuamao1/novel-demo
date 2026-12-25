@@ -179,6 +179,7 @@ function detectTerminal(fragment: string): 'cards' | 'question' | null {
   if (!name) {
     return null;
   }
+  if ('emit_connections'.startsWith(name) || name.startsWith('emit_connections')) return 'cards';
   if ('emit_cards'.startsWith(name) || name.startsWith('emit_cards')) {
     return 'cards';
   }
@@ -435,7 +436,7 @@ async function sendLocked(
   const requestConfig = { ...resolved.requestConfig, max_tokens: limitsForRequest.output };
 
   const allowedTools = supportsTools
-    ? getAgentTools({ bookId: current.book_id, stageKey: current.stage_key })
+    ? getAgentTools({ bookId: current.book_id, stageKey: current.stage_key, mode: config.readScope?.mode })
     : [];
   const allowedToolNames = allowedTools.map(item => item.function.name);
   const turnRefs = refs ?? (current.turn_count === 0 ? config.attachments : []);
@@ -667,7 +668,10 @@ async function sendLocked(
         ...(reasoningBuf ? { reasoning: reasoningBuf } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
       };
-      if (result?.kind === 'cards') {
+      if (result?.kind === 'connections') {
+        meta.items = result.items;
+        meta.plan = result.plan;
+      } else if (result?.kind === 'cards') {
         meta.items = result.items;
       } else if (result?.kind === 'question') {
         meta.question = result.question;

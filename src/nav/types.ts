@@ -3,6 +3,7 @@ export type RootStackParamList = {
   Main: { tab?: keyof TabParamList } | undefined;
   BookForm: undefined;
   BookIdea: { sessionId?: string } | undefined;
+  ConnectionReview: { messageId: string; bookId: string };
   CardDraftDetail: {
     messageId: string;
     index: number;

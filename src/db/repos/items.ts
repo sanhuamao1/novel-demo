@@ -133,10 +133,16 @@ export async function createItem(
     title?: string;
     content?: string;
     aliases?: string[];
+    initialState?: string;
     /** Pre-generated id (e.g. a character card referenced by a work card). */
     id?: string;
   },
 ): Promise<LoreItemRow> {
+  if (input.initialState !== undefined) {
+    const category = await queryOne<{ placement: string }>(db,
+      'SELECT placement FROM lore_categories WHERE id = ? AND book_id = ?', [input.categoryId, input.bookId]);
+    if (category?.placement !== 'narrative') throw new Error('只有叙事线可以设置初态。');
+  }
   const id = input.id?.trim() || makeId();
   const ts = now();
   const sort = await nextSort(db, 'lore_items', 'category_id = ?', [input.categoryId]);
@@ -150,6 +156,9 @@ export async function createItem(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [id, input.bookId, input.categoryId, title, content, aliases_json, sort, ts, ts],
   );
+  if (input.initialState !== undefined) {
+    await run(db, 'UPDATE narrative_details SET initial_state = ? WHERE line_id = ?', [input.initialState.trim(), id]);
+  }
   return {
     id,
     book_id: input.bookId,

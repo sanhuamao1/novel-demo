@@ -372,7 +372,7 @@ export async function adoptDraftIntoBook(
     const title = card.categoryName === '作品' && bookTitle ? bookTitle : card.title;
     // Valid ids update the existing card in place; unknown/foreign ids fall
     // back to create inside `adoptCards`.
-    return [{ categoryId, title, contentMd: card.contentMd, id: card.id }];
+    return [{ categoryId, title, contentMd: card.contentMd, id: card.id, initialState: card.initialState }];
   });
   const result = await adoptCards(db, { bookId, items });
   return result.items.map(item => ({ kind: 'card', id: item.id }));

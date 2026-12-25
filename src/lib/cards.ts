@@ -12,6 +12,10 @@ export type ParsedCard = {
    * Absent = create a new card with a generated id.
    */
   id?: string;
+  /** 本轮关联建议引用的临时键，不写入卡片。 */
+  draftKey?: string;
+  /** 新叙事线的结构化初态。 */
+  initialState?: string;
   /** Category name as returned by the model (resolved to a real id at adopt time). */
   categoryName: string;
   title: string;
@@ -133,6 +137,10 @@ export function normalizeCard(entry: unknown): ParsedCard | null {
     title: title || UNTITLED,
     contentMd,
   };
+  const initialState = asString(source.initialState).trim();
+  if (initialState) card.initialState = initialState;
+  const draftKey = asString(source.draftKey).trim();
+  if (draftKey) card.draftKey = draftKey;
   const id = asString(source.id).trim();
   if (id) {
     card.id = id;
