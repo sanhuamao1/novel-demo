@@ -6,7 +6,7 @@ import {
   useState,
   type ComponentRef,
 } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,8 +16,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { GridCard } from '../../components/GridCard';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
-import { SearchInput } from '../../components/SearchInput';
+import { TopTabBar } from '../../components/TopTabBar';
 import { getDb } from '../../db/db';
 import { listCategories } from '../../db/repos/categories';
 import { listNarrativeBeatCounts } from '../../db/repos/narrativeCatalog';
@@ -30,10 +29,9 @@ import type { CategoryRow, LoreItemRow } from '../../db/types';
 import { useCardActions } from '../../hooks/useCardActions';
 import { CATEGORY } from '../../lib/keys';
 import { previewText } from '../../lib/plaintext';
-import { EventIcon, NarrativeIcon, OutlineIcon } from '../../nav/TabIcons';
 import type { OutlineStackParamList } from '../../nav/types';
 import { useCurrentBook } from '../../state/CurrentBookContext';
-import { colors, fontSize, radius, spacing } from '../../theme/tokens';
+import { colors, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<OutlineStackParamList, 'OutlineHome'>;
 
@@ -68,13 +66,6 @@ function makeCell(item: LoreItemRow, categoryId: string, chip: string): GridCell
   };
 }
 
-/**
- * 规划 tab. A left rail of three zone icons (大纲 / 叙事 / 事件) selects the
- * zone; the whole zone renders as one two-column grid of cards. Each card shows
- * a title, a 2-line preview, and a category-name chip at the bottom. The 大纲
- * zone shows the 总纲 document + 篇纲 cards; the 叙事 zone's ＋ opens a category
- * popover. (章纲 now lives on the chapter itself, not here.)
- */
 export function OutlineHomeScreen() {
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
@@ -85,8 +76,8 @@ export function OutlineHomeScreen() {
   const [zone, setZone] = useState<Zone>('outline');
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [cells, setCells] = useState<GridCell[]>([]);
+  const loadVersion = useRef(0);
 
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
 
@@ -115,9 +106,8 @@ export function OutlineHomeScreen() {
     [categories],
   );
 
-  const searchable = zone !== 'outline';
-
   const loadCells = useCallback(async () => {
+    const request = ++loadVersion.current;
     if (!bookId) {
       setCategories([]);
       setCells([]);
@@ -125,6 +115,7 @@ export function OutlineHomeScreen() {
     }
     const db = await getDb();
     const cats = await listCategories(db, bookId);
+    if (request !== loadVersion.current) return;
     setCategories(cats);
 
     const pushDoc = async (cat: CategoryRow) => {
@@ -175,7 +166,7 @@ export function OutlineHomeScreen() {
         out.push(...group);
       }
     }
-    setCells(out);
+    if (request === loadVersion.current) setCells(out);
   }, [bookId, zone]);
 
   const reload = useCallback(async () => {
@@ -205,7 +196,6 @@ export function OutlineHomeScreen() {
       }
       setZone(next);
       setQuery('');
-      setSearchOpen(false);
     },
     [zone],
   );
@@ -311,100 +301,23 @@ export function OutlineHomeScreen() {
         : undefined;
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.actionsRow}>
-        {searchOpen && searchable ? (
-          <>
-            <SearchInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="搜索本区标题或正文"
-              autoFocus
-              style={styles.headerSearch}
-            />
-            <Pressable
-              onPress={() => {
-                setQuery('');
-                setSearchOpen(false);
-              }}
-              hitSlop={10}>
-              <CloseIcon color={colors.textMuted} />
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <View style={styles.zoneToggle}>
-              <Pressable
-                onPress={() => switchZone('outline')}
-                hitSlop={8}
-                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
-                accessibilityRole="button"
-                accessibilityLabel="大纲">
-                {width >= 420 ? <OutlineIcon
-                  color={zone === 'outline' ? colors.accent : colors.textMuted}
-                  size={20}
-                  focused={zone === 'outline'}
-                /> : null}
-                <Text style={[styles.zoneLabel, zone === 'outline' && styles.zoneActive]}>大纲</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => switchZone('narrative')}
-                hitSlop={8}
-                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
-                accessibilityRole="button"
-                accessibilityLabel="叙事线">
-                {width >= 420 ? <NarrativeIcon
-                  color={zone === 'narrative' ? colors.accent : colors.textMuted}
-                  size={20}
-                  focused={zone === 'narrative'}
-                /> : null}
-                <Text style={[styles.zoneLabel, zone === 'narrative' && styles.zoneActive]}>叙事</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => switchZone('event')}
-                hitSlop={8}
-                style={({ pressed }) => [styles.zoneButton, pressed && styles.zoneTogglePressed]}
-                accessibilityRole="button"
-                accessibilityLabel="事件">
-                {width >= 420 ? <EventIcon
-                  color={zone === 'event' ? colors.accent : colors.textMuted}
-                  size={20}
-                  focused={zone === 'event'}
-                /> : null}
-                <Text style={[styles.zoneLabel, zone === 'event' && styles.zoneActive]}>事件</Text>
-              </Pressable>
-            </View>
-            <View style={styles.actionsRight}>
-              {searchable ? (
-                <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
-                  <SearchIcon color={colors.textMuted} />
-                </Pressable>
-              ) : null}
-              {zone === 'narrative' ? (
-                <Pressable
-                  ref={addRef}
-                  onPress={openNarrativeAdd}
-                  hitSlop={10}
-                  style={styles.addButton}>
-                  <Text style={styles.addButtonText}>＋</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() =>
-                    addCategoryId &&
-                    handleAddTo(addCategoryId).catch(error =>
-                      console.log('[Moxia] add outline item failed', error),
-                    )
-                  }
-                  hitSlop={10}
-                  style={styles.addButton}>
-                  <Text style={styles.addButtonText}>＋</Text>
-                </Pressable>
-              )}
-            </View>
-          </>
-        )}
-      </View>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <TopTabBar<Zone>
+        tabs={[{ id: 'outline', name: '大纲' }, { id: 'narrative', name: '叙事线' }, { id: 'event', name: '事件' }]}
+        activeId={zone}
+        onChange={switchZone}
+        query={query}
+        onQuery={setQuery}
+        placeholder="搜索本区标题或正文"
+        addRef={addRef}
+        addLabel={zone === 'outline' ? '新建篇纲' : zone === 'event' ? '新建事件' : '新建叙事线'}
+        onAdd={() => {
+          if (zone === 'narrative') return openNarrativeAdd();
+          if (addCategoryId) {
+            handleAddTo(addCategoryId).catch(error => console.log('[Moxia] add outline item failed', error));
+          }
+        }}
+      />
 
       {visible.length === 0 ? (
         <EmptyState
@@ -471,59 +384,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    minHeight: 36 + spacing.md * 2,
-  },
-  actionsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.lg,
-    marginLeft: 'auto',
-  },
-  zoneToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-  },
-  zoneButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-  },
-  zoneLabel: { color: colors.textMuted, fontSize: fontSize.xs },
-  zoneActive: { color: colors.accent, fontWeight: '700' },
-  zoneTogglePressed: {
-    opacity: 0.7,
-  },
-  headerSearch: {
-    flex: 1,
-  },
-  addButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  addButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-    lineHeight: 22,
   },
   listContent: {
     paddingHorizontal: spacing.lg,

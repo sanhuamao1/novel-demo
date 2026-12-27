@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { AddButton, ScreenHeader } from '../../components/ScreenHeader';
 import { useToast } from '../../components/Toast';
+import { getSetting, setSetting, SETTING_AUTO_TEMPLATE } from '../../db/repos/settings';
 import { getDb } from '../../db/db';
 import {
   deleteTemplate,
@@ -23,12 +24,17 @@ export function TemplateListScreen() {
   const navigation = useNavigation<Nav>();
   const toast = useToast();
 
+  const [autoTemplate, setAutoTemplate] = useState(true);
   const [templates, setTemplates] = useState<TemplateWithUsage[]>([]);
   const [deleting, setDeleting] = useState<TemplateWithUsage | null>(null);
 
   const load = useCallback(async () => {
     const db = await getDb();
-    const rows = await listWithUsage(db);
+    const [rows, preference] = await Promise.all([
+      listWithUsage(db),
+      getSetting(db, SETTING_AUTO_TEMPLATE),
+    ]);
+    setAutoTemplate(preference !== 'off');
     setTemplates(rows);
   }, []);
 
@@ -37,6 +43,15 @@ export function TemplateListScreen() {
       load().catch(error => console.log('[Moxia] load templates failed', error));
     }, [load]),
   );
+
+  async function toggleTemplate(enabled: boolean) {
+    try {
+      await setSetting(await getDb(), SETTING_AUTO_TEMPLATE, enabled ? 'on' : 'off');
+      setAutoTemplate(enabled);
+    } catch {
+      toast.error('保存模板设置失败。');
+    }
+  }
 
   const handleCreate = useCallback(() => {
     navigation.navigate('TemplateEdit', {});
@@ -94,6 +109,10 @@ export function TemplateListScreen() {
     <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
       <ScreenHeader title="骨架模板" right={<AddButton onPress={handleCreate} />} />
 
+      <View style={styles.preference}>
+        <Text style={styles.name}>新建卡片时自动插入模板</Text>
+        <Switch accessibilityLabel="新建卡片时自动插入模板" value={autoTemplate} onValueChange={toggleTemplate} />
+      </View>
       {templates.length === 0 ? (
         <EmptyState title="还没有模板" body="点击右上角 ＋ 新建。" />
       ) : (
@@ -131,6 +150,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  preference: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
   list: {
     paddingHorizontal: spacing.lg,

@@ -23,8 +23,7 @@ import { ChevronIcon } from '../../components/CopyIcon';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
-import { SearchInput } from '../../components/SearchInput';
+import { TopTabBar } from '../../components/TopTabBar';
 import { getDb } from '../../db/db';
 import { getVolumeCategory } from '../../db/repos/categories';
 import {
@@ -168,7 +167,6 @@ export function ChapterListScreen() {
   const [statusFilter, setStatusFilter] = useState<ChapterFilter['status']>('all');
   const [listView, setListView] = useState<ListView>('body');
   const [query, setQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
 
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
@@ -449,9 +447,10 @@ export function ChapterListScreen() {
     await cardActions.remove(target);
   }, [deletingVolume, cardActions]);
 
+  const newChapter = { label: '新建章', onPress: () => handleAddChapter(null) };
+  const newOutline = { label: '新建章纲', onPress: () => handleAddOutline(null) };
   const addMenuItems: ActionSheetItem[] = [
-    { label: '新建章', onPress: () => handleAddChapter(null) },
-    { label: '新建章纲', onPress: () => handleAddOutline(null) },
+    ...(listView === 'body' ? [newChapter, newOutline] : [newOutline, newChapter]),
     { label: '新建篇', onPress: () => handleAddVolume() },
   ];
 
@@ -598,75 +597,32 @@ export function ChapterListScreen() {
   const empty = entries.length === 0;
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.actionsRow}>
-        {searchOpen ? (
-          <>
-            <SearchInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="搜索标题或正文"
-              autoFocus
-              style={styles.headerSearch}
-            />
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <TopTabBar<ListView>
+        tabs={[{ id: 'body', name: '正文' }, { id: 'outline', name: '章纲' }]}
+        activeId={listView}
+        onChange={setListView}
+        query={query}
+        onQuery={setQuery}
+        placeholder="搜索章节标题、正文或章纲"
+        addLabel="新建章节、章纲或篇"
+        onAdd={() => setAddMenuOpen(true)}
+      />
+      <View style={styles.filterRow}>
+        {FILTERS.map(filter => {
+          const active = filter.key === statusFilter;
+          return (
             <Pressable
-              onPress={() => {
-                setQuery('');
-                setSearchOpen(false);
-              }}
-              hitSlop={10}>
-              <CloseIcon color={colors.textMuted} />
+              key={filter.key}
+              onPress={() => setStatusFilter(filter.key)}
+              style={[styles.filterPill, active && styles.filterPillActive]}>
+              <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                {filter.label}
+              </Text>
             </Pressable>
-          </>
-        ) : (
-          <>
-            <View style={styles.viewToggle}>
-              {(['body', 'outline'] as ListView[]).map(v => {
-                const active = v === listView;
-                return (
-                  <Pressable
-                    key={v}
-                    onPress={() => setListView(v)}
-                    style={[styles.viewToggleBtn, active && styles.viewToggleBtnActive]}>
-                    <Text style={[styles.viewToggleText, active && styles.viewToggleTextActive]}>
-                      {v === 'body' ? '章节' : '章纲'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <View style={styles.actionsRight}>
-              <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
-                <SearchIcon color={colors.textMuted} />
-              </Pressable>
-              <Pressable
-                onPress={() => setAddMenuOpen(true)}
-                hitSlop={10}
-                style={styles.addButton}>
-                <Text style={styles.addButtonText}>＋</Text>
-              </Pressable>
-            </View>
-          </>
-        )}
+          );
+        })}
       </View>
-
-      {searchOpen ? null : (
-        <View style={styles.filterRow}>
-          {FILTERS.map(filter => {
-            const active = filter.key === statusFilter;
-            return (
-              <Pressable
-                key={filter.key}
-                onPress={() => setStatusFilter(filter.key)}
-                style={[styles.filterPill, active && styles.filterPillActive]}>
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                  {filter.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
 
       {empty ? (
         <EmptyState
@@ -773,58 +729,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  actionsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.lg,
-    marginLeft: 'auto',
-  },
-  headerSearch: {
-    flex: 1,
-  },
-  viewToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-  },
-  viewToggleBtn: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-  },
-  viewToggleBtnActive: {
-    backgroundColor: colors.accent,
-  },
-  viewToggleText: {
-    color: colors.textMuted,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  viewToggleTextActive: {
-    color: colors.onAccent,
-  },
   filterRow: {
+    paddingTop: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
-  },
-  filterPills: {
-    flexDirection: 'row',
-    flexShrink: 1,
-    gap: spacing.sm,
   },
   filterPill: {
     borderRadius: radius.sm,
@@ -833,7 +744,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   filterPillActive: {
-    backgroundColor: colors.accent,
+    backgroundColor: 'rgba(56,189,248,0.15)',
   },
   filterText: {
     color: colors.textMuted,
@@ -841,21 +752,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   filterTextActive: {
-    color: colors.onAccent,
-  },
-  addButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  addButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-    lineHeight: 22,
+    color: colors.accent,
   },
   listContent: {
     paddingHorizontal: spacing.lg,

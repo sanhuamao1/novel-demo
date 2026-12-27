@@ -26,7 +26,8 @@ type Props = {
   content: string;
   onClose: () => void;
   /** Called after a confirmed save (replaces previous mentions). */
-  onSaved: () => void;
+  onSaved?: () => void;
+  autoScan?: boolean;
 };
 
 type DraftRow = {
@@ -51,6 +52,7 @@ export function MentionDrawer({
   content,
   onClose,
   onSaved,
+  autoScan = false,
 }: Props) {
   const toast = useToast();
   const [savedRows, setSavedRows] = useState<ContentMentionRow[]>([]);
@@ -68,45 +70,14 @@ export function MentionDrawer({
     return map;
   }, [targets]);
 
-  const loadExisting = useCallback(async () => {
-    setLoading(true);
-    try {
-      const db = await getDb();
-      const [rows, allTargets] = await Promise.all([
-        listMentionsForSource(db, sourceType, sourceId),
-        listMentionTargets(db, bookId),
-      ]);
-      setSavedRows(rows);
-      setTargets(allTargets);
-    } catch (error) {
-      console.log('[Moxia] load mentions failed', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [bookId, sourceType, sourceId]);
-
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    setResults(null);
-    setScanning(false);
-    setSaving(false);
-    setSavedRows([]);
-    setTargets([]);
-    loadExisting().catch(() => {});
-  }, [visible, loadExisting]);
-
   const activeSaved = useMemo(
     () => (visible ? activeMentions(content, savedRows) : []),
     [visible, content, savedRows],
   );
 
-  const handleScan = useCallback(async () => {
-    if (scanning) {
-      return;
-    }
-    setScanning(true);
+  const load = useCallback(async (scan: boolean) => {
+    if (scan) setScanning(true);
+    else setLoading(true);
     try {
       const db = await getDb();
       const [allTargets, saved] = await Promise.all([
@@ -115,6 +86,7 @@ export function MentionDrawer({
       ]);
       setTargets(allTargets);
       setSavedRows(saved);
+      if (!scan) return;
       const candidatesTargets =
         sourceType === 'lore_item'
           ? allTargets.filter(target => target.id !== sourceId)
@@ -150,11 +122,20 @@ export function MentionDrawer({
       );
     } catch (error) {
       console.log('[Moxia] scan mentions failed', error);
-      toast.error('识别失败，请稍后重试。');
+      toast.error(scan ? '识别失败，请稍后重试。' : '加载引用失败，请稍后重试。');
     } finally {
+      setLoading(false);
       setScanning(false);
     }
-  }, [scanning, bookId, sourceType, sourceId, content, toast]);
+  }, [bookId, sourceType, sourceId, content, toast]);
+
+  useEffect(() => {
+    if (!visible) return;
+    setResults(null);
+    setSavedRows([]);
+    setTargets([]);
+    load(autoScan);
+  }, [visible, autoScan, load]);
 
   const checkedCount = useMemo(() => {
     if (!results) {
@@ -222,7 +203,7 @@ export function MentionDrawer({
         mentions,
       });
       toast.success(mentions.length > 0 ? `已关联 ${checkedCount} 张卡片` : '已清空引用');
-      onSaved();
+      onSaved?.();
       onClose();
     } catch (error) {
       console.log('[Moxia] save mentions failed', error);
@@ -252,9 +233,9 @@ export function MentionDrawer({
       <View style={styles.scanRow}>
         <Pressable
           onPress={() => {
-            handleScan().catch(error => console.log('[Moxia] scan mentions failed', error));
+            load(true);
           }}
-          disabled={scanning}
+          disabled={scanning || loading}
           hitSlop={6}
           accessibilityRole="button"
           style={({ pressed }) => [
@@ -273,7 +254,7 @@ export function MentionDrawer({
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled>
         {!scanned ? (
-          loading ? (
+          loading || scanning ? (
             <Text style={styles.empty}>加载中…</Text>
           ) : activeSaved.length === 0 ? (
             <Text style={styles.empty}>还没有确认的引用。点击「识别引用」开始扫描。</Text>

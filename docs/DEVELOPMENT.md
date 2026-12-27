@@ -21,6 +21,19 @@ adb reverse tcp:8081 tcp:8081
 
 修改 JS/TS 后可热更新。修改原生代码或原生依赖后重新构建。调试日志可用 `adb logcat -t 400 | Select-String "ReactNativeJS|FATAL|AndroidRuntime"`。真机连不上 Metro 时检查服务和端口转发。
 
+### Android 独立安装包
+
+在仓库根目录执行以下命令。Release 包内置 JS 和资源，拔掉 USB 后可以独立启动。在线 AI 功能仍需网络和模型配置。
+
+```powershell
+adb devices -l
+Push-Location android
+try { .\gradlew.bat :app:assembleRelease } finally { Pop-Location }
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+当前默认构建 arm64-v8a，包名为 `com.moxia.app`。本机测试用 Release 与 Debug 共用调试签名，正式分发前需配置正式签名。覆盖安装使用 `-r` 保留应用数据。遇到签名冲突时先核对原签名，避免卸载导致本地作品丢失。
+
 Android Release 使用 `npm run android:release`，签名配置见 Android 工程。iOS 使用 `npm run ios`。
 
 ## 检查与评估

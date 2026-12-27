@@ -100,9 +100,8 @@ export async function getDocumentItem(db: Executor, categoryId: string): Promise
 /**
  * Document categories must always have exactly one card. If the row is missing
  * (e.g. legacy data), create an empty one so the grid entry is never a dead
- * end. No skeleton body is prefilled — `card_template_id` is only used as an AI
- * generation reference. Card-type categories are not backfilled here — returns
- * `null` for them so callers never fabricate a phantom card named after the
+ * end. Templates are applied in the editor. Card-type categories return
+ * `null` so callers never fabricate a phantom card named after the
  * category.
  */
 export async function ensureDocumentItem(

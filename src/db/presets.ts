@@ -72,4 +72,4 @@ export function getPresetCategory(key: string): PresetCategory | null {
 }
 
 /** Recorded preset version. Template updates are targeted in seed. */
-export const PRESET_VERSION = 66;
+export const PRESET_VERSION = 67;

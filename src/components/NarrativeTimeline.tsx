@@ -7,7 +7,7 @@ export function NarrativeTimeline({ beats, busy, onOpen, onEdit, onMove, onRemov
   onOpen: (id: string) => void; onEdit: (beat: NarrativeBeatView) => void;
   onMove: (index: number, delta: number) => void; onRemove: (id: string) => void; onAdd: () => void;
 }) {
-  return <NarrativeSection title="关联事件 · 线内顺序">
+  return <NarrativeSection title="发展历程">
     {!beats.length ? <NarrativeHint>尚未关联事件。选择已有事件后填写变化。</NarrativeHint> : null}
     {beats.map((beat, index) => <NarrativeRow key={beat.id}
       title={String(index + 1).padStart(2, '0') + ' · ' + beat.event_title}

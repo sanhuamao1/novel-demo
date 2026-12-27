@@ -16,12 +16,12 @@ export const LEGACY_TEMPLATE_HASHES: Record<string, readonly string[]> = {
   outline_overall: ['afccc0da'],
   outline_volume: ['e00fbbce'],
   event: ['6c2cc444', 'b0a2891a'],
-  narrative_goal: ['b16bcac4', 'f1f60e03', '1c20cd1f'],
-  narrative_relation: ['b9a791dc', '46ff033b', '722a9866'],
-  narrative_growth: ['996ce1b5', 'a8464d89', 'f9df6938'],
-  narrative_suspense: ['b37bd0ef', '7c78a06e', 'a3d2edc5'],
-  narrative_world: ['81b42ac7', '46eff7f7', 'df300763'],
-  narrative_theme: ['312c1dc9', '760474e5', '518d25c4'],
+  narrative_goal: ['b16bcac4', 'f1f60e03', '1c20cd1f', '4b42da32'],
+  narrative_relation: ['b9a791dc', '46ff033b', '722a9866', '51e4ae8b'],
+  narrative_growth: ['996ce1b5', 'a8464d89', 'f9df6938', '9d6befe6'],
+  narrative_suspense: ['b37bd0ef', '7c78a06e', 'a3d2edc5', 'ac904e11'],
+  narrative_world: ['81b42ac7', '46eff7f7', 'df300763', '11b1456f'],
+  narrative_theme: ['312c1dc9', '760474e5', '518d25c4', 'd09abf9a'],
 };
 
 /**

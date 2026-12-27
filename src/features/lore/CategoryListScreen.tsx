@@ -10,7 +10,6 @@ import {
   FlatList,
   Pressable,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -20,19 +19,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetItem } from '../../components/ActionSheet';
-import {
-  ADD_TAB_ID,
-  CategoryTabs,
-  type TabAnchor,
-  type TabItem,
-} from '../../components/CategoryTabs';
+import { CategorySheet } from './CategorySheet';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Popover, type PopoverItem } from '../../components/Popover';
 import { PromptDialog } from '../../components/PromptDialog';
-import { CloseIcon, SearchIcon } from '../../components/SearchIcon';
-import { SearchInput } from '../../components/SearchInput';
+import { TopTabBar } from '../../components/TopTabBar';
 import { PinIcon } from '../../components/PinIcon';
 import { GridCard } from '../../components/GridCard';
 import { getDb } from '../../db/db';
@@ -61,10 +54,9 @@ import { CATEGORY } from '../../lib/keys';
 import { previewText } from '../../lib/plaintext';
 import { buildCategoryGeneratePrefill } from '../../ai';
 import type { LoreStackParamList, TabParamList } from '../../nav/types';
-import { SettingsIcon } from '../../nav/TabIcons';
 import { useCurrentBook } from '../../state/CurrentBookContext';
 import { useCardActions } from '../../hooks/useCardActions';
-import { colors, fontSize, radius, spacing } from '../../theme/tokens';
+import { colors, spacing } from '../../theme/tokens';
 
 type Nav = NativeStackNavigationProp<LoreStackParamList, 'CategoryList'>;
 type Route = RouteProp<LoreStackParamList, 'CategoryList'>;
@@ -78,20 +70,7 @@ const itemKeyExtractor = (item: LoreItemRow) => item.id;
 const docKeyExtractor = (entry: LoreDocumentEntry) => entry.itemId ?? entry.categoryId;
 const PIN_LEADING = <PinIcon color={colors.accent} size={13} />;
 
-/** A stand-in category so `CategoryTabs` can render the 文档 aggregate tab. */
-const DOCS_TAB: CategoryRow = {
-  id: DOCS_TAB_ID,
-  book_id: null,
-  name: '文档',
-  icon: 'file',
-  placement: 'lore',
-  view: 'document',
-  card_template_id: null,
-  key: null,
-  sort: -1,
-  created_at: 0,
-  updated_at: 0,
-};
+const DOCS_TAB = { id: DOCS_TAB_ID, name: '文档', icon: 'file' };
 
 export function CategoryListScreen() {
   const navigation = useNavigation<Nav>();
@@ -107,15 +86,14 @@ export function CategoryListScreen() {
     route.params?.categoryId ?? '',
   );
   const activeCategoryIdRef = useRef(activeCategoryId);
+  const loadVersion = useRef(0);
   activeCategoryIdRef.current = activeCategoryId;
   const [items, setItems] = useState<LoreItemRow[]>([]);
   const [generatorTarget, setGeneratorTarget] = useState<{
     prefill: string;
   } | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [moreAnchor, setMoreAnchor] = useState<TabAnchor | null>(null);
-  const [moreHidden, setMoreHidden] = useState<TabItem[]>([]);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
 
   const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
   const [menuItem, setMenuItem] = useState<LoreItemRow | null>(null);
@@ -131,15 +109,17 @@ export function CategoryListScreen() {
     () => categories.filter(c => c.view === 'card'),
     [categories],
   );
-  const tabRows = useMemo<CategoryRow[]>(() => [DOCS_TAB, ...cardCats], [cardCats]);
+  const tabRows = useMemo(() => [DOCS_TAB, ...cardCats], [cardCats]);
   const isDocsTab = activeCategoryId === DOCS_TAB_ID;
 
   // Only document categories with a backing card are listed; the built-in
   // 作品/世界观 categories surface as add-options when still missing.
-  const visibleDocs = useMemo(
-    () => docEntries.filter(entry => entry.itemId !== null),
-    [docEntries],
-  );
+  const deferredQuery = useDeferredValue(query);
+  const visibleDocs = useMemo(() => {
+    const term = deferredQuery.trim().toLowerCase();
+    return docEntries.filter(entry => entry.itemId && (!term ||
+      [entry.title, entry.categoryName, entry.contentMd].some(text => text.toLowerCase().includes(term))));
+  }, [docEntries, deferredQuery]);
   const missingBuiltins = useMemo(
     () =>
       docEntries.filter(
@@ -152,6 +132,7 @@ export function CategoryListScreen() {
 
   const load = useCallback(
     async (overrideCategoryId?: string) => {
+      const request = ++loadVersion.current;
       const db = await getDb();
       const cats = bookId ? await listLoreCategories(db, bookId) : [];
       const cardIds = new Set(cats.filter(c => c.view === 'card').map(c => c.id));
@@ -159,6 +140,7 @@ export function CategoryListScreen() {
       const valid = new Set<string>([DOCS_TAB_ID, ...cardIds]);
       const normalize = (id: string) => (docIds.has(id) ? DOCS_TAB_ID : id);
       const remembered = bookId ? await getLoreActiveCategoryId(db, bookId) : null;
+      if (request !== loadVersion.current) return;
       const requested = overrideCategoryId ?? activeCategoryIdRef.current;
 
       let resolvedId = '';
@@ -191,7 +173,9 @@ export function CategoryListScreen() {
       if (resolvedId === DOCS_TAB_ID) {
         // Lore documents (作品 / 世界观) are user-created on demand; categories
         // without a backing card simply don't show until the user adds them.
-        setDocEntries(bookId ? await listLoreDocuments(db, bookId) : []);
+        const documents = bookId ? await listLoreDocuments(db, bookId) : [];
+        if (request !== loadVersion.current) return;
+        setDocEntries(documents);
         setItems([]);
         setGeneratorTarget(null);
         return;
@@ -201,7 +185,8 @@ export function CategoryListScreen() {
       const cat = cats.find(c => c.id === resolvedId) ?? null;
       setGeneratorTarget(cat ? { prefill: buildCategoryGeneratePrefill(cat) } : null);
       if (cat && resolvedId) {
-        setItems(await listByCategory(db, resolvedId));
+        const rows = await listByCategory(db, resolvedId);
+        if (request === loadVersion.current) setItems(rows);
       } else {
         setItems([]);
       }
@@ -221,8 +206,9 @@ export function CategoryListScreen() {
         return;
       }
       setActiveCategoryId(id);
+      setItems([]);
+      setGeneratorTarget(null);
       setQuery('');
-      setSearchOpen(false);
       load(id).catch(error => console.log('[Moxia] load category failed', error));
     },
     [load],
@@ -240,7 +226,6 @@ export function CategoryListScreen() {
     return map;
   }, [items]);
 
-  const deferredQuery = useDeferredValue(query);
   const visible = useMemo(() => {
     const term = deferredQuery.trim().toLowerCase();
     if (!term) {
@@ -497,101 +482,38 @@ export function CategoryListScreen() {
     [docMetaByCategoryId, openDocument],
   );
 
-  const searchActive = !isDocsTab && searchOpen;
-
-  const moreItems: PopoverItem[] = useMemo(
-    () =>
-      moreHidden.map(tab =>
-        tab.id === ADD_TAB_ID
-          ? {
-              key: 'add',
-              label: '添加分类',
-              icon: <Text style={styles.moreAddGlyph}>＋</Text>,
-              onPress: () => navigation.navigate('CategoryEdit', {}),
-            }
-          : {
-              key: tab.id,
-              label: tab.name,
-              icon: <CategoryIcon name={tab.icon} size={16} color={colors.text} />,
-              active: tab.id === activeCategoryId,
-              onPress: () => switchCategory(tab.id),
-            },
-      ),
-    [moreHidden, activeCategoryId, switchCategory, navigation],
-  );
-
   return (
-    <View style={[styles.container, { paddingTop: insets.top + spacing.md }]}>
-      <View style={styles.header}>
-        {searchActive ? (
-          <View style={styles.searchRow}>
-            <SearchInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="搜索本分类标题或正文"
-              autoFocus
-              style={styles.searchInput}
-            />
-            <Pressable
-              onPress={() => {
-                setQuery('');
-                setSearchOpen(false);
-              }}
-              hitSlop={10}>
-              <CloseIcon color={colors.textMuted} />
-            </Pressable>
-          </View>
-        ) : (
-          <>
-            <CategoryTabs
-              categories={tabRows}
-              activeId={activeCategoryId}
-              onChange={switchCategory}
-              onAdd={() => navigation.navigate('CategoryEdit', {})}
-              onOpenMore={(anchor, hidden) => {
-                setMoreHidden(hidden);
-                setMoreAnchor(anchor);
-              }}
-            />
-            <View style={styles.actionRow}>
-              <View style={styles.actionsLeft}>
-                {!isDocsTab ? (
-                  <Pressable onPress={() => setSearchOpen(true)} hitSlop={10}>
-                    <SearchIcon color={colors.textMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <View style={styles.actionsRight}>
-                {isDocsTab ? null : (
-                  <Pressable
-                    onPress={() =>
-                      activeCategoryId &&
-                      navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
-                    }
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="编辑分类">
-                    <SettingsIcon color={colors.textMuted} size={22} />
-                  </Pressable>
-                )}
-                <Pressable
-                  ref={addRef}
-                  onPress={handleAddPress}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={isDocsTab ? '新建文档' : '新建卡片'}
-                  style={styles.addButton}>
-                  <Text style={styles.addButtonText}>＋</Text>
-                </Pressable>
-              </View>
-            </View>
-          </>
-        )}
-      </View>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <TopTabBar
+        tabs={tabRows}
+        activeId={activeCategoryId}
+        onChange={switchCategory}
+        onExpand={() => setCategoriesOpen(true)}
+        query={query}
+        onQuery={setQuery}
+        placeholder={isDocsTab ? '搜索文档标题或正文' : '搜索本分类标题或正文'}
+        addRef={addRef}
+        onAdd={handleAddPress}
+        addLabel={isDocsTab ? '新建文档' : '新建卡片'}
+      />
+      <CategorySheet
+        visible={categoriesOpen}
+        tabs={tabRows}
+        activeId={activeCategoryId}
+        onClose={() => setCategoriesOpen(false)}
+        onSelect={switchCategory}
+        onAdd={() => navigation.navigate('CategoryEdit', {})}
+        onEdit={activeCategoryId && !isDocsTab
+          ? () => navigation.navigate('CategoryEdit', { categoryId: activeCategoryId })
+          : undefined}
+      />
 
       {isDocsTab ? (
         visibleDocs.length === 0 ? (
-          <EmptyState title="还没有文档" body="点击右上角 ＋ 新建一篇文档。" />
+          <EmptyState
+            title={query.trim() ? '没有匹配的文档' : '还没有文档'}
+            body={query.trim() ? '换个关键词试试。' : '点击右上角 ＋ 新建一篇文档。'}
+          />
         ) : (
           <FlatList
             data={visibleDocs}
@@ -636,18 +558,6 @@ export function CategoryListScreen() {
         right={
           addAnchor
             ? Math.max(spacing.lg, width - (addAnchor.x + addAnchor.w))
-            : spacing.lg
-        }
-      />
-
-      <Popover
-        visible={moreAnchor !== null}
-        items={moreItems}
-        onClose={() => setMoreAnchor(null)}
-        top={moreAnchor ? moreAnchor.y + moreAnchor.h + 6 : 0}
-        right={
-          moreAnchor
-            ? Math.max(spacing.lg, width - (moreAnchor.x + moreAnchor.w))
             : spacing.lg
         }
       />
@@ -709,56 +619,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  header: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingTop: spacing.xs,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.sm,
-  },
-  actionsLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  actionsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  moreAddGlyph: {
-    color: colors.text,
-    fontSize: fontSize.md,
-    fontWeight: '800',
-  },
-  searchInput: {
-    flex: 1,
-  },
-  addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  addButtonText: {
-    color: colors.onAccent,
-    fontSize: fontSize.lg,
-    fontWeight: '800',
-    lineHeight: 20,
   },
   listContent: {
     paddingHorizontal: spacing.lg,

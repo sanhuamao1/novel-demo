@@ -216,7 +216,11 @@ export function BookIdeaScreen() {
   } = useIdeaSeeds(seedModel);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // A loading spinner unmounts FlatList and loses the offset on return from detail.
+    const previousId = resolvedSessionIdRef.current;
+    if (!previousId || (sessionIdParam && sessionIdParam !== previousId)) {
+      setLoading(true);
+    }
     const db = await getDb();
     const [aiConfigured, nextConfigs, last] = await Promise.all([
       isAiConfigured(db),
@@ -233,21 +237,23 @@ export function BookIdeaScreen() {
     if (!target) {
       target = await openSession(null, { stageKey: 'work' });
     }
-    resolvedSessionIdRef.current = target.id;
     const [rows, cards, traceRows] = await Promise.all([
       listMessages(db, target.id),
       collectAdoptedCards(db, target.id),
       listTracesBySession(db, target.id),
     ]);
+    if (target.id !== previousId) {
+      stickToBottomRef.current = true;
+      setStreaming(false);
+    }
+    resolvedSessionIdRef.current = target.id;
     setSession(target);
     setMessages(rows);
     setTracesByMessage(groupTraces(traceRows));
     setCanCreate(hasWorkCard(cards));
-    setStreaming(false);
     clearSeeds();
     seedsRequestedRef.current = rows.length > 0;
     setLoading(false);
-    stickToBottomRef.current = true;
   }, [sessionIdParam, clearSeeds]);
 
   useFocusEffect(
@@ -585,7 +591,6 @@ export function BookIdeaScreen() {
     (target: AiSessionRow) => {
       setHistoryOpen(false);
       setInput('');
-      resolvedSessionIdRef.current = target.id;
       if (target.id !== sessionIdParam) {
         navigation.setParams({ sessionId: target.id });
       }
@@ -658,6 +663,7 @@ export function BookIdeaScreen() {
           <View style={styles.center} />
         ) : (
           <FlatList
+            key={sessionId}
             ref={listRef}
             style={styles.list}
             data={messages}

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
+import { ActionSheet } from './ActionSheet';
+import { PropertyGroup, PropertyRow } from './PropertyRow';
 import { getDb } from '../db/db';
 import { listChapterSummaries } from '../db/repos/chapters';
 import { listChapterNarrativeLines, listCompletedLineEvents, listNarrativeCardOptions } from '../db/repos/narrativeCatalog';
@@ -34,21 +37,24 @@ function ChapterStartStates({ bookId, chapterId, onSelect }: {
 }
 
 /** Select a chapter for a line, or a line for a chapter. In-chapter changes form a prefix. */
-export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChange, initial }: {
+export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChange, initial, initialState }: {
   bookId: string; lineId?: string; chapterId?: string; onScopeChange?: (scope: BoundarySelection) => void;
-  initial?: BoundarySelection;
+  initial?: BoundarySelection; initialState?: string;
 }) {
   const [chosenChapter, setChosenChapter] = useState<string>();
   const [chosenLine, setChosenLine] = useState<string | undefined>(initial?.targetLineId);
   const [prefix, setPrefix] = useState<string[]>(initial?.completedEventIds ?? []);
   const [picker, setPicker] = useState<'chapter' | 'line' | null>(null);
+  const [progressOpen, setProgressOpen] = useState(false);
   const chapter = chapterId ?? chosenChapter;
   const line = lineId ?? chosenLine;
   const load = useCallback(async () => {
     const db = await getDb();
-    const [chapters, cards] = await Promise.all([listChapterSummaries(db, bookId), listNarrativeCardOptions(db, bookId)]);
+    const [chapters, cards] = await Promise.all([
+      listChapterSummaries(db, bookId), lineId ? [] : listNarrativeCardOptions(db, bookId),
+    ]);
     return { chapters, lines: cards.filter(c => c.placement === 'narrative') };
-  }, [bookId]);
+  }, [bookId, lineId]);
   const options = useNarrativeLoad(load);
   const loadState = useCallback(async () => {
     if (!chapter || !line) return null;
@@ -72,9 +78,41 @@ export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChang
   };
   const state: NarrativeProjection | undefined = projection.data?.state;
   const events = projection.data?.events ?? [];
-  return <NarrativeSection title="状态范围">
+  const chapterTitle = options.data?.chapters.find(c => c.id === chapter)?.title;
+  const lastEvent = events[prefix.length - 1];
+  const progress = lastEvent ? '「' + lastEvent.title + '」后' : '章开始前';
+  const start = state?.status === 'known' ? state.initialState : initialState;
+  const current = state?.status === 'known' ? state.effectiveState : undefined;
+  const showCurrent = () => {
+    if (state?.status !== 'known') return;
+    const sources = state.changes.map(change =>
+      projection.data?.beats.find(beat => beat.event_id === change.eventId)?.event_title ?? '事件已删除',
+    );
+    const detail = sources.length ? '最近的变化来源\n' + sources.join('\n') : '沿用初始状态';
+    Alert.alert('当前状态', state.effectiveState + '\n\n' + detail);
+  };
+  return <NarrativeSection title={lineId ? '章节状态' : '状态范围'}>
     <NarrativeLoadState loading={options.loading} error={options.error} retry={options.reload} />
-    {!chapterId ? <NarrativeRow title={options.data?.chapters.find(c => c.id === chapter)?.title ?? '选择参考章节'}>
+    {lineId ? <>
+      <PropertyGroup>
+        <PropertyRow label="参考章节" value={chapterTitle} placeholder="选择章节" onPress={() => setPicker('chapter')} />
+        <PropertyRow label="章节进度" placeholder={chapter ? '读取中…' : '先选择章节'}
+          value={chapter && !projection.loading ? progress : undefined}
+          onPress={events.length ? () => setProgressOpen(true) : undefined} />
+        <PropertyRow label="初始状态" value={start} multiline placeholder="尚未填写"
+          onPress={start ? () => Alert.alert('初始状态', start) : undefined} />
+        <PropertyRow label="当前状态" value={current} multiline onPress={current ? showCurrent : undefined}
+          placeholder={chapter ? (projection.loading ? '读取中…' : '暂时无法确定') : '先选择章节'} />
+      </PropertyGroup>
+      <ActionSheet visible={progressOpen} onClose={() => setProgressOpen(false)} items={[
+        { label: '章开始前', onPress: () => setPrefix([]) },
+        ...events.map((event, index) => ({
+          label: '「' + event.title + '」后',
+          onPress: () => setPrefix(events.slice(0, index + 1).map(item => item.id)),
+        })),
+      ]} />
+    </> : null}
+    {!lineId && !chapterId ? <NarrativeRow title={chapterTitle ?? '选择参考章节'}>
       <NarrativeAction label="选章节" onPress={() => setPicker('chapter')} />
     </NarrativeRow> : null}
     {!lineId ? <NarrativeRow title={options.data?.lines.find(c => c.id === line)?.title ?? '章开始前 · 选择叙事线查看状态'}>
@@ -84,14 +122,15 @@ export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChang
       onSelect={id => { setChosenLine(id); setPrefix([]); }} /> : null}
     {chapter && line ? <>
       <NarrativeLoadState loading={projection.loading} error={projection.error} retry={projection.reload} />
-      {!projection.loading && state ? state.status === 'known' ? <>
+      {state && state.status !== 'known' ? <NarrativeHint>{state.reason}</NarrativeHint> : null}
+      {!lineId && state?.status === 'known' ? <>
         <NarrativeHint>初态 · {state.initialState}</NarrativeHint>
         <NarrativeHint>当前 · {state.effectiveState}</NarrativeHint>
         {state.changes.map(c => <NarrativeHint key={c.eventId}>
           来源 · {projection.data?.beats.find(b => b.event_id === c.eventId)?.event_title ?? '事件已删除'}
         </NarrativeHint>)}
-      </> : <NarrativeHint>{state.reason}</NarrativeHint> : null}
-      {!projection.loading && !projection.error ? <>
+      </> : null}
+      {!lineId && !projection.loading && !projection.error ? <>
         <NarrativeHint>{prefix.length ? '章内已完成 · ' + prefix.length : '章开始前'}</NarrativeHint>
         {prefix.length < events.length ? <NarrativeAction label={'纳入完成事件 · ' + events[prefix.length].title}
           onPress={() => setPrefix(p => [...p, events[p.length].id])} /> : null}
@@ -99,6 +138,7 @@ export function NarrativeBoundaryPanel({ bookId, lineId, chapterId, onScopeChang
       </> : null}
     </> : null}
     <NarrativePicker visible={picker !== null} title={picker === 'chapter' ? '选择参考章节' : '选择叙事线'}
+      emptyText={picker === 'chapter' ? '请先新建章节。' : '请先新建叙事线。'}
       rows={picker === 'chapter' ? (options.data?.chapters ?? []).map(c => ({ id: c.id, title: c.title }))
         : (options.data?.lines ?? []).map(c => ({ id: c.id, title: c.title, detail: c.category }))}
       onSelect={choose} onClose={() => setPicker(null)} error={options.error} busy={options.loading} />

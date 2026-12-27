@@ -67,10 +67,10 @@ export function NarrativeLoadState({ loading, error, retry }: { loading: boolean
 }
 
 export type PickerRow = { id: string; title: string; detail?: string };
-export function NarrativePicker({ visible, title, rows, selected, busy, error, onSelect, onClose, onNew, onOpen, onRetry }: {
+export function NarrativePicker({ visible, title, rows, selected, busy, error, onSelect, onClose, onNew, onOpen, onRole, onRetry, emptyText }: {
   visible: boolean; title: string; rows: PickerRow[]; selected?: string[]; busy?: boolean; error?: string | null;
   onSelect: (id: string) => void; onClose: () => void; onNew?: () => void; onOpen?: (id: string) => void;
-  onRetry?: () => void;
+  onRole?: (id: string) => void; onRetry?: () => void; emptyText?: string;
 }) {
   const [query, setQuery] = useState('');
   const { height } = useWindowDimensions();
@@ -86,8 +86,11 @@ export function NarrativePicker({ visible, title, rows, selected, busy, error, o
       {error && onRetry ? <NarrativeAction label="重试" onPress={onRetry} /> : null}
       {busy && !rows.length ? <ActivityIndicator color={colors.accent} /> : null}
       <ScrollView keyboardShouldPersistTaps="handled" style={[styles.sheetScroll, { maxHeight: Math.min(340, height * 0.42) }]}>
-        {!shown.length ? <NarrativeHint>没有匹配的卡片。</NarrativeHint> : null}
+        {!shown.length && !busy && !error ? (
+          <NarrativeHint>{term || !emptyText ? '没有匹配的结果。' : emptyText}</NarrativeHint>
+        ) : null}
         {shown.map(row => <NarrativeRow key={row.id} title={row.title} detail={row.detail}>
+          {onRole && selected?.includes(row.id) && <NarrativeAction label="角色" onPress={() => onRole(row.id)} />}
           {onOpen ? <NarrativeAction label="查看" onPress={() => onOpen(row.id)} /> : null}
           <Pressable accessibilityRole="button" disabled={busy}
             accessibilityState={{ selected: selected?.includes(row.id) ?? false, disabled: !!busy }} onPress={() => onSelect(row.id)}
@@ -132,7 +135,7 @@ export function NarrativeForm({ visible, title, fields, onSave, onClose }: {
       <ScrollView style={[styles.sheetScroll, { maxHeight: Math.min(340, height * 0.48) }]} keyboardShouldPersistTaps="handled">
         {fields.map(f => <View key={f.key} style={styles.field}>
           <Text style={styles.text}>{f.label}</Text>
-          <TextInput multiline style={[styles.input, styles.multiline]} value={values[f.key] ?? ''}
+          <TextInput accessibilityLabel={fields.length === 1 ? title : f.label} multiline style={[styles.input, styles.multiline]} value={values[f.key] ?? ''}
             onChangeText={value => setValues(v => ({ ...v, [f.key]: value }))}
             placeholder={f.label} placeholderTextColor={colors.textMuted} />
         </View>)}

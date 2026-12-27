@@ -25,7 +25,7 @@ test('all preset categories have one registered skeleton and separate guides', (
       expect(template).toContain('收束条件');
     }
   }
-  expect(PRESET_VERSION).toBe(66);
+  expect(PRESET_VERSION).toBe(67);
 });
 
 test('AI draft cleanup removes guide and indexes the new fields', () => {

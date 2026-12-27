@@ -1,6 +1,7 @@
 import type { DB } from '@op-engineering/op-sqlite';
 import { queryOne, run } from '../sql';
 
+export const SETTING_AUTO_TEMPLATE = 'autoCardTemplate';
 export const SETTING_CURRENT_BOOK = 'currentBookId';
 export const SETTING_AI_LAST_MODEL = 'aiLastModel';
 /** The `PRESET_VERSION` the current data was seeded with (see db/db.ts). */
